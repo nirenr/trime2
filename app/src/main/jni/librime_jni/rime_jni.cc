@@ -4,9 +4,13 @@
 
 #include <rime_api.h>
 
+#include <cstdlib>
+#include <cstring>
+#include <exception>
 #include <string>
 #include <vector>
 
+#include "engine-guard.h"
 #include "jni-utils.h"
 #include "objconv.h"
 #include "proto.h"
@@ -25,6 +29,40 @@ static void declare_librime_module_dependencies() {
 }
 
 class Rime {
+ private:
+  RimeApi *rime;
+  GuardedSession<SessionHolder> session_;
+
+  template <typename Operation>
+  auto withSession(Operation operation)
+      -> decltype(operation(RimeSessionId{})) {
+    EngineGuard::Lock lock;
+    auto holder = session_.get(lock);
+    using Result = decltype(operation(RimeSessionId{}));
+    if (!holder) return Result();
+    return operation(holder->id());
+  }
+
+  void finalize(EngineGuard::Lock &lock) {
+    // The caller has already closed the gate, before destroying any Lua state.
+    session_.reset(lock);
+    std::exception_ptr failure;
+    try {
+      lock.waitUnlocked([&] { rime->join_maintenance_thread(); });
+    } catch (...) {
+      failure = std::current_exception();
+    }
+    try {
+      lock.drainDeferred();
+      // Its internal join is now drained; registry/module teardown stays locked.
+      rime->finalize();
+    } catch (...) {
+      if (!failure) failure = std::current_exception();
+    }
+    lock.finishStopped();
+    if (failure) std::rethrow_exception(failure);
+  }
+
  public:
   Rime() : rime(rime_get_api()) {}
   Rime(Rime const &) = delete;
@@ -35,74 +73,105 @@ class Rime {
     return instance;
   }
 
-  void startup(bool fullCheck,
+  void startup(std::string_view sharedDir, std::string_view userDir,
+               std::string_view versionName, bool fullCheck,
                const RimeNotificationHandler &notificationHandler) {
-    if (!rime) return;
-    const char *userDir = getenv("RIME_USER_DATA_DIR");
-    const char *sharedDir = getenv("RIME_SHARED_DATA_DIR");
-    const char *versionName = getenv("RIME_DISTRIBUTION_VERSION");
+    EngineGuard::Lock lock;
+    if (!rime || !lock.beginStartup()) return;
+    try {
+      // Environment and traits change only after winning the startup gate.
+      setenv("RIME_SHARED_DATA_DIR", sharedDir.data(), 1);
+      setenv("RIME_USER_DATA_DIR", userDir.data(), 1);
+      setenv("RIME_DISTRIBUTION_VERSION", versionName.data(), 1);
 
-    RIME_STRUCT(RimeTraits, trime_traits)
-    trime_traits.shared_data_dir = sharedDir;
-    trime_traits.user_data_dir = userDir;
-    trime_traits.log_dir = "";  // set empty log_dir to log to logcat only
-    trime_traits.app_name = "rime.trime";
-    trime_traits.distribution_name = "Trime";
-    trime_traits.distribution_code_name = "trime";
-    trime_traits.distribution_version = versionName;
+      RIME_STRUCT(RimeTraits, trime_traits)
+      trime_traits.shared_data_dir = sharedDir.data();
+      trime_traits.user_data_dir = userDir.data();
+      trime_traits.log_dir = "";  // set empty log_dir to log to logcat only
+      trime_traits.app_name = "rime.trime";
+      trime_traits.distribution_name = "Trime";
+      trime_traits.distribution_code_name = "trime";
+      trime_traits.distribution_version = versionName.data();
 
-    rime->setup(&trime_traits);
-    rime->initialize(&trime_traits);
-    rime->set_notification_handler(notificationHandler, GlobalRef->jvm);
-    rime->start_maintenance(fullCheck);
+      rime->setup(&trime_traits);
+      rime->initialize(&trime_traits);
+      rime->set_notification_handler(notificationHandler, GlobalRef->jvm);
+      rime->start_maintenance(fullCheck);
+      lock.waitUnlocked([&] { rime->join_maintenance_thread(); });
+      lock.finishRunning();
+    } catch (...) {
+      try {
+        finalize(lock);
+      } catch (...) {
+        // Preserve the startup failure, after making all getters fail closed.
+      }
+      throw;
+    }
   }
 
   bool deploySchema(std::string_view schemaFile) {
-    return rime->deploy_schema(schemaFile.data());
+    EngineGuard::Lock lock;
+    return lock.running() && rime->deploy_schema(schemaFile.data());
   }
 
   bool deployConfigFile(std::string_view configFile,
                         std::string_view versionKey) {
-    return rime->deploy_config_file(configFile.data(), versionKey.data());
+    EngineGuard::Lock lock;
+    return lock.running() &&
+           rime->deploy_config_file(configFile.data(), versionKey.data());
   }
 
   bool processKey(int keycode, int mask) {
-    return rime->process_key(session(), keycode, mask);
+    return withSession([&](auto id) { return rime->process_key(id, keycode, mask); });
   }
 
   bool simulateKeySequence(const std::string &sequence) {
-    return rime->simulate_key_sequence(session(), sequence.data());
+    return withSession([&](auto id) {
+      return rime->simulate_key_sequence(id, sequence.data());
+    });
   }
 
-  bool commitComposition() { return rime->commit_composition(session()); }
+  bool commitComposition() {
+    return withSession([&](auto id) { return rime->commit_composition(id); });
+  }
 
-  void clearComposition() { rime->clear_composition(session()); }
+  void clearComposition() {
+    withSession([&](auto id) { rime->clear_composition(id); });
+  }
 
-  void commitProto(uintptr_t builder) { rime_commit_proto(session(), builder); }
+  void commitProto(uintptr_t builder) {
+    withSession([&](auto id) { rime_commit_proto(id, builder); });
+  }
 
   void contextProto(uintptr_t builder) {
-    rime_context_proto(session(), builder);
+    withSession([&](auto id) { rime_context_proto(id, builder); });
   }
 
-  void statusProto(uintptr_t builder) { rime_status_proto(session(), builder); }
+  void statusProto(uintptr_t builder) {
+    withSession([&](auto id) { rime_status_proto(id, builder); });
+  }
 
   void setOption(std::string_view key, bool value) {
-    rime->set_option(session(), key.data(), value);
+    withSession([&](auto id) { rime->set_option(id, key.data(), value); });
   }
 
   bool getOption(std::string_view key) {
-    return rime->get_option(session(), key.data());
+    return withSession([&](auto id) { return rime->get_option(id, key.data()); });
   }
 
   std::string currentSchemaId() {
-    char result[MAX_BUFFER_LENGTH];
-    return rime->get_current_schema(session(), result, MAX_BUFFER_LENGTH)
-               ? result
-               : "";
+    return withSession([&](auto id) {
+      char result[MAX_BUFFER_LENGTH];
+      return rime->get_current_schema(id, result, MAX_BUFFER_LENGTH)
+                 ? std::string(result)
+                 : std::string();
+    });
   }
 
   std::vector<SchemaItem> schemaList() {
+    EngineGuard::Lock lock;
     std::vector<SchemaItem> result;
+    if (!lock.running()) return result;
     RimeSchemaList list{};
     if (rime->get_schema_list(&list)) {
       result = SchemaItem::fromCList(list);
@@ -112,92 +181,102 @@ class Rime {
   }
 
   bool selectSchema(std::string_view schemaId) {
-    return rime->select_schema(session(), schemaId.data());
+    return withSession([&](auto id) {
+      return rime->select_schema(id, schemaId.data());
+    });
   }
 
   std::string rawInput() {
-    auto cStr = rime->get_input(session());
-    return cStr ? cStr : "";
+    return withSession([&](auto id) {
+      auto cStr = rime->get_input(id);
+      return cStr ? std::string(cStr) : std::string();
+    });
   }
 
-  size_t caretPosition() { return rime->get_caret_pos(session()); }
+  size_t caretPosition() {
+    return withSession([&](auto id) { return rime->get_caret_pos(id); });
+  }
 
   void setCaretPosition(size_t caretPos) {
-    rime->set_caret_pos(session(), caretPos);
+    withSession([&](auto id) { rime->set_caret_pos(id, caretPos); });
   }
 
   bool selectCandidateOnCurrentPage(size_t index) {
-    return rime->select_candidate_on_current_page(session(), index);
+    return withSession([&](auto id) {
+      return rime->select_candidate_on_current_page(id, index);
+    });
   }
 
   bool deleteCandidateOnCurrentPage(size_t index) {
-    return rime->delete_candidate_on_current_page(session(), index);
+    return withSession([&](auto id) {
+      return rime->delete_candidate_on_current_page(id, index);
+    });
   }
 
   bool selectCandidate(size_t index) {
-    return rime->select_candidate(session(), index);
+    return withSession([&](auto id) { return rime->select_candidate(id, index); });
   }
 
   bool forgetCandidate(size_t index) {
-    return rime->delete_candidate(session(), index);
+    return withSession([&](auto id) { return rime->delete_candidate(id, index); });
   }
 
   bool changePage(bool backward) {
-    return rime->change_page(session(), backward);
+    return withSession([&](auto id) { return rime->change_page(id, backward); });
   }
 
   bool highlightCandidate(size_t index) {
-    return rime->highlight_candidate(session(), index);
+    return withSession([&](auto id) { return rime->highlight_candidate(id, index); });
   }
 
   size_t getHighlightCandidate() {
-    return rime_get_highlighted_candidate_index(session());
+    return withSession([&](auto id) {
+      return rime_get_highlighted_candidate_index(id);
+    });
   }
 
   std::vector<CandidateItem> getCandidates(int startIndex, int limit) {
-    std::vector<CandidateItem> result;
-    result.reserve(limit);
-    RimeCandidateListIterator iter{};
-    if (rime->candidate_list_from_index(session(), &iter, startIndex)) {
-      int count = 0;
-      while (rime->candidate_list_next(&iter)) {
-        if (count >= limit) break;
-        const CandidateItem item(iter.candidate);
-        result.emplace_back(item);
-        ++count;
+    return withSession([&](auto id) {
+      std::vector<CandidateItem> result;
+      if (startIndex < 0 || limit <= 0) return result;
+      result.reserve(limit);
+      RimeCandidateListIterator iter{};
+      if (rime->candidate_list_from_index(id, &iter, startIndex)) {
+        int count = 0;
+        while (rime->candidate_list_next(&iter)) {
+          if (count >= limit) break;
+          const CandidateItem item(iter.candidate);
+          result.emplace_back(item);
+          ++count;
+        }
+        rime->candidate_list_end(&iter);
       }
-      rime->candidate_list_end(&iter);
-    }
-    return std::move(result);
+      return result;
+    });
   }
 
   void exit() {
-    session_.reset();
-    rime->finalize();
+    EngineGuard::Lock lock;
+    if (!lock.beginClose()) return;
+    finalize(lock);
   }
 
   bool sync() {
-    session_.reset();
-    return rime->sync_user_data();
-  }
-
- private:
-  RimeApi *rime;
-  std::shared_ptr<SessionHolder> session_;
-
-  RimeSessionId session(bool requestNewSession = true) {
-    if (!session_ && requestNewSession) {
+    EngineGuard::Lock lock;
+    if (!lock.beginSync()) return false;
+    session_.reset(lock);
+    try {
+      bool result = rime->sync_user_data();
+      lock.waitUnlocked([&] { rime->join_maintenance_thread(); });
+      lock.finishRunning();
+      return result;
+    } catch (...) {
       try {
-        auto newSession = std::make_shared<SessionHolder>();
-        session_ = newSession;
+        finalize(lock);
       } catch (...) {
-        session_ = nullptr;
       }
+      throw;
     }
-    if (!session_) {
-      return 0;
-    }
-    return session_->id();
   }
 };
 
@@ -212,15 +291,12 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *jvm, void *reserved) {
 extern "C" JNIEXPORT void JNICALL Java_com_osfans_trime_core_Rime_startupRime(
     JNIEnv *env, jclass clazz, jstring shared_dir, jstring user_dir,
     jstring version_name, jboolean full_check) {
-  // for rime shared data dir
-  setenv("RIME_SHARED_DATA_DIR", CString(env, shared_dir), 1);
-  // for rime user data dir
-  setenv("RIME_USER_DATA_DIR", CString(env, user_dir), 1);
-  setenv("RIME_DISTRIBUTION_VERSION", CString(env, version_name), 1);
-
   auto notificationHandler = [](void *context_object, RimeSessionId session_id,
                                 const char *message_type,
                                 const char *message_value) {
+    // Service::Notify holds its own mutex. Do not acquire EngineGuard here or
+    // run Java handlers inline: maintenance/finalize may be waiting for us.
+    // handleRimeNotification only copies/enqueues and returns without waiting.
     auto env = GlobalRef->AttachEnv();
     int type = 0;  // unknown
     if (strcmp(message_type, "schema") == 0) {
@@ -237,12 +313,26 @@ extern "C" JNIEXPORT void JNICALL Java_com_osfans_trime_core_Rime_startupRime(
                               type, *vararg);
   };
 
-  Rime::Instance().startup(full_check, notificationHandler);
+  try {
+    Rime::Instance().startup(*CString(env, shared_dir), *CString(env, user_dir),
+                             *CString(env, version_name), full_check,
+                             notificationHandler);
+  } catch (const std::exception &failure) {
+    throwJavaException(env, failure.what());
+  } catch (...) {
+    throwJavaException(env, "Rime startup failed");
+  }
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_osfans_trime_core_Rime_exitRime(JNIEnv *env, jclass /* thiz */) {
-  Rime::Instance().exit();
+  try {
+    Rime::Instance().exit();
+  } catch (const std::exception &failure) {
+    throwJavaException(env, failure.what());
+  } catch (...) {
+    throwJavaException(env, "Rime shutdown failed");
+  }
 }
 
 // deployment
@@ -265,7 +355,14 @@ Java_com_osfans_trime_core_Rime_deployRimeConfigFile(JNIEnv *env,
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_osfans_trime_core_Rime_syncRimeUserData(JNIEnv *env,
                                                  jclass /* thiz */) {
-  return Rime::Instance().sync();
+  try {
+    return Rime::Instance().sync();
+  } catch (const std::exception &failure) {
+    throwJavaException(env, failure.what());
+  } catch (...) {
+    throwJavaException(env, "Rime synchronization failed");
+  }
+  return false;
 }
 
 // input

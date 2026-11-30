@@ -4,6 +4,7 @@
 
 #include <rime_levers_api.h>
 
+#include "engine-guard.h"
 #include "jni-utils.h"
 #include "objconv.h"
 
@@ -97,6 +98,8 @@ class SwitcherSettings {
 extern "C" JNIEXPORT jobjectArray JNICALL
 Java_com_osfans_trime_core_Rime_getAvailableRimeSchemaList(JNIEnv *env,
                                                            jclass /* thiz */) {
+  EngineGuard::Lock lock;
+  if (!lock.running()) return rimeSchemaListToJObjectArray(env, {});
   SwitcherSettings switcher;
   return rimeSchemaListToJObjectArray(env, switcher.availableSchemas());
 }
@@ -104,6 +107,8 @@ Java_com_osfans_trime_core_Rime_getAvailableRimeSchemaList(JNIEnv *env,
 extern "C" JNIEXPORT jobjectArray JNICALL
 Java_com_osfans_trime_core_Rime_getSelectedRimeSchemaList(JNIEnv *env,
                                                           jclass /* thiz */) {
+  EngineGuard::Lock lock;
+  if (!lock.running()) return rimeSchemaListToJObjectArray(env, {});
   SwitcherSettings switcher;
   return rimeSchemaListToJObjectArray(env, switcher.selectedSchemas());
 }
@@ -112,6 +117,8 @@ extern "C" JNIEXPORT jboolean JNICALL
 Java_com_osfans_trime_core_Rime_selectRimeSchemas(JNIEnv *env,
                                                   jclass /* thiz */,
                                                   jobjectArray array) {
+  EngineGuard::Lock lock;
+  if (!lock.running()) return false;
   SwitcherSettings switcher;
   return switcher.selectSchemas(stringArrayToStringVector(env, array));
 }
@@ -119,6 +126,8 @@ Java_com_osfans_trime_core_Rime_selectRimeSchemas(JNIEnv *env,
 extern "C" JNIEXPORT jobjectArray JNICALL
 Java_com_osfans_trime_data_userdict_UserDictManager_getUserDictList(
     JNIEnv *env, jclass clazz) {
+  EngineGuard::Lock lock;
+  if (!lock.running()) return stringVectorToJStringArray(env, {});
   SwitcherSettings switcher;
   return stringVectorToJStringArray(env, switcher.userDictList());
 }
@@ -126,6 +135,8 @@ Java_com_osfans_trime_data_userdict_UserDictManager_getUserDictList(
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_osfans_trime_data_userdict_UserDictManager_backupUserDict(
     JNIEnv *env, jclass clazz, jstring dict_name) {
+  EngineGuard::Lock lock;
+  if (!lock.running()) return false;
   SwitcherSettings switcher;
   return switcher.backupUserDict(*CString(env, dict_name));
 }
@@ -133,6 +144,8 @@ Java_com_osfans_trime_data_userdict_UserDictManager_backupUserDict(
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_osfans_trime_data_userdict_UserDictManager_restoreUserDict(
     JNIEnv *env, jclass clazz, jstring snapshot_file) {
+  EngineGuard::Lock lock;
+  if (!lock.running()) return false;
   SwitcherSettings switcher;
   return switcher.restoreUserDict(*CString(env, snapshot_file));
 }
@@ -140,6 +153,8 @@ Java_com_osfans_trime_data_userdict_UserDictManager_restoreUserDict(
 extern "C" JNIEXPORT jint JNICALL
 Java_com_osfans_trime_data_userdict_UserDictManager_exportUserDict(
     JNIEnv *env, jclass clazz, jstring dict_name, jstring text_file) {
+  EngineGuard::Lock lock;
+  if (!lock.running()) return 0;
   SwitcherSettings switcher;
   return switcher.exportUserDict(*CString(env, dict_name),
                                  *CString(env, text_file));
@@ -148,6 +163,8 @@ Java_com_osfans_trime_data_userdict_UserDictManager_exportUserDict(
 extern "C" JNIEXPORT jint JNICALL
 Java_com_osfans_trime_data_userdict_UserDictManager_importUserDict(
     JNIEnv *env, jclass clazz, jstring dict_name, jstring text_file) {
+  EngineGuard::Lock lock;
+  if (!lock.running()) return 0;
   SwitcherSettings switcher;
   return switcher.importUserDict(*CString(env, dict_name),
                                  *CString(env, text_file));

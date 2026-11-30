@@ -23,7 +23,6 @@ import com.osfans.trime.Config;
 import com.osfans.trime.TrimeService;
 import com.osfans.trime.core.Rime;
 import com.osfans.trime.core.RimeMessage;
-import com.osfans.trime.data.opencc.OpenCCDictManager;
 import com.osfans.trime.theme.ThemeManager;
 
 import java.io.BufferedReader;
@@ -62,18 +61,12 @@ public class DeployDialog {
             e.printStackTrace();
         }
         Log.i("rime", "Deploy: start");
-        try {
-            TrimeService.getInstance().deploy();
-        } catch (Exception ex) {
-            Log.e("TAG", "Deploy Exception" + ex);
-        }
-        Rime.registerRimeMessageHandler(new Rime.Consumer<RimeMessage<?>>() {
+        Rime.Consumer<RimeMessage<?>> listener = new Rime.Consumer<RimeMessage<?>>() {
             @Override
             public void accept(RimeMessage<?> rimeMessage) {
                 if(rimeMessage instanceof RimeMessage.DeployMessage){
                     RimeMessage.DeployMessage msg = (RimeMessage.DeployMessage) rimeMessage;
                     if (msg.getData() != RimeMessage.DeployMessage.State.Start) {
-                        OpenCCDictManager.buildOpenCCDict();
                         mHandler.post(new Runnable() {
                             @Override
                             public void run() {
@@ -85,7 +78,16 @@ public class DeployDialog {
 
                 }
             }
-        });
+        };
+        // Native maintenance may finish before deploy() returns. Subscribe first
+        // so moving notifications onto the engine queue cannot lose completion.
+        Rime.registerRimeMessageHandler(listener);
+        try {
+            TrimeService.getInstance().deploy();
+        } catch (Exception ex) {
+            Rime.unregisterRimeMessageHandler(listener);
+            Log.e("TAG", "Deploy Exception" + ex);
+        }
     }
 
     @SuppressLint("StaticFieldLeak")

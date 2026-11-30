@@ -1,0 +1,35 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+package com.osfans.trime.core;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/** Service queue/commit bodies are verbatim; Android and engine calls are boundaries. */
+final class TrimeService {
+// PRODUCTION_MEMBERS
+
+    final ServiceEngine mRime = new ServiceEngine(this);
+    final RootInputView mRootInputView = new RootInputView();
+    final InputConnection connection = new InputConnection();
+    static final int RimeKey_VoidSymbol = 0xffffff;
+    boolean keyUpNeeded;
+    final List<String> handled = new ArrayList<>();
+    final List<String> eventReads = new ArrayList<>();
+    Runnable duringHandle;
+    InputConnection getCurrentInputConnection() { return connection; }
+    static boolean isComposing() { return false; }
+    void onEvent(Event event) { eventReads.add(connection.text()); enqueue("event:" + event.token); }
+    void handleRimeMessage(RimeMessage<?> message) {
+        // Commit handling is a boundary, not a second queue implementation.
+        handled.add(message.params[0].toString());
+        Runnable hook = duringHandle;
+        if (hook != null) { duringHandle = null; hook.run(); }
+        commitText((CharSequence) message.params[0]);
+    }
+    void enqueue(String text) {
+        RimeLifecycleIntegrationTest.invoke(this, "dispatchRimeMessage", new Class<?>[]{RimeMessage.class},
+                new RimeMessage<>(4, new Object[]{text}));
+    }
+}

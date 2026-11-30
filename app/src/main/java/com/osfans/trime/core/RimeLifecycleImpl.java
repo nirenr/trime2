@@ -56,6 +56,7 @@ public class RimeLifecycleImpl implements RimeLifecycle {
      */
     public void emitState(State newState) {
         State oldState = currentState.get();
+        if (oldState == newState) return;
 
         // 1. Check for valid transition (replaces Kotlin's checkAtState logic)
         checkTransition(oldState, newState);
@@ -85,12 +86,17 @@ public class RimeLifecycleImpl implements RimeLifecycle {
         State expectedOldState = null;
         switch (newState) {
             case STARTING:
+                // Redeployment temporarily takes an already running engine out
+                // of READY, without replacing its dispatcher/lifecycle owner.
+                if (oldState == State.READY) return;
                 expectedOldState = State.STOPPED;
                 break;
             case READY:
                 expectedOldState = State.STARTING;
                 break;
             case STOPPING:
+                // Service teardown must also cancel an unfinished startup.
+                if (oldState == State.STARTING) return;
                 expectedOldState = State.READY;
                 break;
             case STOPPED:

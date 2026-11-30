@@ -1,0 +1,333 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicReference;
+
+// This is a boundary fixture, not an Android rendering or JNI substitute.
+class RootInputView extends FrameLayout {
+    // PRODUCTION_MEMBERS
+
+    int initCount;
+    void initView(Context context) {
+        if (!isActive()) return;
+        initCount++;
+        mRoot = new LinearLayout(context);
+        mCenterLayout = new FrameLayout(context);
+        mCandidateView = new CandidateView();
+        mExpandedCandidateView = new ExpandedCandidateView();
+        mInputView = new InputView();
+        mPreedit = new Composition();
+        mCloud = new TextView();
+    }
+    void showExtractedCandidatesView(boolean value) { Effects.count++; }
+    void showSymbolsView(boolean value) { Effects.count++; }
+    void showClipboardView(boolean value) {
+        Effects.count++;
+        mClipboardKeyboardView = new ClipboardKeyboardView();
+    }
+
+    static void check(boolean condition, String message) {
+        if (!condition) throw new AssertionError(message);
+    }
+    static void await(CountDownLatch latch) {
+        try { check(latch.await(5, TimeUnit.SECONDS), "Latch timed out"); }
+        catch (InterruptedException failure) { throw new AssertionError(failure); }
+    }
+    static RootInputView createActive() {
+        TrimeService service = new TrimeService(480);
+        TrimeService.instance = service;
+        RootInputView root = new RootInputView(service);
+        service.root = root;
+        return root;
+    }
+    static void enqueueAll(RootInputView root) {
+        root.setSchema("test-schema");
+        root.setKeyboard("default");
+        root.setCandidates(new ArrayList<>());
+        root.updateCandidate();
+        root.filterCandidate();
+        root.setComposingText("preedit");
+        root.setCloudText("cloud");
+        root.setComposition("composition");
+        root.addCompositions(new ArrayList<>(List.of("one", "two")));
+        root.setSmallMode(true);
+        root.setFloatMode(true);
+    }
+
+    static void runTests() throws Exception {
+        RootInputView initializing = createActive();
+        check(initializing.initCount == 1, "Constructor must initialize before service.root assignment");
+        check(initializing.mOwner == initializing.getContext(), "Owner must be captured at creation");
+        check(!initializing.isAttachedToWindow(), "Fixture must remain unattached");
+        System.out.println("PASS initializing-unattached-owner");
+
+        RootInputView normal = createActive();
+        int saves = Function.saves;
+        int options = Rime.options;
+        normal.setSchema("normal");
+        check(Function.saves == saves, "Schema work must remain asynchronous");
+        normal.mHandler.drain();
+        check(Function.saves == saves + 1 && Rime.options == options + 1, "Active schema task must work");
+        check(normal.initCount == 2 && normal.removes == 1, "Active schema must rebuild once");
+        normal.setSmallMode(false);
+        normal.setFloatMode(false);
+        int modeWrites = Config.modeWrites;
+        normal.setSmallMode(true);
+        normal.setFloatMode(true);
+        check(Config.small && Config.floating && Config.modeWrites == modeWrites + 2,
+                "Mode preference updates must stay synchronous");
+        normal.mHandler.drain();
+        normal.setKeyboard("default");
+        normal.mHandler.drain();
+        check(normal.mInputView.keyboard.equals("default"), "Active keyboard task must work");
+        normal.setCandidates(new ArrayList<>());
+        normal.setComposition("visible");
+        normal.addCompositions(new ArrayList<>(List.of("one")));
+        int effects = Effects.count;
+        normal.mHandler.drain();
+        check(Effects.count > effects, "Active candidate and composition tasks must work");
+        System.out.println("PASS normal-queued-work-and-synchronous-modes");
+
+        RootInputView coalescing = createActive();
+        coalescing.setCloudText("first");
+        coalescing.setCloudText("last");
+        coalescing.setCloudText("last");
+        check(coalescing.mHandler.size() == 1, "Cloud updates must coalesce");
+        check(coalescing.mHandler.snapshot().get(0) == coalescing.mCloudRunnable,
+                "Cloud removeCallbacks must keep the original Runnable identity");
+        coalescing.mHandler.drain();
+        check(coalescing.mCloud.text.equals("last"), "Only latest cloud text may render");
+        coalescing.setCloudText(null);
+        coalescing.mHandler.drain();
+        check(coalescing.mCloud.visibility == View.INVISIBLE, "Empty cloud text must hide");
+        coalescing.setComposingText("old");
+        coalescing.setComposingText("new");
+        coalescing.updateCandidate();
+        coalescing.updateCandidate();
+        coalescing.filterCandidate();
+        coalescing.filterCandidate();
+        check(coalescing.mHandler.size() == 3, "Composing and candidate updates must coalesce separately");
+        check(coalescing.mHandler.lastDelay == 10, "Candidate debounce delay must remain 10ms");
+        coalescing.mHandler.drain();
+        check(coalescing.mPreedit.text.equals("new"), "Latest composition text must render");
+        System.out.println("PASS original-runnable-coalescing-and-text-updates");
+
+        RootInputView disposed = createActive();
+        enqueueAll(disposed);
+        check(disposed.mHandler.size() == 11, "Every asynchronous family must be queued");
+        List<Runnable> dequeued = disposed.mHandler.snapshot();
+        effects = Effects.count;
+        int initializations = disposed.initCount;
+        String lastCloud = disposed.mLastCloudText;
+        String lastComposing = disposed.mLastComposingText;
+        disposed.dispose();
+        disposed.dispose();
+        check(disposed.mHandler.size() == 0, "Dispose must clear all queued tasks and remain idempotent");
+        // A message already pulled by a Looper cannot be removed; its execution guard must reject it.
+        dequeued.forEach(Runnable::run);
+        enqueueAll(disposed);
+        disposed.setTheme("ignored");
+        disposed.setStyle("ignored");
+        check(disposed.mHandler.size() == 0 && Effects.count == effects,
+                "Disposed callbacks may not enqueue or produce UI/preference/engine side effects");
+        check(disposed.initCount == initializations, "Invalid rebuilds may not clear old views");
+        check(disposed.mLastCloudText.equals(lastCloud) && disposed.mLastComposingText.equals(lastComposing),
+                "Rejected producers may not replace coalesced payloads");
+        System.out.println("PASS disposed-cancel-late-post-and-already-dequeued-guards");
+
+        RootInputView closing = createActive();
+        enqueueAll(closing);
+        effects = Effects.count;
+        closing.mOwner.closing = true;
+        closing.mHandler.drain();
+        enqueueAll(closing);
+        closing.setTheme("ignored");
+        closing.setStyle("ignored");
+        check(Effects.count == effects && closing.mHandler.size() == 0,
+                "Closing must reject in-flight work even before dispose");
+        System.out.println("PASS closing-rejects-in-flight-and-new-work");
+
+        RootInputView old = createActive();
+        enqueueAll(old);
+        effects = Effects.count;
+        TrimeService nextService = new TrimeService(960);
+        TrimeService.instance = nextService;
+        old.mHandler.drain();
+        enqueueAll(old);
+        old.setTheme("ignored");
+        old.setStyle("ignored");
+        check(Effects.count == effects && old.mHandler.size() == 0,
+                "Old view must not act on a replacement service");
+        check(old.mOwner != nextService, "Owner must never be rebound");
+        RootInputView next = new RootInputView(nextService);
+        nextService.root = next;
+        next.setCloudText("next");
+        next.mHandler.drain();
+        check(next.mCloud.text.equals("next") && next.mOwner.widthReads > 0,
+                "New service view must still work with its own owner");
+        old.dispose();
+        TrimeService.instance = old.mOwner;
+        enqueueAll(old);
+        check(old.mHandler.size() == 0, "A disposed view must never reactivate");
+        System.out.println("PASS fixed-owner-replacement-isolation");
+
+        RootInputView missing = createActive();
+        enqueueAll(missing);
+        effects = Effects.count;
+        TrimeService.instance = null;
+        missing.mHandler.drain();
+        enqueueAll(missing);
+        missing.setTheme("ignored");
+        check(Effects.count == effects && missing.mHandler.size() == 0,
+                "A cleared service singleton must not cause dereferences or side effects");
+        System.out.println("PASS null-singleton-after-queue");
+
+        RootInputView racing = createActive();
+        CountDownLatch enteredPost = new CountDownLatch(1);
+        CountDownLatch releasePost = new CountDownLatch(1);
+        CountDownLatch enteredDispose = new CountDownLatch(1);
+        AtomicReference<Throwable> threadFailure = new AtomicReference<>();
+        racing.mHandler.beforePost = () -> {
+            check(Thread.holdsLock(racing.mLifecycleLock), "Posting must own the lifecycle lock");
+            enteredPost.countDown();
+            await(releasePost);
+        };
+        racing.mHandler.beforeClear = () ->
+                check(Thread.holdsLock(racing.mLifecycleLock), "Cleanup must own the same lifecycle lock");
+        Thread producer = new Thread(() -> {
+            try { racing.setCloudText("racing"); }
+            catch (Throwable failure) { threadFailure.set(failure); }
+        }, "ui-test-producer");
+        Thread disposer = new Thread(() -> {
+            enteredDispose.countDown();
+            try { racing.dispose(); }
+            catch (Throwable failure) { threadFailure.set(failure); }
+        }, "ui-test-disposer");
+        producer.start();
+        await(enteredPost);
+        disposer.start();
+        await(enteredDispose);
+        releasePost.countDown();
+        producer.join(5000);
+        disposer.join(5000);
+        check(!producer.isAlive() && !disposer.isAlive(), "Enqueue/dispose must not deadlock");
+        if (threadFailure.get() != null) throw new AssertionError(threadFailure.get());
+        check(racing.mHandler.size() == 0, "Cleanup must include a racing enqueue");
+        racing.setCloudText("after-dispose");
+        check(racing.mHandler.size() == 0, "Cleanup-first order must reject later enqueues");
+        System.out.println("PASS enqueue-dispose-lock-ordering");
+    }
+}
+
+@interface NonNull {}
+class Context {}
+class TrimeService extends Context {
+    static volatile TrimeService instance;
+    volatile boolean closing;
+    RootInputView root;
+    final int width;
+    int widthReads;
+    TrimeService(int width) { this.width = width; }
+    static TrimeService getInstance() { return instance; }
+    boolean isClosing() { return closing; }
+    int getMaxWidth() { widthReads++; return width; }
+}
+class Looper { static Object getMainLooper() { return null; } }
+class Handler {
+    private final List<Runnable> queue = new ArrayList<>();
+    volatile Runnable beforePost;
+    volatile Runnable beforeClear;
+    long lastDelay;
+    Handler(Object looper) {}
+    boolean post(Runnable task) { return postDelayed(task, 0); }
+    boolean postDelayed(Runnable task, long delay) {
+        Runnable hook = beforePost;
+        if (hook != null) hook.run();
+        synchronized (queue) { queue.add(task); lastDelay = delay; }
+        return true;
+    }
+    void removeCallbacks(Runnable task) {
+        synchronized (queue) { queue.removeIf(candidate -> candidate == task); }
+    }
+    void removeCallbacksAndMessages(Object token) {
+        Runnable hook = beforeClear;
+        if (hook != null) hook.run();
+        synchronized (queue) { queue.clear(); }
+    }
+    int size() { synchronized (queue) { return queue.size(); } }
+    List<Runnable> snapshot() { synchronized (queue) { return new ArrayList<>(queue); } }
+    void drain() {
+        while (true) {
+            Runnable next;
+            synchronized (queue) {
+                if (queue.isEmpty()) return;
+                next = queue.remove(0);
+            }
+            next.run();
+        }
+    }
+}
+class Effects { static int count; }
+class View {
+    static final int VISIBLE = 0, INVISIBLE = 4;
+    int visibility;
+    void setVisibility(int value) { Effects.count++; visibility = value; }
+    void setTranslationX(float value) { Effects.count++; }
+    void setTranslationY(float value) { Effects.count++; }
+    int getTop() { return 0; }
+    float getX() { return 0; }
+    float getY() { return 0; }
+    int getWidth() { return 100; }
+    int getHeight() { return 50; }
+    boolean isAttachedToWindow() { return false; }
+}
+class FrameLayout extends View {
+    private final Context context;
+    int removes;
+    FrameLayout(Context context) { this.context = context; }
+    Context getContext() { return context; }
+    void removeAllViews() { removes++; Effects.count++; }
+    void removeView(View view) { Effects.count++; }
+}
+class LinearLayout extends FrameLayout { LinearLayout(Context context) { super(context); } }
+class TextView extends View {
+    CharSequence text = "";
+    void setText(CharSequence value) { text = value; Effects.count++; }
+}
+class Composition extends TextView {
+    int setWindow(int length) { Effects.count++; return 0; }
+    void addCompositions(ArrayList<String> values) { Effects.count++; }
+}
+class CandidateItem {}
+class CandidateView {
+    void setData(ArrayList<CandidateItem> values) { Effects.count++; }
+    void show(int index) { Effects.count++; }
+    void update() { Effects.count++; }
+    void showToolbarView(boolean value) { Effects.count++; }
+}
+class ExpandedCandidateView {
+    void show() { Effects.count++; }
+    void update() { Effects.count++; }
+}
+class InputView {
+    String keyboard;
+    void setKeyboard(String value) { keyboard = value; Effects.count++; }
+}
+class ClipboardKeyboardView { void showPhrase() { Effects.count++; } }
+class TextUtils { static boolean isEmpty(CharSequence value) { return value == null || value.length() == 0; } }
+class Config {
+    static boolean small, floating;
+    static int modeWrites;
+    static String getTheme() { return "test"; }
+    static boolean isFloatMode() { return floating; }
+    static void setSmallMode(boolean value) { small = value; modeWrites++; Effects.count++; }
+    static void setFloatMode(boolean value) { floating = value; modeWrites++; Effects.count++; }
+}
+class Function {
+    static int saves;
+    static void saveString(Context context, String key, String value) { saves++; Effects.count++; }
+}
+class Rime {
+    static int options;
+    static void setRimeOption(String key, boolean value) { options++; Effects.count++; }
+}
