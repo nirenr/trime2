@@ -42,16 +42,19 @@ public class Rime implements RimeApi, RimeLifecycleOwner {
     public static final int META_CTRL_ON = RimeKeyEvent.getModifierByName("Control");
     public static final int META_ALT_ON = RimeKeyEvent.getModifierByName("Alt");
     public static final int META_RELEASE_ON = RimeKeyEvent.getModifierByName("Release");
-    private static boolean isAsciiMode;
+    private static volatile boolean isAsciiMode;
     private final RimeLifecycleImpl lifecycleImpl = new RimeLifecycleImpl();
+    private final Object lifecycleLock = new Object();
+    private volatile boolean closing;
+    private static volatile Rime activeInstance;
 
     // WARNING: Kotlin Flows cannot be directly mapped to standard Java, this is a conceptual conversion.
     private static final SharedFlowImpl<RimeMessage> messageFlow_ = new SharedFlowImpl<>(15);
     //TODO 获取 LuaApplication.getInstance().getApplicationContext();
     private final TrimeApplication appContext = LuaApplication.getInstance();
-    private static boolean isComposing = false;
-    private static boolean hasMenu = false;
-    private static boolean paging = false;
+    private static volatile boolean isComposing = false;
+    private static volatile boolean hasMenu = false;
+    private static volatile boolean paging = false;
 
     public static boolean isComposing() {
         return isComposing;
@@ -150,10 +153,10 @@ public class Rime implements RimeApi, RimeLifecycleOwner {
     }
 
 
-    private RimeSchema schemaCached;
-    private RimeProto.Status statusCached = new RimeProto.Status();
-    private RimeProto.Context.Composition compositionCached = new RimeProto.Context.Composition();
-    private RimeProto.Context.Menu menuCached = new RimeProto.Context.Menu();
+    private volatile RimeSchema schemaCached;
+    private volatile RimeProto.Status statusCached = new RimeProto.Status();
+    private volatile RimeProto.Context.Composition compositionCached = new RimeProto.Context.Composition();
+    private volatile RimeProto.Context.Menu menuCached = new RimeProto.Context.Menu();
 
     // Simulating delegated property: AppPrefs.defaultInstance().general.asciiSwitchTips
     private boolean getShowAsciiSwitchTips() {
@@ -177,26 +180,34 @@ public class Rime implements RimeApi, RimeLifecycleOwner {
         this.dispatcher = new RimeDispatcher(new RimeDispatcher.RimeController() {
             @Override
             public void nativeStartup() {
-                Log.w("rime", "nativeStartup: " );
+                if (closing) return;
+                activeInstance = Rime.this;
                 startRime(false);
+                if (closing) return;
+                // Restore on this same engine queue, never via a main-thread post.
                 runnable.run();
-                lifecycleImpl.emitState(RimeLifecycle.State.READY);
+                if (closing) return;
                 publishCurrentStatus();
+                synchronized (lifecycleLock) {
+                    if (!closing) lifecycleImpl.emitState(RimeLifecycle.State.READY);
+                }
             }
 
             @Override
             public void nativeFinalize() {
-                Log.w("rime", "nativeFinalize: " );
-                exitRime();
+                try {
+                    if (activeInstance == Rime.this) exitRime();
+                } finally {
+                    if (activeInstance == Rime.this) activeInstance = null;
+                    finishStopped();
+                }
             }
         });
     }
 
     // Helper method to run code on the Rime dispatcher (Simulating withContext)
     private <T> T withRimeContext(Callable<T> block) {
-        // In a real Android Java environment, you would use an Executor or a specific Handler/Thread
-        // here to synchronize access to Rime JNI calls. For this conversion, we assume
-        // RimeDispatcher handles execution.
+        if (closing) return null;
         try {
             return dispatcher.submit(block);
         } catch (Exception e) {
@@ -220,24 +231,48 @@ public class Rime implements RimeApi, RimeLifecycleOwner {
     @Override
     public void deploy() {
         withRimeContext((Callable<String>) () -> {
-            Rime.exitRime();
-            Rime.startRime(true);
-            publishCurrentStatus();
+            restartNative(true);
             return null;
         });
     }
     public void restart() {
         withRimeContext((Callable<String>) () -> {
-            Rime.exitRime();
-            Rime.startRime(false);
-            publishCurrentStatus();
+            restartNative(false);
             return null;
         });
     }
 
+    private void restartNative(boolean fullCheck) throws Exception {
+        synchronized (lifecycleLock) {
+            if (closing) return;
+            lifecycleImpl.emitState(RimeLifecycle.State.STARTING);
+        }
+        try {
+            exitRime();
+            startRime(fullCheck);
+            if (closing) return;
+            publishCurrentStatus();
+            synchronized (lifecycleLock) {
+                if (!closing) lifecycleImpl.emitState(RimeLifecycle.State.READY);
+            }
+        } catch (Exception | Error error) {
+            finalize();
+            throw error;
+        }
+    }
+
     @Override
     public boolean syncUserData() {
-        return withRimeContext(Rime::syncRimeUserData);
+        return Boolean.TRUE.equals(withRimeContext(() -> {
+            try {
+                return syncRimeUserData();
+            } catch (Exception | Error error) {
+                // Native synchronization failures tear down the engine gate too.
+                // Do not retain a Java READY owner after that failure.
+                finalize();
+                throw error;
+            }
+        }));
     }
 
     @Override
@@ -388,6 +423,29 @@ public class Rime implements RimeApi, RimeLifecycleOwner {
         return Boolean.TRUE.equals(withRimeContext(() -> selectRimeSchema(schemaId)));
     }
 
+    // Startup-only restoration, called on the engine queue. librime's select_schema
+    // can report success even for a missing schema, so validate before replacing
+    // the default session's scheme (including stale entries left in schema_list).
+    public static boolean restoreSchemaIfAvailable(String schemaId) {
+        if (TextUtils.isEmpty(schemaId)) return false;
+        SchemaItem[] enabled = getRimeSchemaList();
+        if (enabled == null) return false;
+        boolean listed = false;
+        for (SchemaItem item : enabled) {
+            if (item != null && schemaId.equals(item.getId())) {
+                listed = true;
+                break;
+            }
+        }
+        if (!listed) return false;
+        try (RimeConfig config = RimeConfig.openSchema(schemaId)) {
+            if (!schemaId.equals(config.getString("schema/schema_id"))) return false;
+        } catch (IllegalArgumentException unavailable) {
+            return false;
+        }
+        return selectRimeSchema(schemaId);
+    }
+
     @Override
     public RimeSchema currentSchema() {
         return withRimeContext(() -> new RimeSchema(getCurrentRimeSchema()));
@@ -441,6 +499,9 @@ public class Rime implements RimeApi, RimeLifecycleOwner {
     @SuppressLint("StringFormatIn//Timber")
     public static void startRime(boolean fullCheck) {
         DataManager.sync();
+        // Deployment notifications are asynchronous; prepare dictionaries before
+        // native maintenance instead of doing this inside its notification stack.
+        OpenCCDictManager.buildOpenCCDict();
         String sharedDataDir = DataManager.getSharedDataDir().getAbsolutePath();
         String userDataDir = DataManager.getUserDataDir().getAbsolutePath();
         //Timber.d(
@@ -507,7 +568,26 @@ public class Rime implements RimeApi, RimeLifecycleOwner {
         handleRimeMessage(7, new Object[]{getRimeStatus()});
     }
 
+    // Called by JNI while librime may hold its notification mutex, including on
+    // the maintenance thread. Never query native state or wait in this callback.
+    public static void handleRimeNotification(int type, Object[] params) {
+        Rime owner = activeInstance;
+        if (owner == null || owner.closing) return;
+        Object[] copiedParams = params.clone();
+        try {
+            owner.dispatcher.dispatch(() -> {
+                if (activeInstance == owner && !owner.closing) {
+                    handleRimeMessage(type, copiedParams);
+                }
+            });
+        } catch (IllegalStateException ignored) {
+            // An in-flight notification may race with stopAsync sealing the queue.
+        }
+    }
+
     public static void handleRimeMessage(int type, Object[] params) {
+        Rime owner = activeInstance;
+        if (owner == null || owner.closing) return;
         // 1. 调用静态工厂方法创建消息
         RimeMessage<?> message = RimeMessage.nativeCreate(type, params);
 
@@ -518,14 +598,19 @@ public class Rime implements RimeApi, RimeLifecycleOwner {
         // 假设 rimeMessageHandlers 是一个 List<Consumer<RimeMessage<?>>>
         // 或者类似的函数式接口集合
         for (Consumer<RimeMessage<?>> handler : rimeMessageHandlers) {
+            // A successor can subscribe while this response is being converted.
+            // Recheck after taking the CopyOnWrite iterator snapshot, not only
+            // before nativeCreate, so an old response cannot reach a new service.
+            if (activeInstance != owner || owner.closing) return;
             handler.accept(message);
         }
 
         // 4. 发送到 Flow (MutableSharedFlow 的 tryEmit 在 Java 中可以直接调用)
-        messageFlow_.tryEmit(message);
+        if (activeInstance == owner && !owner.closing) messageFlow_.tryEmit(message);
     }
 
     public void handleRimeMessage(RimeMessage<?> message) {
+        if (closing || activeInstance != this) return;
         if (message instanceof RimeMessage.SchemaMessage) {
             RimeMessage.SchemaMessage msg = (RimeMessage.SchemaMessage) message;
             this.statusCached = getRimeStatus();
@@ -552,8 +637,6 @@ public class Rime implements RimeApi, RimeLifecycleOwner {
             long startTime = SystemClock.elapsedRealtime(); // 记录起始点
 
             if (msg.getData() == RimeMessage.DeployMessage.State.Start) {
-                OpenCCDictManager.buildOpenCCDict();
-
                 // 发送通知，并实时显示耗时
                 Notification notification = new NotificationCompat.Builder(context, "rime_deploy_channel")
                         .setContentTitle("正在部署")
@@ -650,8 +733,11 @@ public class Rime implements RimeApi, RimeLifecycleOwner {
 
         // Schedule the new job (1000L delay)
         Runnable job = () -> {
-            RimeProto.Context ctx = getRimeContext();
-            handleRimeMessage(5, new Object[]{ctx.getComposition()});
+            withRimeContext(() -> {
+                RimeProto.Context ctx = getRimeContext();
+                handleRimeMessage(5, new Object[]{ctx.getComposition()});
+                return null;
+            });
         };
         asciiSwitchTipsJob.set(scheduler.schedule(job, 1000L, TimeUnit.MILLISECONDS));
     }
@@ -659,31 +745,50 @@ public class Rime implements RimeApi, RimeLifecycleOwner {
     private final Rime.Consumer<RimeMessage<?>> mMessageHandler = this::handleRimeMessage;
 
     public void startup() {
-        if (lifecycleImpl.getCurrentState() != RimeLifecycle.State.STOPPED) {
-            //Timber.w("Skip starting rime: not at stopped state!");
-            return;
-        }
-        if (appContext.isStorageAvailable()) {
-            registerRimeMessageHandler(mMessageHandler);
-            lifecycleImpl.emitState(RimeLifecycle.State.STARTING);
-            dispatcher.start();
+        synchronized (lifecycleLock) {
+            if (closing || lifecycleImpl.getCurrentState() != RimeLifecycle.State.STOPPED) return;
+            if (appContext.isStorageAvailable()) {
+                registerRimeMessageHandler(mMessageHandler);
+                lifecycleImpl.emitState(RimeLifecycle.State.STARTING);
+                try {
+                    dispatcher.start();
+                } catch (RuntimeException error) {
+                    finishStopped();
+                    throw error;
+                }
+            }
         }
     }
 
     public void finalize() {
-        if (lifecycleImpl.getCurrentState() != RimeLifecycle.State.READY) {
-            //Timber.w("Skip stopping rime: not at ready state!");
-            return;
+        synchronized (lifecycleLock) {
+            if (closing) return;
+            closing = true;
+            RimeLifecycle.State state = lifecycleImpl.getCurrentState();
+            if (state == RimeLifecycle.State.STARTING || state == RimeLifecycle.State.READY) {
+                lifecycleImpl.emitState(RimeLifecycle.State.STOPPING);
+            }
         }
-        lifecycleImpl.emitState(RimeLifecycle.State.STOPPING);
-        //Timber.i("Rime finalize()");
-        List<Runnable> pendingJobs = dispatcher.stop();
-        if (!pendingJobs.isEmpty()) {
-            //Timber.w(pendingJobs.size() + " job(s) didn't get a chance to run!");
-        }
-        lifecycleImpl.emitState(RimeLifecycle.State.STOPPED);
         unregisterRimeMessageHandler(mMessageHandler);
         scheduler.shutdownNow();
+        // Never wait for startup/native teardown on Android's main Looper.
+        dispatcher.stopAsync();
+        if (lifecycleImpl.getCurrentState() == RimeLifecycle.State.STOPPED) finishStopped();
+    }
+
+    private void finishStopped() {
+        unregisterRimeMessageHandler(mMessageHandler);
+        scheduler.shutdownNow();
+        synchronized (lifecycleLock) {
+            closing = true;
+            RimeLifecycle.State state = lifecycleImpl.getCurrentState();
+            if (state == RimeLifecycle.State.STARTING || state == RimeLifecycle.State.READY) {
+                lifecycleImpl.emitState(RimeLifecycle.State.STOPPING);
+            }
+            if (lifecycleImpl.getCurrentState() == RimeLifecycle.State.STOPPING) {
+                lifecycleImpl.emitState(RimeLifecycle.State.STOPPED);
+            }
+        }
     }
 
 
@@ -699,14 +804,11 @@ public class Rime implements RimeApi, RimeLifecycleOwner {
     // A quiet startup (or restart) need not emit a native SchemaMessage. Publish the
     // ordinary StatusMessage once after initialization completes, even without typing.
     private static void publishCurrentStatus() {
-        try {
-            RimeProto.Status status = getRimeStatus();
-            if (status != null && !TextUtils.isEmpty(status.getSchemaId())) {
-                handleRimeMessage(7, new Object[]{status});
-            }
-        } catch (RuntimeException e) {
-            Log.w("rime", "Unable to publish initial schema status", e);
+        RimeProto.Status status = getRimeStatus();
+        if (status == null || TextUtils.isEmpty(status.getSchemaId())) {
+            throw new IllegalStateException("Rime did not produce an initialized session status");
         }
+        handleRimeMessage(7, new Object[]{status});
     }
 
     // init

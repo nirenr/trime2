@@ -66,6 +66,9 @@ public class RootInputView extends FrameLayout {
     private View mCustomView;
     private boolean mShowExtractedCandidatesView;
     private final Handler mHandler = new Handler(Looper.getMainLooper());
+    private final Object mLifecycleLock = new Object();
+    private final TrimeService mOwner;
+    private volatile boolean mDisposed;
     private ClipboardKeyboardView mClipboardKeyboardView;
     private int mStartIdx = 0;
     private int mCompositionMinLength;
@@ -77,8 +80,42 @@ public class RootInputView extends FrameLayout {
 
     public RootInputView(@NonNull Context context) {
         super(context);
+        mOwner = context instanceof TrimeService
+                ? (TrimeService) context : TrimeService.getInstance();
         initView(context);
         //setFitsSystemWindows(false);
+    }
+
+    private boolean isActive() {
+        return !mDisposed && mOwner != null && !mOwner.isClosing()
+                && TrimeService.getInstance() == mOwner;
+    }
+
+    public void dispose() {
+        synchronized (mLifecycleLock) {
+            mDisposed = true;
+            mHandler.removeCallbacksAndMessages(null);
+        }
+    }
+
+    private void postIfActive(Runnable task) {
+        synchronized (mLifecycleLock) {
+            if (!isActive()) return;
+            mHandler.post(() -> {
+                // View updates and service destruction both run on the main looper.
+                if (isActive()) task.run();
+            });
+        }
+    }
+
+    // Keep the original Runnable so removeCallbacks still coalesces pending updates.
+    // Enqueue and dispose share a lock; a late callback cannot post after cleanup.
+    private void postLatestIfActive(Runnable task, long delayMillis) {
+        synchronized (mLifecycleLock) {
+            if (!isActive()) return;
+            mHandler.removeCallbacks(task);
+            mHandler.postDelayed(task, delayMillis);
+        }
     }
 
     @Override
@@ -93,7 +130,8 @@ public class RootInputView extends FrameLayout {
 
     @SuppressLint({"ClickableViewAccessibility", "AppCompatCustomView"})
     private void initView(@NonNull Context context) {
-        mMaxWidth = TrimeService.getInstance().getMaxWidth();
+        if (!isActive()) return;
+        mMaxWidth = mOwner.getMaxWidth();
         boolean floatMode = Config.isFloatMode();
         setClipChildren(false);
         setClipToPadding(false);
@@ -105,7 +143,7 @@ public class RootInputView extends FrameLayout {
         mClipboardKeyboardView = null;
         mCustomView = null;
         mSymbolsKeyboardView = null;
-        TrimeService trime = TrimeService.getInstance();
+        TrimeService trime = mOwner;
 
         mRoot = new LinearLayout(context);
 
@@ -125,6 +163,7 @@ public class RootInputView extends FrameLayout {
             mLeftButton.setOnClickListener(new OnClickListener() {
                 @Override
                 public void onClick(View v) {
+                    if (!isActive()) return;
                     mLeftLayout.setVisibility(GONE);
                     mRightLayout.setVisibility(VISIBLE);
                     Config.setSmallModeGravity(Gravity.LEFT);
@@ -133,6 +172,7 @@ public class RootInputView extends FrameLayout {
             mLeftButton.setOnLongClickListener(new OnLongClickListener() {
                 @Override
                 public boolean onLongClick(View v) {
+                    if (!isActive()) return false;
                     setSelected(true);
                     return true;
                 }
@@ -144,6 +184,7 @@ public class RootInputView extends FrameLayout {
 
                 @Override
                 public boolean onTouch(View v, MotionEvent event) {
+                    if (!isActive()) return false;
                     switch (event.getActionMasked()) {
                         case MotionEvent.ACTION_DOWN:
                             mLastX = event.getRawX();
@@ -178,6 +219,7 @@ public class RootInputView extends FrameLayout {
             mRightButton.setOnClickListener(new OnClickListener() {
                 @Override
                 public void onClick(View v) {
+                    if (!isActive()) return;
                     mRightLayout.setVisibility(GONE);
                     mLeftLayout.setVisibility(VISIBLE);
                     Config.setSmallModeGravity(Gravity.RIGHT);
@@ -187,6 +229,7 @@ public class RootInputView extends FrameLayout {
             mRightButton.setOnLongClickListener(new OnLongClickListener() {
                 @Override
                 public boolean onLongClick(View v) {
+                    if (!isActive()) return false;
                     setSelected(true);
                     return true;
                 }
@@ -198,6 +241,7 @@ public class RootInputView extends FrameLayout {
 
                 @Override
                 public boolean onTouch(View v, MotionEvent event) {
+                    if (!isActive()) return false;
                     switch (event.getActionMasked()) {
                         case MotionEvent.ACTION_DOWN:
                             mLastX = event.getRawX();
@@ -255,6 +299,7 @@ public class RootInputView extends FrameLayout {
             @Override
             protected void onSizeChanged(int w, int h, int oldw, int oldh) {
                 super.onSizeChanged(w, h, oldw, oldh);
+                if (!isActive()) return;
                 if (isSelected())
                     return;
                 if (winPos != WindowsPositionType.FIXED) {
@@ -271,6 +316,7 @@ public class RootInputView extends FrameLayout {
             }
 
             public void run() {
+                if (!isActive()) return;
                 int x = 0, y = 0;
                 mCandidateView.getLocationOnScreen(mParentLocation);
                 if (isWinFixed()/* || !cursorUpdated*/) {
@@ -358,6 +404,7 @@ public class RootInputView extends FrameLayout {
             @NonNull
             @Override
             public WindowInsets onApplyWindowInsets(@NonNull View v, @NonNull WindowInsets insets) {
+                if (!isActive()) return insets;
                 // 将系统栏占用的空间转化为 ListView 的 Padding
                 /*v.setPadding(
                         insets.getSystemWindowInsetLeft(),
@@ -415,6 +462,7 @@ public class RootInputView extends FrameLayout {
             hide.setOnLongClickListener(new OnLongClickListener() {
                 @Override
                 public boolean onLongClick(View v) {
+                    if (!isActive()) return false;
                     setSelected(true);
                     if (!floatMode) {
                         mPreedit.setVisibility(View.VISIBLE);
@@ -435,6 +483,7 @@ public class RootInputView extends FrameLayout {
 
                 @Override
                 public boolean onTouch(View v, MotionEvent event) {
+                    if (!isActive()) return false;
                     switch (event.getActionMasked()) {
                         case MotionEvent.ACTION_DOWN:
                             mLastX = event.getRawX();
@@ -501,6 +550,7 @@ public class RootInputView extends FrameLayout {
             hide.setOnLongClickListener(new OnLongClickListener() {
                 @Override
                 public boolean onLongClick(View v) {
+                    if (!isActive()) return false;
                     setSelected(true);
                     if (!floatMode) {
                         mPreedit.setVisibility(View.VISIBLE);
@@ -521,6 +571,7 @@ public class RootInputView extends FrameLayout {
 
                 @Override
                 public boolean onTouch(View v, MotionEvent event) {
+                    if (!isActive()) return false;
                     switch (event.getActionMasked()) {
                         case MotionEvent.ACTION_DOWN:
                             mLastX = event.getRawX();
@@ -582,21 +633,25 @@ public class RootInputView extends FrameLayout {
     }
 
     public void invalidateComposingKeys() {
+        if (!isActive()) return;
         if (mInputView != null)
             mInputView.invalidateComposingKeys();
     }
 
     public void setTheme(String theme) {
+        if (!isActive()) return;
         removeAllViews();
         initView(getContext());
     }
 
     public void setStyle(String theme) {
+        if (!isActive()) return;
         removeAllViews();
         initView(getContext());
     }
 
     public void showCustomView(View keyboardView) {
+        if (!isActive()) return;
         if (mCustomView != null) {
             mCenterLayout.removeView(mCustomView);
         }
@@ -610,6 +665,7 @@ public class RootInputView extends FrameLayout {
     }
 
     public void showExtractedCandidatesView(boolean b) {
+        if (!isActive()) return;
         showCustomView(null);
         if (mExpandedCandidateView == null) {
             if (!b)
@@ -633,6 +689,7 @@ public class RootInputView extends FrameLayout {
     }
 
     public void showSymbolsView(boolean b) {
+        if (!isActive()) return;
         showCustomView(null);
         if (mSymbolsKeyboardView == null) {
             if (!b)
@@ -646,35 +703,36 @@ public class RootInputView extends FrameLayout {
     }
 
     private final Runnable mUpdateCandidateRunnable = () -> {
+        if (!isActive()) return;
         if (mShowExtractedCandidatesView) mExpandedCandidateView.show();
         else mCandidateView.show(mStartIdx);
     };
 
     public void updateCandidate() {
         // 必须有延迟（如 10-20ms），才能在 Handler 队列中起到去重效果
-        mHandler.removeCallbacks(mUpdateCandidateRunnable);
-        mHandler.postDelayed(mUpdateCandidateRunnable, 10);
+        postLatestIfActive(mUpdateCandidateRunnable, 10);
     }
 
     private final Runnable mFilterCandidateRunnable = () -> {
+        if (!isActive()) return;
         if (mShowExtractedCandidatesView) mExpandedCandidateView.update();
         else mCandidateView.update();
     };
 
     public void filterCandidate() {
         // 必须有延迟（如 10-20ms），才能在 Handler 队列中起到去重效果
-        mHandler.removeCallbacks(mFilterCandidateRunnable);
-        mHandler.postDelayed(mFilterCandidateRunnable, 10);
+        postLatestIfActive(mFilterCandidateRunnable, 10);
     }
 
     // 1. 定义一个成员变量保存上一次的内容，用于比对去重
-    private String mLastComposingText = "";
+    private volatile String mLastComposingText = "";
 
     private boolean mHasComposition;
     // 2. 复用 Runnable，避免频繁 GC 产生内存抖动
     private final Runnable mComposingRunnable = new Runnable() {
         @Override
         public void run() {
+            if (!isActive()) return;
             String s = mLastComposingText;
 
             if (TextUtils.isEmpty(s)) {
@@ -707,19 +765,22 @@ public class RootInputView extends FrameLayout {
         if (s == null) s = "";
         //if (s.equals(mLastComposingText)) return;
 
-        mLastComposingText = s;
+        synchronized (mLifecycleLock) {
+            if (!isActive()) return;
+            mLastComposingText = s;
 
-        // 4. 防抖处理：移除旧任务，确保主线程只处理最后一次更新
-        mHandler.removeCallbacks(mComposingRunnable);
-        mHandler.post(mComposingRunnable);
+            // 4. 防抖处理：移除旧任务，确保主线程只处理最后一次更新
+            postLatestIfActive(mComposingRunnable, 0);
+        }
     }
 
     // 1. 成员变量复用，减少 GC 压力
-    private String mLastCloudText = "";
+    private volatile String mLastCloudText = "";
 
     private final Runnable mCloudRunnable = new Runnable() {
         @Override
         public void run() {
+            if (!isActive()) return;
             // 这里的 s 直接取最新的 mLastCloudText
             String s = mLastCloudText;
             mCloud.setText(s);
@@ -734,11 +795,11 @@ public class RootInputView extends FrameLayout {
                 if (Config.isFloatMode()) {
                     float targetY = mRoot.getTop() - mRoot.getY() - mCloud.getHeight();
                     mCloud.setTranslationY(targetY);
-                    mCloud.setTranslationX(-(TrimeService.getInstance().getMaxWidth() - mRoot.getX() - mRoot.getWidth()));
+                    mCloud.setTranslationX(-(mOwner.getMaxWidth() - mRoot.getX() - mRoot.getWidth()));
                 } else {
                     float targetY = mRoot.getTop() - mCloud.getHeight();
                     mCloud.setTranslationY(targetY);
-                    mCloud.setTranslationX(-(TrimeService.getInstance().getMaxWidth() - mCenterLayout.getX() - mCenterLayout.getWidth()));
+                    mCloud.setTranslationX(-(mOwner.getMaxWidth() - mCenterLayout.getX() - mCenterLayout.getWidth()));
                 }
             }
         }
@@ -747,17 +808,18 @@ public class RootInputView extends FrameLayout {
     public void setCloudText(String s) {
         // 3. 内容一致性拦截
         if (s == null) s = "";
-        if (s.equals(mLastCloudText)) return;
+        synchronized (mLifecycleLock) {
+            if (!isActive()) return;
+            if (s.equals(mLastCloudText)) return;
+            mLastCloudText = s;
 
-        mLastCloudText = s;
-
-        // 4. 防抖：撤回尚未执行的任务，确保消息队列始终只有一个最新任务
-        mHandler.removeCallbacks(mCloudRunnable);
-        mHandler.post(mCloudRunnable);
+            // 4. 防抖：撤回尚未执行的任务，确保消息队列始终只有一个最新任务
+            postLatestIfActive(mCloudRunnable, 0);
+        }
     }
 
     public void setKeyboard(String id) {
-        mHandler.post(() -> {
+        postIfActive(() -> {
             if (mCustomView != null) {
                 mCenterLayout.removeView(mCustomView);
                 mCustomView = null;
@@ -785,14 +847,16 @@ public class RootInputView extends FrameLayout {
     }
 
     public boolean isShifted() {
-        return mInputView.isShifted();
+        return isActive() && mInputView.isShifted();
     }
 
     public void setShifted(boolean shifted) {
+        if (!isActive()) return;
         mInputView.setShifted(shifted);
     }
 
     public void invalidateAllKeys() {
+        if (!isActive()) return;
         Config.set_hide_comment(Rime.getRimeOption("_hide_comment"));
         Config.set_hide_key_hint(Rime.getRimeOption("_hide_key_hint"));
         if (mInputView != null) mInputView.invalidateAllKeys();
@@ -825,6 +889,7 @@ public class RootInputView extends FrameLayout {
     }
 
     public void showClipboardView(boolean b) {
+        if (!isActive()) return;
         showCustomView(null);
         if (mClipboardKeyboardView == null) {
             if (!b)
@@ -842,15 +907,17 @@ public class RootInputView extends FrameLayout {
     }
 
     public void showToolbarView(boolean b) {
+        if (!isActive()) return;
         mCandidateView.showToolbarView(b);
     }
 
     public void setAsciiMode(boolean asciiMode) {
+        if (!isActive()) return;
         mInputView.setAsciiMode(asciiMode);
     }
 
     public void setSchema(String id) {
-        mHandler.post(new Runnable() {
+        postIfActive(new Runnable() {
             @Override
             public void run() {
                 Function.saveString(getContext(), "select_schema_id", id);
@@ -864,15 +931,15 @@ public class RootInputView extends FrameLayout {
     }
 
     public boolean prevCandidate() {
-        return mCandidateView.prevCandidate();
+        return isActive() && mCandidateView.prevCandidate();
     }
 
     public boolean nextCandidate() {
-        return mCandidateView.nextCandidate();
+        return isActive() && mCandidateView.nextCandidate();
     }
 
     public void setCandidates(final ArrayList<CandidateItem> items) {
-        mHandler.post(new Runnable() {
+        postIfActive(new Runnable() {
             @Override
             public void run() {
                 mCandidateView.setData(items);
@@ -882,27 +949,23 @@ public class RootInputView extends FrameLayout {
     }
 
     public void setSmallMode(boolean value) {
-        Config.setSmallMode(value);
-        mHandler.post(new Runnable() {
-            @Override
-            public void run() {
-                setTheme(Config.getTheme());
-            }
-        });
+        synchronized (mLifecycleLock) {
+            if (!isActive()) return;
+            Config.setSmallMode(value);
+            postIfActive(() -> setTheme(Config.getTheme()));
+        }
     }
 
     public void setFloatMode(boolean value) {
-        Config.setFloatMode(value);
-        mHandler.post(new Runnable() {
-            @Override
-            public void run() {
-                setTheme(Config.getTheme());
-            }
-        });
+        synchronized (mLifecycleLock) {
+            if (!isActive()) return;
+            Config.setFloatMode(value);
+            postIfActive(() -> setTheme(Config.getTheme()));
+        }
     }
 
     public void setComposition(CharSequence c) {
-        mHandler.post(new Runnable() {
+        postIfActive(new Runnable() {
             @Override
             public void run() {
                 mPreedit.setText(c);
@@ -911,7 +974,7 @@ public class RootInputView extends FrameLayout {
     }
 
     public void addCompositions(ArrayList<String> list) {
-        mHandler.post(new Runnable() {
+        postIfActive(new Runnable() {
             @Override
             public void run() {
                 mPreedit.addCompositions(list);
@@ -929,6 +992,7 @@ public class RootInputView extends FrameLayout {
 
 
     public void onUpdateCursorAnchorInfo(CursorAnchorInfo cursorAnchorInfo) {
+        if (!isActive()) return;
         if (cursorAnchorInfo == null)
             return;
         int i = cursorAnchorInfo.getComposingTextStart();
@@ -949,6 +1013,7 @@ public class RootInputView extends FrameLayout {
     }
 
     public void updateWindow(int offsetX, int offsetY) {
+        if (!isActive()) return;
         winPos = WindowsPositionType.DRAG;
         winX = offsetX;
         winY = offsetY;

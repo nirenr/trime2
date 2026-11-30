@@ -4,13 +4,11 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.PrintWriter;
 import java.io.StringWriter;
-import java.io.Writer;
 import java.lang.Thread.UncaughtExceptionHandler;
 import java.lang.reflect.Field;
 import java.text.DateFormat;
 import java.text.SimpleDateFormat;
 import java.util.Date;
-import java.util.HashMap;
 import java.util.Map;
 
 import android.content.Context;
@@ -19,9 +17,7 @@ import android.content.pm.PackageManager;
 import android.content.pm.PackageManager.NameNotFoundException;
 import android.os.Build;
 import android.os.Environment;
-import android.os.Looper;
 import android.util.Log;
-import android.widget.Toast;
 
 import com.osfans.trime.Config;
 
@@ -37,9 +33,24 @@ public class CrashHandler implements UncaughtExceptionHandler
 {
 
 	public static final String TAG = "CrashHandler";
+	private static final int MAX_REPORT_CHARS = 64 * 1024;
+	private static final FatalExceptionHandler.Terminator TERMINATOR = new FatalExceptionHandler.Terminator()
+	{
+		@Override
+		public void killProcess()
+		{
+			android.os.Process.killProcess(android.os.Process.myPid());
+		}
+
+		@Override
+		public void exit(int status)
+		{
+			System.exit(status);
+		}
+	};
 
 	//系统默认的UncaughtException处理类 
-	private Thread.UncaughtExceptionHandler mDefaultHandler;
+	private volatile Thread.UncaughtExceptionHandler mDefaultHandler;
 	//CrashHandler实例
 	private static CrashHandler INSTANCE = new CrashHandler();
 	//程序的Context对象
@@ -49,6 +60,7 @@ public class CrashHandler implements UncaughtExceptionHandler
 
 	//用于格式化日期,作为日志文件名的一部分
 	private DateFormat formatter = new SimpleDateFormat("yyyy-MM-dd-HH-mm-ss");
+	private final FatalExceptionHandler.Reporter reporter = this::handleException;
 
 	/** 保证只有一个CrashHandler实例 */
 	private CrashHandler()
@@ -66,13 +78,17 @@ public class CrashHandler implements UncaughtExceptionHandler
 	 * 
 	 * @param context
 	 */
-	public void init(Context context)
+	public synchronized void init(Context context)
 	{
 		mContext = context;
 		//获取系统默认的UncaughtException处理器
-		mDefaultHandler = Thread.getDefaultUncaughtExceptionHandler();
-		//设置该CrashHandler为程序的默认处理器
-		Thread.setDefaultUncaughtExceptionHandler(this);
+		UncaughtExceptionHandler current = Thread.getDefaultUncaughtExceptionHandler();
+		if (current != this)
+		{
+			mDefaultHandler = current;
+			//重复初始化时保留原处理器，避免把自己保存为委托。
+			Thread.setDefaultUncaughtExceptionHandler(this);
+		}
 	}
 
 	/**
@@ -81,54 +97,31 @@ public class CrashHandler implements UncaughtExceptionHandler
 	@Override
 	public void uncaughtException(Thread thread, Throwable ex)
 	{
-		if (!handleException(ex) && mDefaultHandler != null)
-		{
-			//如果用户没有处理则让系统默认的异常处理器来处理
-			mDefaultHandler.uncaughtException(thread, ex);
-		}
-		else
-		{
-			/*try
-			{
-				Thread.sleep(3000);
-			}
-			catch (InterruptedException e)
-			{
-				Log.e(TAG, "error : ", e);
-			}
-			//退出程序
-			android.os.Process.killProcess(android.os.Process.myPid());
-			System.exit(0);*/
-		}
+		//保存日志成功与否都不能吞掉 fatal；系统处理器返回/抛错时仍须终止。
+		FatalExceptionHandler.handle(thread, ex, this, mDefaultHandler, reporter, TERMINATOR);
 	}
 
 	/**
 	 * 自定义错误处理,收集错误信息 发送错误报告等操作均在此完成.
 	 * 
 	 * @param ex
-	 * @return true:如果处理了该异常信息;否则返回false.
 	 */
-	private boolean handleException(Throwable ex)
+	private void handleException(Throwable ex)
 	{
 		if (ex == null)
 		{
-			return false;
+			return;
 		}
-		//使用Toast来显示异常信息
-		/*new Thread() {
-			@Override
-			public void run()
-			{
-				Looper.prepare();
-				Toast.makeText(mContext, "很抱歉,程序出现异常,即将退出.", Toast.LENGTH_LONG).show();
-				Looper.loop();
-			}
-		}.start();*/
-		//收集设备参数信息 
-		collectDeviceInfo(mContext);
+		try
+		{
+			collectDeviceInfo(mContext);
+		}
+		catch (Throwable ignored)
+		{
+			//设备信息只是附加项，失败后仍尝试保存原异常。
+		}
 		//保存日志文件 
 		saveCrashInfo2File(ex);
-		return true;
 	}
 
 	/**
@@ -199,27 +192,26 @@ public class CrashHandler implements UncaughtExceptionHandler
 	 */
 	private String saveCrashInfo2File(Throwable ex)
 	{
-
-		StringBuffer sb = new StringBuffer();
-		for (Map.Entry<String, String> entry : infos.entrySet())
-		{
-			String key = entry.getKey();
-			String value = entry.getValue();
-			sb.append(key + "=" + value + "\n");
-		}
-
-		Writer writer = new StringWriter();
+		StringWriter writer = new FatalExceptionHandler.BoundedWriter(MAX_REPORT_CHARS);
 		PrintWriter printWriter = new PrintWriter(writer);
-		ex.printStackTrace(printWriter);
-		Throwable cause = ex.getCause();
-		while (cause != null)
+		try
 		{
-			cause.printStackTrace(printWriter);
-			cause = cause.getCause();
+			for (Map.Entry<String, String> entry : infos.entrySet())
+			{
+				printWriter.println(entry.getKey() + "=" + entry.getValue());
+			}
+			//printStackTrace 已包含 cause/suppressed，并处理循环引用。
+			ex.printStackTrace(printWriter);
 		}
-		printWriter.close();
+		catch (FatalExceptionHandler.ReportLimitReached ignored)
+		{
+			writer.getBuffer().append("\n[crash report truncated]\n");
+		}
+		finally
+		{
+			printWriter.close();
+		}
 		String result = writer.toString();
-		sb.append(result);
 		try
 		{
 			long timestamp = System.currentTimeMillis();
@@ -232,12 +224,11 @@ public class CrashHandler implements UncaughtExceptionHandler
 				if (!dir.exists())
 					dir.mkdirs();
 
-				FileOutputStream fos = new FileOutputStream(path + fileName);
-//				FileOutputStream fos = mContext.openFileOutput(fileName, Context.MODE_PRIVATE);
-				fos.write(sb.toString().getBytes());
-				Log.e("crash",sb.toString());
-				
-				fos.close();
+				try (FileOutputStream fos = new FileOutputStream(path + fileName))
+				{
+					fos.write(result.getBytes());
+				}
+				Log.e("crash", result);
 			}
 			return fileName;
 		}

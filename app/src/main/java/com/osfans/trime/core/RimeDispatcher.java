@@ -1,66 +1,61 @@
 package com.osfans.trime.core;
 
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import java.util.concurrent.atomic.AtomicBoolean;
-
 
 /**
- * RimeDispatcher is a wrapper of a single-threaded executor that runs RimeController.
- * It provides a method for dispatching jobs to the executor's internal queue.
- * It also provides a stop() method to gracefully stop the executor and return the remaining jobs.
- *
- * Adapted from [fcitx5-android/FcitxDispatcher.kt].
+ * One process-wide execution domain for the native engine, with one-shot instance ownership.
+ * The lock protects admission and queue order only; engine code and waits never hold it.
  */
 public final class RimeDispatcher {
+    private static final long JOB_WAITING_LIMIT = 2000L;
+    private static final Object ENGINE_LOCK = new Object();
+    private static final ThreadLocal<RimeDispatcher> CURRENT = new ThreadLocal<>();
+    private static volatile Thread engineThread;
+    private static final ThreadPoolExecutor ENGINE = new ThreadPoolExecutor(
+            1, 1, 0L, TimeUnit.MILLISECONDS, new LinkedBlockingQueue<>(), runnable -> {
+                Thread thread = new Thread(runnable, "rime-main");
+                thread.setDaemon(true);
+                engineThread = thread;
+                return thread;
+            });
 
-    // --- Static Constants (from Companion Object) ---
+    // A successor may reserve the engine only after its predecessor queued finalization.
+    // Guarded by ENGINE_LOCK, as are all instance lifecycle fields below.
+    private static RimeDispatcher scheduledOwner;
+    private enum State { NEW, STARTING, RUNNING, STOPPING, STOPPED }
 
-    private static final long JOB_WAITING_LIMIT = 2000L; // ms
-
-    // 使用固定大小的线程池
-    private final ExecutorService executor = Executors.newFixedThreadPool(1);
-
-    public <T> T submit(Callable<T> block) {
-        try {
-            //return block.call();
-            return executor.submit(block).get(2,TimeUnit.SECONDS);
-        } catch (Exception e) {
-            e.printStackTrace();
-           return null;
-        }
-    }
-
-    // --- Interfaces ---
+    private final RimeController controller;
+    private final Set<Job<?>> pending = new LinkedHashSet<>();
+    private final CountDownLatch stopped = new CountDownLatch(1);
+    private State state = State.NEW;
 
     public interface RimeController {
         void nativeStartup();
         void nativeFinalize();
     }
 
-    // --- WrappedRunnable Class ---
-
-    /**
-     * Wraps a standard Runnable to track execution time and provide a debug name.
-     */
+    /** Kept for callers that use the original diagnostic wrapper. */
     public static final class WrappedRunnable implements Runnable {
         private final Runnable runnable;
         private final String name;
-        private final long time;
-        private boolean started = false;
+        private volatile boolean started;
 
         public WrappedRunnable(Runnable runnable, String name) {
-            this.runnable = runnable;
+            this.runnable = Objects.requireNonNull(runnable);
             this.name = name;
-            this.time = System.currentTimeMillis();
         }
 
         public WrappedRunnable(Runnable runnable) {
@@ -71,16 +66,8 @@ public final class RimeDispatcher {
             return started;
         }
 
-        private long getDelta() {
-            return System.currentTimeMillis() - time;
-        }
-
         @Override
         public void run() {
-            long delta = getDelta();
-            if (delta > JOB_WAITING_LIMIT) {
-                //Timber.w("%s has waited %d ms to get run since created!", toString(), delta);
-            }
             started = true;
             runnable.run();
         }
@@ -92,128 +79,230 @@ public final class RimeDispatcher {
 
         public static final WrappedRunnable EMPTY = new WrappedRunnable(() -> {}, "Empty");
 
-        // Simple Getter for the underlying Runnable (useful for 'stop()' return value)
         public Runnable getUnderlyingRunnable() {
             return runnable;
         }
     }
 
-    // --- RimeDispatcher Fields ---
-
-    private final RimeController controller;
-    private final ExecutorService internalExecutor;
-    private final LinkedBlockingQueue<WrappedRunnable> queue = new LinkedBlockingQueue<>();
-    private final AtomicBoolean isRunning = new AtomicBoolean(false);
-    private final Object lifecycleLock = new Object(); // Replaces Kotlin's Mutex
-
-    // --- Constructor ---
-
     public RimeDispatcher(RimeController controller) {
-        this.controller = controller;
-        // Simulates the Executors.newSingleThreadExecutor { Thread(it, "rime-main") } setup
-        this.internalExecutor = Executors.newSingleThreadExecutor(r -> {
-            Thread t = new Thread(r);
-            t.setName("rime-main");
-            return t;
-        });
+        this.controller = Objects.requireNonNull(controller);
     }
 
-    // --- Public Methods ---
+    /** Start once. Requests admitted after this call queue behind startup. */
+    public void start() {
+        synchronized (ENGINE_LOCK) {
+            if (state == State.STARTING || state == State.RUNNING) return;
+            if (state != State.NEW) throw new IllegalStateException("Dispatcher is closed");
+            if (scheduledOwner != null && scheduledOwner.state != State.STOPPING) {
+                throw new IllegalStateException("Another dispatcher owns the native engine");
+            }
+            state = State.STARTING;
+            scheduledOwner = this;
+            ENGINE.execute(this::runStartup);
+        }
+    }
+
+    /** True only while this instance is executing on the shared engine thread. */
+    public boolean isOwnerThread() {
+        return CURRENT.get() == this;
+    }
 
     /**
-     * Start the dispatcher.
-     * This function immediately executes the native startup process on the single thread
-     * and begins processing the job queue.
+     * Run in the engine domain. Reentrant owner calls run inline rather than waiting on themselves.
+     * A timeout cancels queued work, not a native call that has already begun; that call still
+     * finishes before finalization. Interrupted callers retain their interrupt status.
      */
-    public void start() {
-
-        // Launch the main loop on the single thread
-        internalExecutor.execute(() -> {
-            synchronized (lifecycleLock) {
-                if (isRunning.compareAndSet(false, true)) {
-                    try {
-                        controller.nativeStartup();
-
-                        // Main message loop: runs until 'isRunning' is set to false
-                        while (isRunning.get() && !Thread.currentThread().isInterrupted()) {
-                            // Blocks until a job is available (similar to Kotlin's queue.take())
-                            WrappedRunnable block = queue.take();
-
-                            // The 'EMPTY' sentinel is used to break the loop on stop()
-                            if (block == WrappedRunnable.EMPTY) {
-                                break;
-                            }
-                            block.run();
-                        }
-                    } catch (InterruptedException e) {
-                        Thread.currentThread().interrupt(); // Restore interrupt status
-                    } finally {
-                        controller.nativeFinalize();
-                        // Executor is not shut down here, just the loop breaks.
-                    }
+    public <T> T submit(Callable<T> block) {
+        Objects.requireNonNull(block);
+        if (Thread.currentThread() == engineThread) {
+            synchronized (ENGINE_LOCK) {
+                requireAccepting();
+                if (!isOwnerThread()) {
+                    throw new IllegalStateException("Cannot wait for another dispatcher on the engine thread");
                 }
             }
-        });
+            try {
+                return block.call();
+            } catch (Exception error) {
+                error.printStackTrace();
+                return null;
+            }
+        }
+        Job<T> job = enqueue(block, null);
+        try {
+            return job.get(JOB_WAITING_LIMIT, TimeUnit.MILLISECONDS);
+        } catch (TimeoutException error) {
+            cancel(job);
+            return null;
+        } catch (InterruptedException error) {
+            cancel(job);
+            Thread.currentThread().interrupt();
+            return null;
+        } catch (CancellationException error) {
+            return null;
+        } catch (ExecutionException error) {
+            if (error.getCause() instanceof Error) throw (Error) error.getCause();
+            error.getCause().printStackTrace();
+            return null;
+        }
+    }
+
+    /** Always queues, including when called from native callbacks on the owner thread. */
+    public void dispatch(Runnable block) {
+        Objects.requireNonNull(block);
+        enqueue(() -> { block.run(); return null; }, block);
     }
 
     /**
-     * Stop the dispatcher gracefully.
-     * This function blocks until the dispatcher's main loop and native finalize are complete.
-     *
-     * @return A list of the underlying Runnables that were not executed (remaining jobs).
+     * Close admission immediately, cancel unstarted work, and queue finalization without waiting.
+     * Safe during startup and from native callbacks; the shared executor is never shut down here.
+     */
+    public void stopAsync() {
+        synchronized (ENGINE_LOCK) {
+            requestStop();
+        }
+    }
+
+    /**
+     * Asynchronous-close semantics plus a wait for finalization, for non-UI callers only.
+     * Never waits on the engine thread (even when closing another instance), or under ENGINE_LOCK.
+     * Returns the dispatched Runnables cancelled by this call; submitted Callables are cancelled too.
      */
     public List<Runnable> stop() {
-        if (isRunning.compareAndSet(true, false)) {
-            // 1. Offer the sentinel to break the blocking 'queue.take()' in the main loop
-            queue.offer(WrappedRunnable.EMPTY);
-
-            // 2. Block until the main loop finishes its synchronized section (nativeFinalize done)
-            //    We submit a blocking task and wait for its completion.
-            Future<List<Runnable>> future = internalExecutor.submit((Callable<List<Runnable>>) () -> {
-                // This code runs *after* the main loop finishes its lifecycleLock section.
-                synchronized (lifecycleLock) {
-                    List<WrappedRunnable> rest = new ArrayList<>();
-                    // 3. Drain any remaining jobs from the queue (including the sentinel if not consumed)
-                    queue.drainTo(rest);
-
-                    // Convert WrappedRunnable list to Runnable list for return
-                    List<Runnable> result = new ArrayList<>(rest.size());
-                    for (WrappedRunnable wrapped : rest) {
-                        if (wrapped != WrappedRunnable.EMPTY) {
-                            result.add(wrapped.getUnderlyingRunnable());
-                        }
-                    }
-                    return result;
-                }
-            });
-
-            // Block and wait for the final task to complete (i.e., the loop has stopped and queue is drained)
+        List<Runnable> remaining;
+        synchronized (ENGINE_LOCK) {
+            remaining = requestStop();
+        }
+        if (Thread.currentThread() != engineThread) {
             try {
-                // Shut down the executor after the main loop has finished its work
-                internalExecutor.shutdown();
-                // We use future.get() to block until the shutdown-cleanup task is done.
-                return future.get();
-            } catch (InterruptedException | ExecutionException e) {
-                // Attempt a forced shutdown if waiting failed
-                internalExecutor.shutdownNow();
-                // Return what we can, likely an empty list due to the exception
-                return new ArrayList<>();
+                stopped.await();
+            } catch (InterruptedException error) {
+                Thread.currentThread().interrupt();
             }
-        } else {
-            return new ArrayList<>();
+        }
+        return remaining;
+    }
+
+    // Must be called with ENGINE_LOCK held. The terminal transition cannot be reopened.
+    private List<Runnable> requestStop() {
+        List<Runnable> remaining = new ArrayList<>();
+        if (state == State.NEW) {
+            state = State.STOPPED;
+            stopped.countDown();
+        } else if (state == State.STARTING || state == State.RUNNING) {
+            state = State.STOPPING;
+            for (Job<?> job : pending) {
+                job.cancel(false);
+                ENGINE.remove(job);
+                if (job.runnable != null) remaining.add(job.runnable);
+            }
+            pending.clear();
+            // Admission and this enqueue are atomic with respect to a successor start().
+            ENGINE.execute(this::runFinalize);
+        }
+        return remaining;
+    }
+
+    private void requireAccepting() {
+        if (state != State.STARTING && state != State.RUNNING) {
+            throw new IllegalStateException("Dispatcher is not accepting requests");
         }
     }
 
-    /**
-     * Dispatches a Runnable block to the Rime processing queue.
-     *
-     * @param block The Runnable job to execute.
-     */
-    // Replaces the CoroutineDispatcher's dispatch method
-    public void dispatch(Runnable block) {
-        if (!isRunning.get()) {
-            throw new IllegalStateException("Dispatcher is not in running state!");
+    private <T> Job<T> enqueue(Callable<T> block, Runnable runnable) {
+        synchronized (ENGINE_LOCK) {
+            requireAccepting();
+            Job<T> job = new Job<>(block, runnable);
+            pending.add(job);
+            ENGINE.execute(job);
+            return job;
         }
-        queue.offer(new WrappedRunnable(block));
+    }
+
+    private void cancel(Job<?> job) {
+        synchronized (ENGINE_LOCK) {
+            // Do not interrupt the process-wide engine or its unrelated future owner.
+            job.cancel(false);
+            pending.remove(job);
+            ENGINE.remove(job);
+        }
+    }
+
+    private void runStartup() {
+        CURRENT.set(this);
+        try {
+            // Even a start cancelled before it runs is paired with exactly one finalize.
+            synchronized (ENGINE_LOCK) {
+                if (state != State.STARTING) return;
+            }
+            controller.nativeStartup();
+            synchronized (ENGINE_LOCK) {
+                if (state == State.STARTING) state = State.RUNNING;
+            }
+        } catch (Throwable error) {
+            fail(error);
+        } finally {
+            CURRENT.remove();
+        }
+    }
+
+    private void runFinalize() {
+        CURRENT.set(this);
+        try {
+            controller.nativeFinalize();
+        } catch (Throwable error) {
+            error.printStackTrace();
+            if (error instanceof Error) throw (Error) error;
+        } finally {
+            synchronized (ENGINE_LOCK) {
+                state = State.STOPPED;
+                if (scheduledOwner == this) scheduledOwner = null;
+                stopped.countDown();
+            }
+            CURRENT.remove();
+        }
+    }
+
+    private void fail(Throwable error) {
+        stopAsync();
+        error.printStackTrace();
+        if (error instanceof Error) throw (Error) error;
+    }
+
+    private final class Job<T> extends FutureTask<T> {
+        private final Runnable runnable;
+        private Throwable failure; // Written/read on the engine thread, even after future cancellation.
+
+        Job(Callable<T> callable, Runnable runnable) {
+            super(callable);
+            this.runnable = runnable;
+        }
+
+        @Override
+        protected void setException(Throwable error) {
+            // FutureTask otherwise discards a late Error when a running request timed out.
+            failure = error;
+            super.setException(error);
+        }
+
+        @Override
+        public void run() {
+            synchronized (ENGINE_LOCK) {
+                pending.remove(this);
+                if (isCancelled() || (state != State.STARTING && state != State.RUNNING)) {
+                    cancel(false);
+                    return;
+                }
+            }
+            CURRENT.set(RimeDispatcher.this);
+            try {
+                super.run();
+                if (failure != null && (runnable != null || failure instanceof Error)) {
+                    fail(failure);
+                }
+            } finally {
+                CURRENT.remove();
+            }
+        }
     }
 }

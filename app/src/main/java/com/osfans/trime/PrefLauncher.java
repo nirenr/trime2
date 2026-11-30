@@ -305,8 +305,7 @@ public class PrefLauncher extends Activity {
         boolean ready=rime!=null&&rime.isReady();
         RimeProto.Status current=null;
         if(ready) {
-            try { current=Rime.getRimeStatus(); }
-            catch(RuntimeException ignored) {}
+            current=rime.getStatusCached();
         }
         shownSchemaStatus=current;
         String id=current==null?null:current.getSchemaId();

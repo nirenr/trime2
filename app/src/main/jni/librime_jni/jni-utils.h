@@ -158,7 +158,7 @@ class GlobalRefSingleton {
 
     Rime = reinterpret_cast<jclass>(
         env->NewGlobalRef(env->FindClass("com/osfans/trime/core/Rime")));
-    HandleRimeMessage = env->GetStaticMethodID(Rime, "handleRimeMessage",
+    HandleRimeMessage = env->GetStaticMethodID(Rime, "handleRimeNotification",
                                                "(I[Ljava/lang/Object;)V");
 
     CandidateItem = reinterpret_cast<jclass>(env->NewGlobalRef(

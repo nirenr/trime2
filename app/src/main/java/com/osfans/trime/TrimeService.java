@@ -18,6 +18,7 @@ import android.inputmethodservice.InputMethodService;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.text.Html;
@@ -76,6 +77,7 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileNotFoundException;
 import java.io.InputStream;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Matcher;
@@ -84,13 +86,18 @@ import java.util.regex.Pattern;
 public class TrimeService extends InputMethodService {
     // 1. 常量与静态变量
     private static final String TAG = "TrimeService";
-    private static TrimeService sInstance;
+    private static volatile TrimeService sInstance;
+    private volatile boolean mClosing;
 
 
     // 成员变量 - 逻辑处理与状态
     private Rime mRime;
-    private final Handler mHandler = new Handler();
-    private final Rime.Consumer<RimeMessage<?>> mMessageHandler = this::handleRimeMessage;
+    private final Handler mHandler = new Handler(Looper.getMainLooper());
+    private final ArrayDeque<RimeMessage<?>> mPendingRimeMessages = new ArrayDeque<>();
+    private final Runnable mRimeMessagesRunnable = this::drainRimeMessages;
+    private boolean mRimeMessagesPosted;
+    private boolean mDrainingRimeMessages;
+    private final Rime.Consumer<RimeMessage<?>> mMessageHandler = this::dispatchRimeMessage;
     private AlertDialog mOptionsDialog;
     private CharSequence lastCommittedText;
     private InlineModeType inlinePreedit = InlineModeType.INLINE_NONE;
@@ -111,6 +118,7 @@ public class TrimeService extends InputMethodService {
     private int mClipboardSize = 300;
     private ArrayList<String> mPhrase;
     private RootInputView mRootInputView;
+    private String mRenderedSchemaId;
     private int orientation;
     private int uiMode;
     private String mLastInputClass;
@@ -128,6 +136,50 @@ public class TrimeService extends InputMethodService {
         return sInstance;
     }
 
+    public boolean isClosing() {
+        return mClosing;
+    }
+
+    private boolean isActiveService() {
+        return !mClosing && sInstance == this;
+    }
+
+    private void dispatchRimeMessage(RimeMessage<?> message) {
+        synchronized (mHandler) {
+            if (!isActiveService()) return;
+            mPendingRimeMessages.addLast(message);
+            if (!mRimeMessagesPosted) {
+                mRimeMessagesPosted = true;
+                mHandler.post(mRimeMessagesRunnable);
+            }
+        }
+    }
+
+    // Synchronous key APIs can return an unhandled key after emitting a commit.
+    // Apply their queued responses on main before local fallback/direct commits,
+    // preserving text order without ever making the engine wait for the UI.
+    private void drainRimeMessages() {
+        if (Looper.myLooper() != Looper.getMainLooper() || mDrainingRimeMessages) return;
+        mDrainingRimeMessages = true;
+        try {
+            while (true) {
+                RimeMessage<?> message;
+                synchronized (mHandler) {
+                    if (!isActiveService()) mPendingRimeMessages.clear();
+                    message = mPendingRimeMessages.pollFirst();
+                    if (message == null) {
+                        mRimeMessagesPosted = false;
+                        mHandler.removeCallbacks(mRimeMessagesRunnable);
+                        return;
+                    }
+                }
+                handleRimeMessage(message);
+            }
+        } finally {
+            mDrainingRimeMessages = false;
+        }
+    }
+
     @Override
     public void onCreate() {
         super.onCreate();
@@ -135,25 +187,21 @@ public class TrimeService extends InputMethodService {
         sInstance = this;
         ThemeManager.setTheme(Config.getTheme());
         mRootInputView = new RootInputView(this);
-        LuaUtil.rmDir(new File(Config.getDataDir()), "LOCK");
+        final String savedSchemaId = Function.getPref(this).getString("select_schema_id", "");
         mRime = new Rime(new Runnable() {
             @Override
             public void run() {
-                mHandler.post(new Runnable() {
-                    @Override
-                    public void run() {
-                        // String soft_cursor_key = "soft_cursor";
-                        // Rime.setRimeOption(soft_cursor_key, true); //軟光標
-                        // mRootInputView.setSchema(Rime.getCurrentRimeSchema());
-                        String id = Function.getPref(TrimeService.this).getString("select_schema_id", "");
-                        if (!TextUtils.isEmpty(id))
-                            Rime.selectRimeSchema(id);
+                // This callback runs on the engine queue before its first status
+                // snapshot/READY. Do not bounce restoration through the UI queue.
+                if (isActiveService() && !TextUtils.isEmpty(savedSchemaId)) {
+                    if (!Rime.restoreSchemaIfAvailable(savedSchemaId)) {
+                        Log.w(TAG, "Saved schema unavailable; keeping the engine default");
                     }
-                });
+                }
             }
         });
-        mRime.startup();
         Rime.registerRimeMessageHandler(mMessageHandler);
+        mRime.startup();
         registerClipEvents();
         //String id = Function.getPref(this).getString("select_schema_id", "");
         //if(!TextUtils.isEmpty(id))
@@ -199,13 +247,25 @@ public class TrimeService extends InputMethodService {
 
     @Override
     public void onDestroy() {
-        unregisterClipEvents();
-        mHandler.removeCallbacksAndMessages(null);
-        sInstance = null;
+        synchronized (mHandler) {
+            mClosing = true;
+            mPendingRimeMessages.clear();
+            mRimeMessagesPosted = false;
+            mHandler.removeCallbacksAndMessages(null);
+        }
         Rime.unregisterRimeMessageHandler(mMessageHandler);
-        mRime.finalize();
-        ThemeManager.callFunction("onDestroy");
-        super.onDestroy();
+        if (mRootInputView != null) mRootInputView.dispose();
+        if (sInstance == this) sInstance = null;
+        try {
+            unregisterClipEvents();
+        } finally {
+            try {
+                if (mRime != null) mRime.finalize();
+                ThemeManager.callFunction("onDestroy");
+            } finally {
+                super.onDestroy();
+            }
+        }
     }
 
     @Override
@@ -651,6 +711,7 @@ public class TrimeService extends InputMethodService {
         }
         if (s.length() == 1) {
             mRime.simulateKeySequence(s);
+            drainRimeMessages();
             return;
         }
 
@@ -666,6 +727,7 @@ public class TrimeService extends InputMethodService {
                     commitText(t);
                 } else {
                     mRime.simulateKeySequence(t);
+                    drainRimeMessages();
                 }
             } else {
                 m = p.matcher(s);
@@ -687,6 +749,8 @@ public class TrimeService extends InputMethodService {
 
     // 6. 文本提交与 Rime 消息处理 (Text Commitment & Rime Logic)
     public void commitText(CharSequence text) {
+        if (!isActiveService()) return;
+        drainRimeMessages();
         if (TextUtils.isEmpty(text)) return;
         lastCommittedText = text;
         InputConnection ic = getCurrentInputConnection();
@@ -713,6 +777,7 @@ public class TrimeService extends InputMethodService {
         if (event[0] == RimeKey_VoidSymbol)
             return false;
         boolean ret = mRime.processKey(event[0], event[1]);
+        drainRimeMessages();
         Log.w(TAG, "onRimeKey: " + ret);
         //commitText();
         return ret;
@@ -826,33 +891,26 @@ public class TrimeService extends InputMethodService {
     }
 
 
-    private int idx = 0;
+    private void applySchemaToView(String schemaId, boolean force) {
+        if (!isActiveService() || TextUtils.isEmpty(schemaId)) return;
+        if (force || !schemaId.equals(mRenderedSchemaId)) {
+            mRenderedSchemaId = schemaId;
+            mRootInputView.setSchema(schemaId);
+        }
+    }
 
     private void handleRimeMessage(RimeMessage<?> message) {
+        if (!isActiveService()) return;
         Log.w("rime", "handleRimeMessage:1 " + message.getClass() + ":" + message.getData());
         if (message instanceof RimeMessage.CommitTextMessage) {
             commitText(((RimeMessage.CommitTextMessage) message).data.getText());
         } else if (message instanceof RimeMessage.SchemaMessage) {
-            mRootInputView.setSchema(((RimeMessage.SchemaMessage) message).getData().getId());
+            applySchemaToView(((RimeMessage.SchemaMessage) message).getData().getId(), true);
         } else if (message instanceof RimeMessage.DeployMessage) {
             RimeMessage.DeployMessage msg = (RimeMessage.DeployMessage) message;
             if (msg.getData() == RimeMessage.DeployMessage.State.Success) {
-                idx = 0;
-                //setKeyboard(Rime.getCurrentRimeSchema());
-                //Log.w(TAG, "handleRimeMessage:getCurrentRimeSchema " + Rime.getCurrentRimeSchema());
-                mHandler.postDelayed(new Runnable() {
-                    @Override
-                    public void run() {
-                        if (idx++ > 20)
-                            return;
-                        //Log.w(TAG, "handleRimeMessage:getCurrentRimeSchema " + Rime.getCurrentRimeSchema());
-                        if (TextUtils.isEmpty(Rime.getCurrentRimeSchema())) {
-                            mHandler.postDelayed(this, 10);
-                        } else {
-                            mRootInputView.setSchema(Rime.getCurrentRimeSchema());
-                        }
-                    }
-                }, 10);
+                RimeProto.Status status = mRime.getStatusCached();
+                applySchemaToView(status.getSchemaId(), true);
             }
         } else if (message instanceof RimeMessage.CompositionMessage) {
             updateComposing(((RimeMessage.CompositionMessage) message).getData());
@@ -872,6 +930,9 @@ public class TrimeService extends InputMethodService {
             }
         } else if (message instanceof RimeMessage.StatusMessage) {
             RimeProto.Status status = ((RimeMessage.StatusMessage) message).getData();
+            // Initial session creation need not emit a native SchemaMessage.
+            // Render the actual fallback/restored scheme once from its snapshot.
+            applySchemaToView(status.getSchemaId(), false);
             updateStatus(status);
         }
     }
@@ -881,6 +942,7 @@ public class TrimeService extends InputMethodService {
     private final Runnable mStatusRunnable = new Runnable() {
         @Override
         public void run() {
+            if (!isActiveService()) return;
             // 在执行时再次获取最新的状态，确保 UI 与数据同步
             boolean isComp = mComposing;
             showToolbarView(!isComp);
@@ -889,6 +951,7 @@ public class TrimeService extends InputMethodService {
     };
 
     private void updateStatus(RimeProto.Status status) {
+        if (!isActiveService()) return;
         boolean isComposing = status.isComposing();
 
         // 2. 状态预判：如果状态没变，直接拦截，不往主线程 post 消息
@@ -908,6 +971,7 @@ public class TrimeService extends InputMethodService {
     }
 
     private void updateComposing(RimeProto.Context.Composition data) {
+        if (!isActiveService()) return;
         if (mShowComposingText)
             setComposingText(data.getPreedit());
 
@@ -915,6 +979,7 @@ public class TrimeService extends InputMethodService {
             mHandler.post(new Runnable() {
                 @Override
                 public void run() {
+                    if (!isActiveService()) return;
                     String s = null;
                     switch (inlinePreedit) {
                         case INLINE_PREVIEW:
@@ -963,10 +1028,12 @@ public class TrimeService extends InputMethodService {
     }
 
     public void updateComposing() {
+        if (!isActiveService()) return;
         if (inlinePreedit != InlineModeType.INLINE_NONE) {
             mHandler.post(new Runnable() {
                 @Override
                 public void run() {
+                    if (!isActiveService()) return;
                     String s = null;
                     switch (inlinePreedit) {
                         case INLINE_PREVIEW:
@@ -1029,6 +1096,7 @@ public class TrimeService extends InputMethodService {
     // 7. 视图状态管理与更新 (View State Management)
 
     public void setTheme(String theme) {
+        if (!isActiveService()) return;
         if (Rime.isComposing()) {
             onKey(KeyEvent.KEYCODE_ESCAPE, 0);
             mRime.clearComposition();
@@ -1040,6 +1108,7 @@ public class TrimeService extends InputMethodService {
     }
 
     public void setStyle(String theme) {
+        if (!isActiveService()) return;
         if (Rime.isComposing()) {
             onKey(KeyEvent.KEYCODE_ESCAPE, 0);
             mRime.clearComposition();
@@ -1145,11 +1214,13 @@ public class TrimeService extends InputMethodService {
     private final Runnable mRimeOptionRunnable = new Runnable() {
         @Override
         public void run() {
+            if (!isActiveService()) return;
             mRootInputView.invalidateAllKeys();
         }
     };
 
     private void updateRimeOption() {
+        if (!isActiveService()) return;
         // 2. 移除旧任务（去重）
         mHandler.removeCallbacks(mRimeOptionRunnable);
 
@@ -1563,6 +1634,7 @@ public class TrimeService extends InputMethodService {
 
             @Override
             public void onPrimaryClipChanged() {
+                if (!isActiveService()) return;
                 long currentTime = SystemClock.uptimeMillis();
                 if (currentTime - lastProcessTime < 100) {
                     return;
@@ -1663,6 +1735,7 @@ public class TrimeService extends InputMethodService {
     private AlertDialog mDlg;
 
     public void sendMsg(final String text) {
+        if (!isActiveService()) return;
         //Function.printStackTrace("sendMsg " + text);
         LuaActivity.logs.add(text);
         Log.w(TAG, "sendMsg: " + text);
@@ -1670,6 +1743,7 @@ public class TrimeService extends InputMethodService {
         mHandler.post(new Runnable() {
             @Override
             public void run() {
+                if (!isActiveService()) return;
                 try {
                     sendMsgAux(text);
                 } catch (Exception e) {

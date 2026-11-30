@@ -1,0 +1,27 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+package com.osfans.trime.core;
+import java.util.Objects;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+
+/** Same class name preserves the actual anonymous constructor Rime.this references. */
+public class Rime implements RimeLifecycleOwner {
+// PRODUCTION_MEMBERS
+
+    // Environmental boundaries only: no lifecycle/admission/notification protocol here.
+    public static void startupRime(String shared, String user, String version, boolean fullCheck) {
+        Boundary.start(shared, user, version, fullCheck);
+    }
+    public static void exitRime() { Boundary.exit(); }
+    public static RimeProto.Status getRimeStatus() { return Boundary.status(); }
+    public static boolean selectRimeSchema(String id) { return Boundary.restore(id); }
+    public static SchemaItem[] getRimeSchemaList() { return Boundary.enabled; }
+    public static boolean syncRimeUserData() { return Boundary.sync(); }
+    public void handleRimeMessage(RimeMessage<?> message) {
+        // Do not invent an owner/closing guard: production protocol must provide it.
+        if (message.type == 7) statusCached = (RimeProto.Status) message.params[0];
+        Boundary.cached(this, message);
+    }
+}
