@@ -91,6 +91,8 @@ public class RimeLifecycleImpl implements RimeLifecycle {
                 expectedOldState = State.STARTING;
                 break;
             case STOPPING:
+                // 服务可能在启动完成前被系统销毁。
+                if (oldState == State.STARTING) return;
                 expectedOldState = State.READY;
                 break;
             case STOPPED:

@@ -338,11 +338,19 @@ public class PrefLauncher extends Activity {
         menu.getMenu().add(0,2,1,"下载更多版本");
         menu.getMenu().add(0,3,2,"版本信息");
         if(Build.VERSION.SDK_INT>=31)menu.getMenu().add(0,4,3,"跟随系统动态配色").setCheckable(true).setChecked(dynamic());
+        menu.getMenu().add(0,5,4,"连接实体键盘时显示虚拟键盘").setCheckable(true)
+                .setChecked(Function.loadBoolean(this,TrimeService.PREF_HARDWARE_SOFT_KEYBOARD,false));
         menu.setOnMenuItemClickListener(item -> {switch(item.getItemId()){
             case 1:startActivity(new Intent(this,ToolActivity.class));return true;
             case 2:try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(RELEASES)));}catch(android.content.ActivityNotFoundException e){Toast.makeText(this,RELEASES,Toast.LENGTH_LONG).show();}return true;
             case 3:showVersion();return true;
             case 4:getPreferences(MODE_PRIVATE).edit().putBoolean("home.dynamic",!dynamic()).apply();buildHome();return true;
+            case 5:
+                boolean enabled = !Function.loadBoolean(this,TrimeService.PREF_HARDWARE_SOFT_KEYBOARD,false);
+                Function.saveBoolean(this,TrimeService.PREF_HARDWARE_SOFT_KEYBOARD,enabled);
+                TrimeService service = TrimeService.getInstance();
+                if (service != null) service.refreshHardwareKeyboardMode();
+                return true;
             default:return false;
         }}); menu.show();
     }

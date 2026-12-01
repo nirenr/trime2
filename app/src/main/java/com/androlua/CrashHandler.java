@@ -69,8 +69,9 @@ public class CrashHandler implements UncaughtExceptionHandler
 	public void init(Context context)
 	{
 		mContext = context;
-		//获取系统默认的UncaughtException处理器
-		mDefaultHandler = Thread.getDefaultUncaughtExceptionHandler();
+		// 重复初始化时，不要把自己保存成下一级处理器。
+		Thread.UncaughtExceptionHandler handler = Thread.getDefaultUncaughtExceptionHandler();
+		if (handler != this) mDefaultHandler = handler;
 		//设置该CrashHandler为程序的默认处理器
 		Thread.setDefaultUncaughtExceptionHandler(this);
 	}
@@ -81,24 +82,17 @@ public class CrashHandler implements UncaughtExceptionHandler
 	@Override
 	public void uncaughtException(Thread thread, Throwable ex)
 	{
-		if (!handleException(ex) && mDefaultHandler != null)
-		{
-			//如果用户没有处理则让系统默认的异常处理器来处理
-			mDefaultHandler.uncaughtException(thread, ex);
-		}
-		else
-		{
-			/*try
-			{
-				Thread.sleep(3000);
+		try {
+			handleException(ex);
+		} finally {
+			// 保存日志不代表线程恢复。必须让系统处理致命异常，避免留下失效的 IME 进程。
+			try {
+				if (mDefaultHandler != null && mDefaultHandler != this)
+					mDefaultHandler.uncaughtException(thread, ex);
+			} finally {
+				android.os.Process.killProcess(android.os.Process.myPid());
+				System.exit(10);
 			}
-			catch (InterruptedException e)
-			{
-				Log.e(TAG, "error : ", e);
-			}
-			//退出程序
-			android.os.Process.killProcess(android.os.Process.myPid());
-			System.exit(0);*/
 		}
 	}
 

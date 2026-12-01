@@ -42,22 +42,22 @@ public class Rime implements RimeApi, RimeLifecycleOwner {
     public static final int META_CTRL_ON = RimeKeyEvent.getModifierByName("Control");
     public static final int META_ALT_ON = RimeKeyEvent.getModifierByName("Alt");
     public static final int META_RELEASE_ON = RimeKeyEvent.getModifierByName("Release");
-    private static boolean isAsciiMode;
+    private static volatile boolean isAsciiMode;
     private final RimeLifecycleImpl lifecycleImpl = new RimeLifecycleImpl();
 
     // WARNING: Kotlin Flows cannot be directly mapped to standard Java, this is a conceptual conversion.
     private static final SharedFlowImpl<RimeMessage> messageFlow_ = new SharedFlowImpl<>(15);
     //TODO 获取 LuaApplication.getInstance().getApplicationContext();
     private final TrimeApplication appContext = LuaApplication.getInstance();
-    private static boolean isComposing = false;
-    private static boolean hasMenu = false;
-    private static boolean paging = false;
+    private static volatile boolean isComposing = false;
+    private static volatile boolean hasMenu = false;
+    private static volatile boolean paging = false;
 
     public static boolean isComposing() {
         return isComposing;
     }
 
-    public static void toggleOption(String toggle) {
+    public static synchronized void toggleOption(String toggle) {
         setRimeOption(toggle, !getRimeOption(toggle));
         if(toggle.equals("ascii_mode"))
            isAsciiMode =getRimeOption(toggle);
@@ -126,7 +126,7 @@ public class Rime implements RimeApi, RimeLifecycleOwner {
 
     @Override
     public boolean isReady() {
-        return lifecycleImpl.getCurrentState() == RimeLifecycle.State.READY;
+        return !closing && !reloading && lifecycleImpl.getCurrentState() == RimeLifecycle.State.READY;
     }
 
     @Override
@@ -150,10 +150,10 @@ public class Rime implements RimeApi, RimeLifecycleOwner {
     }
 
 
-    private RimeSchema schemaCached;
-    private RimeProto.Status statusCached = new RimeProto.Status();
-    private RimeProto.Context.Composition compositionCached = new RimeProto.Context.Composition();
-    private RimeProto.Context.Menu menuCached = new RimeProto.Context.Menu();
+    private volatile RimeSchema schemaCached;
+    private volatile RimeProto.Status statusCached = new RimeProto.Status();
+    private volatile RimeProto.Context.Composition compositionCached = new RimeProto.Context.Composition();
+    private volatile RimeProto.Context.Menu menuCached = new RimeProto.Context.Menu();
 
     // Simulating delegated property: AppPrefs.defaultInstance().general.asciiSwitchTips
     private boolean getShowAsciiSwitchTips() {
@@ -166,43 +166,73 @@ public class Rime implements RimeApi, RimeLifecycleOwner {
     private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
     private AtomicReference<ScheduledFuture<?>> asciiSwitchTipsJob = new AtomicReference<>(null);
 
-    // Executor for Rime context operations (simulating CoroutineDispatcher)
     private final RimeDispatcher dispatcher;
+    private final Object lifecycleLock = new Object();
+    private volatile boolean closing;
+    private volatile boolean reloading;
+    // 仅由 rime-main 读写，记录是否需要执行 Native 销毁。
+    private boolean nativeStarted;
 
     public Rime(Runnable runnable) {
-        if (lifecycleImpl.getCurrentState() != RimeLifecycle.State.STOPPED) {
-            throw new IllegalStateException("Rime has already been created!");
-        }
-
         this.dispatcher = new RimeDispatcher(new RimeDispatcher.RimeController() {
             @Override
             public void nativeStartup() {
-                Log.w("rime", "nativeStartup: " );
-                startRime(false);
-                runnable.run();
-                lifecycleImpl.emitState(RimeLifecycle.State.READY);
-                publishCurrentStatus();
+                // 兼容仍直接调用静态 JNI 接口的 Java/Lua 代码：启动、恢复方案、
+                // 首次 session/status 查询作为一个整体，与这些接口互斥。
+                synchronized (Rime.class) {
+                    if (closing) return;
+                    Log.w("rime", "nativeStartup: ");
+                    startRime(false);
+                    nativeStarted = true;
+                    if (closing) return;
+                    runnable.run();
+                    RimeProto.Status status = readCurrentStatus();
+                    cacheInitialStatus(status);
+                    synchronized (lifecycleLock) {
+                        if (closing) return;
+                        lifecycleImpl.emitState(RimeLifecycle.State.READY);
+                    }
+                    publishCurrentStatus(status);
+                }
             }
 
             @Override
             public void nativeFinalize() {
-                Log.w("rime", "nativeFinalize: " );
-                exitRime();
+                try {
+                    synchronized (Rime.class) {
+                        if (nativeStarted) {
+                            Log.w("rime", "nativeFinalize: ");
+                            exitRime();
+                            nativeStarted = false;
+                        }
+                    }
+                } finally {
+                    synchronized (lifecycleLock) {
+                        closing = true;
+                        if (lifecycleImpl.getCurrentState() != RimeLifecycle.State.STOPPING)
+                            lifecycleImpl.emitState(RimeLifecycle.State.STOPPING);
+                        lifecycleImpl.emitState(RimeLifecycle.State.STOPPED);
+                    }
+                    unregisterRimeMessageHandler(mMessageHandler);
+                    scheduler.shutdownNow();
+                }
             }
         });
     }
 
-    // Helper method to run code on the Rime dispatcher (Simulating withContext)
     private <T> T withRimeContext(Callable<T> block) {
-        // In a real Android Java environment, you would use an Executor or a specific Handler/Thread
-        // here to synchronize access to Rime JNI calls. For this conversion, we assume
-        // RimeDispatcher handles execution.
-        try {
-            return dispatcher.submit(block);
-        } catch (Exception e) {
-            //Timber.e(e, "Rime context execution failed.");
-            return null; // Handle error appropriately
+        if (!isReady()) return null;
+        // JNI 回调若来自其他线程，不能持有 Rime 锁再等待 rime-main。
+        if (Thread.holdsLock(Rime.class) && !dispatcher.isWorkerThread()) {
+            Log.w("rime", "Skip synchronous dispatcher call from JNI callback");
+            return null;
         }
+        return dispatcher.submit(() -> {
+            synchronized (Rime.class) {
+                if (!isReady()) return null;
+                return block.call();
+            }
+        });
     }
 
     // --- RimeApi Implementation (Public Methods) ---
@@ -219,25 +249,48 @@ public class Rime implements RimeApi, RimeLifecycleOwner {
 
     @Override
     public void deploy() {
-        withRimeContext((Callable<String>) () -> {
-            Rime.exitRime();
-            Rime.startRime(true);
-            publishCurrentStatus();
-            return null;
-        });
+        requestDeploy();
     }
+
+    /** 返回是否成功进入工作队列，供部署对话框处理引擎未就绪的情况。 */
+    public boolean requestDeploy() {
+        return reload(true);
+    }
+
     public void restart() {
-        withRimeContext((Callable<String>) () -> {
-            Rime.exitRime();
-            Rime.startRime(false);
-            publishCurrentStatus();
-            return null;
-        });
+        reload(false);
+    }
+
+    private boolean reload(boolean fullCheck) {
+        synchronized (lifecycleLock) {
+            if (!isReady()) return false;
+            reloading = true;
+            // 部署和重启本来就是耗时操作，明确异步执行，不再靠 submit 超时返回。
+            boolean accepted = dispatcher.tryDispatch(() -> {
+                synchronized (Rime.class) {
+                    RimeProto.Status status;
+                    try {
+                        if (closing) return;
+                        exitRime();
+                        nativeStarted = false;
+                        startRime(fullCheck);
+                        nativeStarted = true;
+                        status = readCurrentStatus();
+                        cacheInitialStatus(status);
+                    } finally {
+                        reloading = false;
+                    }
+                    publishCurrentStatus(status);
+                }
+            });
+            if (!accepted) reloading = false;
+            return accepted;
+        }
     }
 
     @Override
     public boolean syncUserData() {
-        return withRimeContext(Rime::syncRimeUserData);
+        return Boolean.TRUE.equals(withRimeContext(Rime::syncRimeUserData));
     }
 
     @Override
@@ -439,7 +492,7 @@ public class Rime implements RimeApi, RimeLifecycleOwner {
     // --- Private Helper Methods ---
 
     @SuppressLint("StringFormatIn//Timber")
-    public static void startRime(boolean fullCheck) {
+    public static synchronized void startRime(boolean fullCheck) {
         DataManager.sync();
         String sharedDataDir = DataManager.getSharedDataDir().getAbsolutePath();
         String userDataDir = DataManager.getUserDataDir().getAbsolutePath();
@@ -527,14 +580,12 @@ public class Rime implements RimeApi, RimeLifecycleOwner {
 
     public void handleRimeMessage(RimeMessage<?> message) {
         if (message instanceof RimeMessage.SchemaMessage) {
-            RimeMessage.SchemaMessage msg = (RimeMessage.SchemaMessage) message;
-            this.statusCached = getRimeStatus();
-            isComposing=statusCached.isComposing();
-            isAsciiMode =statusCached.isAsciiMode();
-            this.schemaCached = new RimeSchema(msg.getData().getId());
-         } else if (message instanceof RimeMessage.OptionMessage) {
+            RimeProto.Status status = getRimeStatus();
+            if (status != null) cacheInitialStatus(status);
+        } else if (message instanceof RimeMessage.OptionMessage) {
             RimeMessage.OptionMessage msg = (RimeMessage.OptionMessage) message;
             RimeProto.Status status = getRimeStatus();
+            if (status == null) return;
             isComposing=status.isComposing();
             this.statusCached = status;
             updateSchemaCached(status);
@@ -607,10 +658,7 @@ public class Rime implements RimeApi, RimeLifecycleOwner {
 
         } else if (message instanceof RimeMessage.StatusMessage) {
             RimeProto.Status status = ((RimeMessage.StatusMessage) message).getData();
-            this.statusCached = status;
-            isComposing=statusCached.isComposing();
-            isAsciiMode =statusCached.isAsciiMode();
-            updateSchemaCached(status);
+            if (status != null) cacheInitialStatus(status);
         }
     }
 
@@ -655,35 +703,56 @@ public class Rime implements RimeApi, RimeLifecycleOwner {
         };
         asciiSwitchTipsJob.set(scheduler.schedule(job, 1000L, TimeUnit.MILLISECONDS));
     }
-    // 1. 在类中定义一个成员变量来保存监听器
-    private final Rime.Consumer<RimeMessage<?>> mMessageHandler = this::handleRimeMessage;
+    // Schema/Option 可能在 Native 创建 session 的过程中回调。缓存查询延后到
+    // 当前 JNI 操作返回之后；不能在回调内再次触发 session 创建。
+    private final Rime.Consumer<RimeMessage<?>> mMessageHandler = this::onRimeMessage;
+
+    private void onRimeMessage(RimeMessage<?> message) {
+        if (closing) return;
+        if (message instanceof RimeMessage.SchemaMessage || message instanceof RimeMessage.OptionMessage) {
+            if (isReady()) dispatcher.tryDispatch(() -> {
+                synchronized (Rime.class) {
+                    if (isReady()) handleRimeMessage(message);
+                }
+            });
+        } else {
+            handleRimeMessage(message);
+            // 若部署完成通知晚于 startupRime 返回，也在工作队列重新读取状态。
+            if (message instanceof RimeMessage.DeployMessage
+                    && ((RimeMessage.DeployMessage) message).getData() == RimeMessage.DeployMessage.State.Success
+                    && isReady()) {
+                dispatcher.tryDispatch(() -> {
+                    synchronized (Rime.class) {
+                        if (isReady()) publishCurrentStatus(readCurrentStatus());
+                    }
+                });
+            }
+        }
+    }
 
     public void startup() {
-        if (lifecycleImpl.getCurrentState() != RimeLifecycle.State.STOPPED) {
-            //Timber.w("Skip starting rime: not at stopped state!");
-            return;
-        }
-        if (appContext.isStorageAvailable()) {
-            registerRimeMessageHandler(mMessageHandler);
-            lifecycleImpl.emitState(RimeLifecycle.State.STARTING);
-            dispatcher.start();
+        synchronized (lifecycleLock) {
+            if (closing || lifecycleImpl.getCurrentState() != RimeLifecycle.State.STOPPED) return;
+            if (appContext.isStorageAvailable()) {
+                registerRimeMessageHandler(mMessageHandler);
+                lifecycleImpl.emitState(RimeLifecycle.State.STARTING);
+                dispatcher.start();
+            }
         }
     }
 
     public void finalize() {
-        if (lifecycleImpl.getCurrentState() != RimeLifecycle.State.READY) {
-            //Timber.w("Skip stopping rime: not at ready state!");
-            return;
+        synchronized (lifecycleLock) {
+            if (lifecycleImpl.getCurrentState() == RimeLifecycle.State.STOPPED) return;
+            if (!closing) {
+                closing = true;
+                lifecycleImpl.emitState(RimeLifecycle.State.STOPPING);
+            }
         }
-        lifecycleImpl.emitState(RimeLifecycle.State.STOPPING);
-        //Timber.i("Rime finalize()");
-        List<Runnable> pendingJobs = dispatcher.stop();
-        if (!pendingJobs.isEmpty()) {
-            //Timber.w(pendingJobs.size() + " job(s) didn't get a chance to run!");
-        }
-        lifecycleImpl.emitState(RimeLifecycle.State.STOPPED);
         unregisterRimeMessageHandler(mMessageHandler);
         scheduler.shutdownNow();
+        // 不能持有生命周期锁等待工作线程；STARTING 状态也必须完成清理。
+        dispatcher.stop();
     }
 
 
@@ -696,99 +765,113 @@ public class Rime implements RimeApi, RimeLifecycleOwner {
     // Callbacks may register/unregister on the UI thread while native Rime emits messages.
     private static final CopyOnWriteArrayList<Consumer<RimeMessage<?>>> rimeMessageHandlers = new CopyOnWriteArrayList<>();
 
-    // A quiet startup (or restart) need not emit a native SchemaMessage. Publish the
-    // ordinary StatusMessage once after initialization completes, even without typing.
-    private static void publishCurrentStatus() {
+    private static RimeProto.Status readCurrentStatus() {
         try {
-            RimeProto.Status status = getRimeStatus();
-            if (status != null && !TextUtils.isEmpty(status.getSchemaId())) {
-                handleRimeMessage(7, new Object[]{status});
-            }
+            return getRimeStatus();
         } catch (RuntimeException e) {
-            Log.w("rime", "Unable to publish initial schema status", e);
+            Log.w("rime", "Unable to read initial schema status", e);
+            return null;
         }
     }
 
+    private void cacheInitialStatus(RimeProto.Status status) {
+        if (status == null) return;
+        statusCached = status;
+        isComposing = status.isComposing();
+        isAsciiMode = status.isAsciiMode();
+        updateSchemaCached(status);
+    }
+
+    private void publishCurrentStatus(RimeProto.Status status) {
+        if (!isReady() || status == null || TextUtils.isEmpty(status.getSchemaId())) return;
+        // 使用 READY 前已取得的状态，不再从另一个线程触发首次 session 创建。
+        handleRimeMessage(7, new Object[]{status});
+        String name = TextUtils.isEmpty(status.getSchemaName()) ? status.getSchemaId() : status.getSchemaName();
+        handleRimeMessage(1, new Object[]{status.getSchemaId() + "/" + name});
+    }
+
+    // 保持 JNI 方法名、参数与返回值不变。静态同步方法与上面的 Rime.class
+    // 使用同一把锁，兼容尚未迁移到 dispatcher 的直接调用者。
     // init
-    public static native void startupRime(
+    public static synchronized native void startupRime(
             String sharedDir,
             String userDir,
             String versionName,
             boolean fullCheck
     );
 
-    public static native void exitRime();
+    public static synchronized native void exitRime();
 
-    public static native boolean deployRimeSchemaFile(String schemaFile);
+    public static synchronized native boolean deployRimeSchemaFile(String schemaFile);
 
-    public static native boolean deployRimeConfigFile(
+    public static synchronized native boolean deployRimeConfigFile(
             String fileName,
             String versionKey
     );
 
-    public static native boolean syncRimeUserData();
+    public static synchronized native boolean syncRimeUserData();
 
     // input
-    public static native boolean processRimeKey(
+    public static synchronized native boolean processRimeKey(
             int keycode,
             int mask
     );
 
-    public static native boolean commitRimeComposition();
+    public static synchronized native boolean commitRimeComposition();
 
-    public static native void clearRimeComposition();
+    public static synchronized native void clearRimeComposition();
 
     // output
-    public static native RimeProto.Commit getRimeCommit();
+    public static synchronized native RimeProto.Commit getRimeCommit();
 
-    public static native RimeProto.Context getRimeContext();
+    public static synchronized native RimeProto.Context getRimeContext();
 
-    public static native RimeProto.Status getRimeStatus();
+    public static synchronized native RimeProto.Status getRimeStatus();
 
     // runtime options
-    public static native void setRimeOption(
+    public static synchronized native void setRimeOption(
             String option,
             boolean value
     );
 
-    public static native boolean getRimeOption(String option);
+    public static synchronized native boolean getRimeOption(String option);
 
-    public static native SchemaItem[] getRimeSchemaList();
+    public static synchronized native SchemaItem[] getRimeSchemaList();
 
-    public static native String getCurrentRimeSchema();
+    public static synchronized native String getCurrentRimeSchema();
 
-    public static native boolean selectRimeSchema(String schemaId);
+    public static synchronized native boolean selectRimeSchema(String schemaId);
 
     // testing
-    public static native boolean simulateRimeKeySequence(String keySequence);
+    public static synchronized native boolean simulateRimeKeySequence(String keySequence);
 
-    public static native String getRimeRawInput();
+    public static synchronized native String getRimeRawInput();
 
-    public static native int getRimeCaretPos();
+    public static synchronized native int getRimeCaretPos();
 
-    public static native void setRimeCaretPos(int caretPos);
+    public static synchronized native void setRimeCaretPos(int caretPos);
 
-    public static native boolean selectRimeCandidateOnCurrentPage(int index);
+    public static synchronized native boolean selectRimeCandidateOnCurrentPage(int index);
 
-    public static native boolean deleteRimeCandidateOnCurrentPage(int index);
+    public static synchronized native boolean deleteRimeCandidateOnCurrentPage(int index);
 
-    public static native boolean selectRimeCandidate(int index);
+    public static synchronized native boolean selectRimeCandidate(int index);
 
-    public static native boolean forgetRimeCandidate(int index);
+    public static synchronized native boolean forgetRimeCandidate(int index);
 
-    public static native boolean changeRimeCandidatePage(boolean backward);
+    public static synchronized native boolean changeRimeCandidatePage(boolean backward);
 
-    public static native boolean highlightRimeCandidate(int index);
+    public static synchronized native boolean highlightRimeCandidate(int index);
 
-    public static native int getHighlightRimeCandidate();
+    public static synchronized native int getHighlightRimeCandidate();
 
-    public static native SchemaItem[] getAvailableRimeSchemaList();
+    public static synchronized native SchemaItem[] getAvailableRimeSchemaList();
 
-    public static native SchemaItem[] getSelectedRimeSchemaList();
+    public static synchronized native SchemaItem[] getSelectedRimeSchemaList();
 
-    public static native boolean selectRimeSchemas(String[] schemaIds);
+    public static synchronized native boolean selectRimeSchemas(String[] schemaIds);
 
-    public static native CandidateItem[] getRimeCandidates(
+    public static synchronized native CandidateItem[] getRimeCandidates(
             int startIndex,
             int limit
     );

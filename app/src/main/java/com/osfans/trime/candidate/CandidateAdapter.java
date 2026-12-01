@@ -291,6 +291,22 @@ public class CandidateAdapter extends RecyclerView.Adapter<CandidateAdapter.Cand
         notifyDataSetChanged();
     }
 
+    /** Rime 选单由引擎维护选中项，刷新 UI 时不得把第一个候选写回引擎。 */
+    public int setMenuData(ArrayList<CandidateItem> next, int highlightedIndex) {
+        mData.clear();
+        mData.addAll(next);
+        mIdx = -1;
+        for (int i = 0; i < mData.size(); i++) {
+            if (mData.get(i).getIndex() == highlightedIndex) {
+                mIdx = i;
+                break;
+            }
+        }
+        oldIdx = mIdx;
+        notifyDataSetChanged();
+        return mIdx;
+    }
+
     private RecyclerView mRecyclerView;
 
     @Override
@@ -322,11 +338,12 @@ public class CandidateAdapter extends RecyclerView.Adapter<CandidateAdapter.Cand
     }
 
     private void scrollToIdx() {
+        if (mIdx < 0 || mIdx >= mData.size()) return;
         if (mRecyclerView != null) {
             // 自动滚动到 mIdx 所在位置
             mRecyclerView.smoothScrollToPosition(mIdx);
         }
-        notifyItemChanged(oldIdx);
+        if (oldIdx >= 0 && oldIdx < mData.size()) notifyItemChanged(oldIdx);
         oldIdx = mIdx;
         notifyItemChanged(mIdx);
         /*mHandler.postDelayed(new Runnable() {
@@ -339,7 +356,7 @@ public class CandidateAdapter extends RecyclerView.Adapter<CandidateAdapter.Cand
     }
 
     public void setIdx(int idx) {
-        if (idx < 0 || idx >= getItemCount() - 1)
+        if (idx < 0 || idx >= getItemCount())
             return;
         mIdx = idx;
         scrollToIdx();

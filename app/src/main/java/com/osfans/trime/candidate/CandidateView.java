@@ -133,6 +133,10 @@ public class CandidateView extends LinearLayout implements View.OnClickListener 
 
 
     public void update() {
+        if (mTrime.isRimeSwitcherMenu()) {
+            showSwitcherMenu();
+            return;
+        }
         if (mListView.isComputingLayout()) {
             mListView.post(this::update);
             return;
@@ -145,6 +149,10 @@ public class CandidateView extends LinearLayout implements View.OnClickListener 
     }
 
     public void show() {
+        if (mTrime.isRimeSwitcherMenu()) {
+            showSwitcherMenu();
+            return;
+        }
         int mIdx = Rime.getHighlightRimeCandidate();
         if (mIdx > 0) {
             mAdapter.setIdx(mIdx);
@@ -167,6 +175,10 @@ public class CandidateView extends LinearLayout implements View.OnClickListener 
     }
 
     public void show(int idx) {
+        if (mTrime.isRimeSwitcherMenu()) {
+            showSwitcherMenu();
+            return;
+        }
         int mIdx = Rime.getHighlightRimeCandidate();
         if (mIdx > 0) {
             mAdapter.setIdx(mIdx);
@@ -199,6 +211,22 @@ public class CandidateView extends LinearLayout implements View.OnClickListener 
         root.setContentDescription(text);
         // 发送事件
         root.sendAccessibilityEvent(AccessibilityEvent.TYPE_VIEW_SELECTED);
+    }
+
+    private void showSwitcherMenu() {
+        if (mListView.isComputingLayout()) {
+            mListView.post(this::show);
+            return;
+        }
+        // F4/方向键可能直接跳到尚未装载的项，按引擎的绝对索引刷新。
+        int highlighted = Rime.getHighlightRimeCandidate();
+        CandidatesManager.reset();
+        CandidatesManager.resetFilter();
+        int selected = mAdapter.setMenuData(CandidatesManager.next(Math.max(10, highlighted + 1)), highlighted);
+        if (selected >= 0) {
+            mListView.scrollToPosition(selected);
+            announceCandidate(selected);
+        }
     }
 
     public void showToolbarView(boolean b) {
@@ -239,7 +267,9 @@ public class CandidateView extends LinearLayout implements View.OnClickListener 
     }
 
     public void setData(ArrayList<CandidateItem> data) {
-        mAdapter.setData(data);
+        if (mTrime.isRimeSwitcherMenu())
+            mAdapter.setMenuData(data, Rime.getHighlightRimeCandidate());
+        else mAdapter.setData(data);
     }
 
     public int getIdx() {
@@ -261,7 +291,7 @@ public class CandidateView extends LinearLayout implements View.OnClickListener 
     }
 
     public void setIdx(int idx) {
-        if(idx<0||idx>=mAdapter.getItemCount()-1)
+        if(idx<0||idx>=mAdapter.getItemCount())
             return;
         LinearLayoutManager layoutManager = (LinearLayoutManager) mListView.getLayoutManager();
         if (layoutManager != null) {

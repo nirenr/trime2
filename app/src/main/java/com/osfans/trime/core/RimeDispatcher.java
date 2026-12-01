@@ -3,64 +3,38 @@ package com.osfans.trime.core;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import java.util.concurrent.atomic.AtomicBoolean;
-
 
 /**
- * RimeDispatcher is a wrapper of a single-threaded executor that runs RimeController.
- * It provides a method for dispatching jobs to the executor's internal queue.
- * It also provides a stop() method to gracefully stop the executor and return the remaining jobs.
- *
- * Adapted from [fcitx5-android/FcitxDispatcher.kt].
+ * Rime 的启停、同步调用和异步任务共用一个工作队列。
+ * 保留原有 API，避免 submit() 绕过引擎生命周期。
+ * Adapted from fcitx5-android/FcitxDispatcher.kt.
  */
 public final class RimeDispatcher {
-
-    // --- Static Constants (from Companion Object) ---
-
     private static final long JOB_WAITING_LIMIT = 2000L; // ms
-
-    // 使用固定大小的线程池
-    private final ExecutorService executor = Executors.newFixedThreadPool(1);
-
-    public <T> T submit(Callable<T> block) {
-        try {
-            //return block.call();
-            return executor.submit(block).get(2,TimeUnit.SECONDS);
-        } catch (Exception e) {
-            e.printStackTrace();
-           return null;
-        }
-    }
-
-    // --- Interfaces ---
 
     public interface RimeController {
         void nativeStartup();
         void nativeFinalize();
     }
 
-    // --- WrappedRunnable Class ---
-
-    /**
-     * Wraps a standard Runnable to track execution time and provide a debug name.
-     */
     public static final class WrappedRunnable implements Runnable {
         private final Runnable runnable;
         private final String name;
-        private final long time;
-        private boolean started = false;
+        private volatile boolean started = false;
 
         public WrappedRunnable(Runnable runnable, String name) {
             this.runnable = runnable;
             this.name = name;
-            this.time = System.currentTimeMillis();
         }
 
         public WrappedRunnable(Runnable runnable) {
@@ -71,16 +45,8 @@ public final class RimeDispatcher {
             return started;
         }
 
-        private long getDelta() {
-            return System.currentTimeMillis() - time;
-        }
-
         @Override
         public void run() {
-            long delta = getDelta();
-            if (delta > JOB_WAITING_LIMIT) {
-                //Timber.w("%s has waited %d ms to get run since created!", toString(), delta);
-            }
             started = true;
             runnable.run();
         }
@@ -98,122 +64,178 @@ public final class RimeDispatcher {
         }
     }
 
-    // --- RimeDispatcher Fields ---
-
     private final RimeController controller;
-    private final ExecutorService internalExecutor;
+    private final ExecutorService executor;
     private final LinkedBlockingQueue<WrappedRunnable> queue = new LinkedBlockingQueue<>();
-    private final AtomicBoolean isRunning = new AtomicBoolean(false);
-    private final Object lifecycleLock = new Object(); // Replaces Kotlin's Mutex
-
-    // --- Constructor ---
+    private final Object lifecycleLock = new Object();
+    private final CountDownLatch terminated = new CountDownLatch(1);
+    private volatile Thread worker;
+    private boolean started;
+    private volatile boolean stopping;
 
     public RimeDispatcher(RimeController controller) {
         this.controller = controller;
-        // Simulates the Executors.newSingleThreadExecutor { Thread(it, "rime-main") } setup
-        this.internalExecutor = Executors.newSingleThreadExecutor(r -> {
-            Thread t = new Thread(r);
-            t.setName("rime-main");
-            return t;
-        });
+        executor = Executors.newSingleThreadExecutor(runnable -> new Thread(runnable, "rime-main"));
     }
 
-    // --- Public Methods ---
-
-    /**
-     * Start the dispatcher.
-     * This function immediately executes the native startup process on the single thread
-     * and begins processing the job queue.
-     */
     public void start() {
+        synchronized (lifecycleLock) {
+            if (started || stopping) return;
+            started = true;
+            executor.execute(this::runLoop);
+        }
+    }
 
-        // Launch the main loop on the single thread
-        internalExecutor.execute(() -> {
+    private void runLoop() {
+        worker = Thread.currentThread();
+        try {
+            controller.nativeStartup();
+            while (!stopping) {
+                WrappedRunnable task = queue.take();
+                if (task == WrappedRunnable.EMPTY) break;
+                task.run();
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } finally {
+            // 即使启动或异步任务抛出异常，也由同一个工作线程负责销毁引擎。
             synchronized (lifecycleLock) {
-                if (isRunning.compareAndSet(false, true)) {
-                    try {
-                        controller.nativeStartup();
-
-                        // Main message loop: runs until 'isRunning' is set to false
-                        while (isRunning.get() && !Thread.currentThread().isInterrupted()) {
-                            // Blocks until a job is available (similar to Kotlin's queue.take())
-                            WrappedRunnable block = queue.take();
-
-                            // The 'EMPTY' sentinel is used to break the loop on stop()
-                            if (block == WrappedRunnable.EMPTY) {
-                                break;
-                            }
-                            block.run();
-                        }
-                    } catch (InterruptedException e) {
-                        Thread.currentThread().interrupt(); // Restore interrupt status
-                    } finally {
-                        controller.nativeFinalize();
-                        // Executor is not shut down here, just the loop breaks.
-                    }
-                }
+                stopping = true;
+                cancelPending();
             }
-        });
-    }
-
-    /**
-     * Stop the dispatcher gracefully.
-     * This function blocks until the dispatcher's main loop and native finalize are complete.
-     *
-     * @return A list of the underlying Runnables that were not executed (remaining jobs).
-     */
-    public List<Runnable> stop() {
-        if (isRunning.compareAndSet(true, false)) {
-            // 1. Offer the sentinel to break the blocking 'queue.take()' in the main loop
-            queue.offer(WrappedRunnable.EMPTY);
-
-            // 2. Block until the main loop finishes its synchronized section (nativeFinalize done)
-            //    We submit a blocking task and wait for its completion.
-            Future<List<Runnable>> future = internalExecutor.submit((Callable<List<Runnable>>) () -> {
-                // This code runs *after* the main loop finishes its lifecycleLock section.
-                synchronized (lifecycleLock) {
-                    List<WrappedRunnable> rest = new ArrayList<>();
-                    // 3. Drain any remaining jobs from the queue (including the sentinel if not consumed)
-                    queue.drainTo(rest);
-
-                    // Convert WrappedRunnable list to Runnable list for return
-                    List<Runnable> result = new ArrayList<>(rest.size());
-                    for (WrappedRunnable wrapped : rest) {
-                        if (wrapped != WrappedRunnable.EMPTY) {
-                            result.add(wrapped.getUnderlyingRunnable());
-                        }
-                    }
-                    return result;
-                }
-            });
-
-            // Block and wait for the final task to complete (i.e., the loop has stopped and queue is drained)
             try {
-                // Shut down the executor after the main loop has finished its work
-                internalExecutor.shutdown();
-                // We use future.get() to block until the shutdown-cleanup task is done.
-                return future.get();
-            } catch (InterruptedException | ExecutionException e) {
-                // Attempt a forced shutdown if waiting failed
-                internalExecutor.shutdownNow();
-                // Return what we can, likely an empty list due to the exception
-                return new ArrayList<>();
+                controller.nativeFinalize();
+            } finally {
+                executor.shutdown();
+                terminated.countDown();
             }
-        } else {
-            return new ArrayList<>();
         }
     }
 
-    /**
-     * Dispatches a Runnable block to the Rime processing queue.
-     *
-     * @param block The Runnable job to execute.
-     */
-    // Replaces the CoroutineDispatcher's dispatch method
-    public void dispatch(Runnable block) {
-        if (!isRunning.get()) {
-            throw new IllegalStateException("Dispatcher is not in running state!");
+    boolean isWorkerThread() {
+        return Thread.currentThread() == worker;
+    }
+
+    private boolean enqueue(WrappedRunnable task) {
+        synchronized (lifecycleLock) {
+            if (!started || stopping) return false;
+            queue.offer(task);
+            return true;
         }
-        queue.offer(new WrappedRunnable(block));
+    }
+
+    public <T> T submit(Callable<T> block) {
+        // 工作线程内的嵌套调用不能提交给自己再等待。
+        if (isWorkerThread()) {
+            if (stopping) return null;
+            try {
+                return block.call();
+            } catch (Exception e) {
+                e.printStackTrace();
+                return null;
+            }
+        }
+        FutureTask<T> task = new FutureTask<>(block);
+        WrappedRunnable wrapped = new WrappedRunnable(task);
+        if (!enqueue(wrapped)) return null;
+        try {
+            return task.get(JOB_WAITING_LIMIT, TimeUnit.MILLISECONDS);
+        } catch (TimeoutException e) {
+            // 只取消仍在队列里的任务；已进入 JNI 的任务不能强行中断。
+            if (queue.remove(wrapped)) {
+                task.cancel(false);
+                return null;
+            }
+            return awaitCompletion(task);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            if (queue.remove(wrapped)) {
+                task.cancel(false);
+                return null;
+            }
+            return awaitCompletion(task);
+        } catch (CancellationException e) {
+            return null;
+        } catch (ExecutionException e) {
+            e.getCause().printStackTrace();
+            return null;
+        }
+    }
+
+    // 已经开始的操作必须等到真实结果，避免返回失败后又迟到上屏。
+    private static <T> T awaitCompletion(Future<T> task) {
+        boolean interrupted = false;
+        try {
+            while (true) {
+                try {
+                    return task.get();
+                } catch (InterruptedException e) {
+                    interrupted = true;
+                } catch (CancellationException e) {
+                    return null;
+                } catch (ExecutionException e) {
+                    e.getCause().printStackTrace();
+                    return null;
+                }
+            }
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt();
+        }
+    }
+
+    boolean tryDispatch(Runnable block) {
+        return enqueue(new WrappedRunnable(block));
+    }
+
+    public void dispatch(Runnable block) {
+        if (!tryDispatch(block))
+            throw new IllegalStateException("Dispatcher is not in running state!");
+    }
+
+    // 仅在持有 lifecycleLock 时调用；撤销 FutureTask 以唤醒正在等待的调用者。
+    private List<Runnable> cancelPending() {
+        List<WrappedRunnable> pending = new ArrayList<>();
+        queue.drainTo(pending);
+        List<Runnable> result = new ArrayList<>(pending.size());
+        for (WrappedRunnable wrapped : pending) {
+            if (wrapped == WrappedRunnable.EMPTY) continue;
+            Runnable task = wrapped.getUnderlyingRunnable();
+            if (task instanceof Future<?>) ((Future<?>) task).cancel(false);
+            result.add(task);
+        }
+        return result;
+    }
+
+    public List<Runnable> stop() {
+        List<Runnable> pending = new ArrayList<>();
+        synchronized (lifecycleLock) {
+            if (!stopping) {
+                stopping = true;
+                pending = cancelPending();
+                if (started) {
+                    queue.offer(WrappedRunnable.EMPTY);
+                } else {
+                    executor.shutdown();
+                    terminated.countDown();
+                }
+            }
+        }
+        // 不持锁等待，也不等待工作线程自己；当前 Native 操作结束后才允许销毁。
+        if (!isWorkerThread()) {
+            boolean interrupted = false;
+            try {
+                while (true) {
+                    try {
+                        terminated.await();
+                        break;
+                    } catch (InterruptedException e) {
+                        interrupted = true;
+                    }
+                }
+            } finally {
+                if (interrupted) Thread.currentThread().interrupt();
+            }
+        }
+        return pending;
     }
 }

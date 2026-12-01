@@ -61,32 +61,35 @@ public class DeployDialog {
         } catch (IOException e) {
             e.printStackTrace();
         }
-        Log.i("rime", "Deploy: start");
-        try {
-            TrimeService.getInstance().deploy();
-        } catch (Exception ex) {
-            Log.e("TAG", "Deploy Exception" + ex);
+        TrimeService service = TrimeService.getInstance();
+        if (service == null || service.getRime() == null || !service.getRime().isReady()) {
+            mDig.dismiss();
+            Toast.makeText(mDig.getContext(), "输入法尚未就绪或正在部署", Toast.LENGTH_SHORT).show();
+            return;
         }
-        Rime.registerRimeMessageHandler(new Rime.Consumer<RimeMessage<?>>() {
+        Log.i("rime", "Deploy: start");
+        Rime.Consumer<RimeMessage<?>> listener = new Rime.Consumer<RimeMessage<?>>() {
             @Override
             public void accept(RimeMessage<?> rimeMessage) {
-                if(rimeMessage instanceof RimeMessage.DeployMessage){
+                if (rimeMessage instanceof RimeMessage.DeployMessage) {
                     RimeMessage.DeployMessage msg = (RimeMessage.DeployMessage) rimeMessage;
                     if (msg.getData() != RimeMessage.DeployMessage.State.Start) {
-                        OpenCCDictManager.buildOpenCCDict();
-                        mHandler.post(new Runnable() {
-                            @Override
-                            public void run() {
-                                deployDone();
-                            }
-                        });
                         Rime.unregisterRimeMessageHandler(this);
+                        OpenCCDictManager.buildOpenCCDict();
+                        mHandler.post(() -> deployDone());
                     }
-
                 }
             }
-        });
+        };
+        // 部署明确异步执行，必须先订阅结果，避免快速部署完成时漏掉通知。
+        Rime.registerRimeMessageHandler(listener);
+        if (!service.getRime().requestDeploy()) {
+            Rime.unregisterRimeMessageHandler(listener);
+            mDig.dismiss();
+            Toast.makeText(mDig.getContext(), "输入法尚未就绪或正在部署", Toast.LENGTH_SHORT).show();
+        }
     }
+
 
     @SuppressLint("StaticFieldLeak")
     private void deployDone(){
