@@ -1,5 +1,7 @@
 name = "暗夜"
 author = "nirenr"
+version = "1.0"
+description = "深色键盘样式，适合暗光环境使用。"
 --输入主颜色或图片
 background = 0xff222222
 

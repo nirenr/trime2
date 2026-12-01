@@ -6,6 +6,8 @@
 
 name = "樱落粉"
 author = "nirenr & Gemini"
+version = "1.0"
+description = "樱落粉主题色，采用柔和的粉色配色。"
 
 -- 1. 基础全局设置
 background = 0xFFFCE4EC

@@ -1,5 +1,7 @@
 name = "莫奈花园"
 author = "Gemini"
+version = "1.0"
+description = "莫奈花园风格，采用浅蓝与柔和色彩。"
 background = 0xffe8f1f2 -- 睡莲浅蓝
 
 --键盘

@@ -18,11 +18,51 @@ final class PreviewIcons {
         @Override protected int sizeOf(String key, Bitmap value) { return value.getByteCount(); }
     };
     private final LruCache<String,Boolean> monochrome = new LruCache<>(256);
+    private final LruCache<String, Bitmap> backgrounds = new LruCache<String, Bitmap>(8 * 1024 * 1024) {
+        @Override protected int sizeOf(String key, Bitmap value) { return value.getByteCount(); }
+    };
+
+    /** 背景使用 Style.getDrawable 相同的查找顺序，不混用图标的公共目录回退。 */
+    BitmapDrawable background(Resources resources, File styleDir, String name) throws java.io.IOException {
+        if (styleDir == null || name == null || name.isEmpty()) return null;
+        File theme = styleDir.getParentFile().getParentFile();
+        com.osfans.trime.share.ThemeMediaFiles.Scope scope = new com.osfans.trime.share.ThemeMediaFiles.Scope(
+                theme.getParentFile(), theme.getName(), styleDir.getName());
+        File file = com.osfans.trime.share.ThemeMediaFiles.resolve(scope,
+                com.osfans.trime.share.ThemeMediaFiles.Kind.IMAGE, name);
+        if (file == null) return null;
+        String key = file.getAbsolutePath() + ":" + file.lastModified() + ":" + file.length();
+        Bitmap bitmap = backgrounds.get(key);
+        if (bitmap == null) {
+            BitmapFactory.Options options = new BitmapFactory.Options();
+            options.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(file.getAbsolutePath(), options);
+            if (options.outWidth <= 0 || options.outHeight <= 0) return null;
+            options.inSampleSize = 1;
+            // 静态预览不需要原始大图，限制解码尺寸并复用位图，避免每个按键解码一份。
+            while (Math.max(options.outWidth, options.outHeight) / options.inSampleSize > 1024) options.inSampleSize *= 2;
+            options.inJustDecodeBounds = false;
+            bitmap = BitmapFactory.decodeFile(file.getAbsolutePath(), options);
+            if (bitmap == null) return null;
+            backgrounds.put(key, bitmap);
+        }
+        BitmapDrawable drawable = new BitmapDrawable(resources, bitmap);
+        drawable.setGravity(android.view.Gravity.FILL);
+        return drawable;
+    }
+
     static File find(File styleDir, String name, String folder) {
         if (name == null || name.isEmpty()) return null;
         File theme = new File(Config.getThemeDir(Config.getTheme()));
         if (styleDir != null && styleDir.getParentFile() != null && styleDir.getParentFile().getParentFile() != null)
             theme = styleDir.getParentFile().getParentFile();
+        if ("images".equals(folder)) {
+            File file = com.osfans.trime.theme.MediaResourcePaths.find(
+                    styleDir, new File(theme, folder), folder, name);
+            if (file != null) return file;
+            File shared = new File(new File(Config.getDataDir(), folder), name);
+            return shared.isFile() ? shared : null;
+        }
         File[] dirs = {styleDir, new File(theme, folder), new File(Config.getDataDir(), folder)};
         for (File dir : dirs) if (dir != null) {
             File f = new File(dir, name);

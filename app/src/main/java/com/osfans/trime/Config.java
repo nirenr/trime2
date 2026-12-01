@@ -219,17 +219,18 @@ public class Config {
         return new File(getThemeDir(getTheme()), "images/" + s).getAbsolutePath();
     }
 
+    /** 查找配色媒体：保留旧版相对路径，再查找配色专用媒体目录，最后回退主题。 */
+    public static File findStyleMedia(String name, String folder) {
+        return com.osfans.trime.theme.MediaResourcePaths.find(
+                new File(getStyleDir(getStyle())),
+                new File(getThemeDir(getTheme()), folder), folder, name);
+    }
+
     public static String findImagePath(String s) {
-        File f = new File(getStylePath(s));
-        if (f.exists())
-            return f.getAbsolutePath();
-        f = new File(getThemePath("images/" + s));
-        if (f.exists())
-            return f.getAbsolutePath();
-        f = new File(getDataDir(), "images/" + s);
-        if (f.exists())
-            return f.getAbsolutePath();
-        return "";
+        File file = findStyleMedia(s, "images");
+        if (file != null) return file.getAbsolutePath();
+        file = new File(getDataDir(), "images/" + s);
+        return file.isFile() ? file.getAbsolutePath() : "";
     }
 
     public static String getSoundPath(String s) {

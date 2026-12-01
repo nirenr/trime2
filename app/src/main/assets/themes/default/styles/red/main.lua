@@ -1,5 +1,7 @@
 name = "雅白·中国红"
 author = "Gemini"
+version = "1.0"
+description = "雅白与中国红搭配的键盘样式。"
 
 -- 全局背景：雅白色（宣纸感）
 background = 0xfff5f5f5

@@ -1,5 +1,7 @@
 name = "复古打字机"
 author = "Gemini"
+version = "1.0"
+description = "复古打字机风格，采用深炭黑背景。"
 background = 0xff2c2c2c -- 深炭黑背景
 
 --键盘

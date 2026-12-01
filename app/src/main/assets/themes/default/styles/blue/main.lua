@@ -1,5 +1,7 @@
 name = "深蓝"
 author = "nirenr"
+version = "1.0"
+description = "以深蓝和深灰为主的键盘样式。"
 --输入主颜色或图片
 background = 0xff333333
 

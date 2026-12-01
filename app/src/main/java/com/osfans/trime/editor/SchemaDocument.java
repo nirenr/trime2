@@ -91,8 +91,8 @@ public final class SchemaDocument {
     private static final long MAX_FILE_BYTES = 8L * 1024 * 1024;
     private static final int MAX_SECTION_CHARS = 256 * 1024;
 
-    private static String scalar(File file, String section, String field) {
-        if (!file.isFile() || file.length() > MAX_FILE_BYTES) return "";
+    private static SchemaDocument readSection(File file, String section) {
+        if (!file.isFile() || file.length() > MAX_FILE_BYTES) return null;
         Pattern header = Pattern.compile("^(?:" + Pattern.quote(section) + "|'" + Pattern.quote(section)
                 + "'|\"" + Pattern.quote(section) + "\")[ ]*:(?:[ ]+.*|$)");
         StringBuilder block = new StringBuilder();
@@ -101,9 +101,9 @@ public final class SchemaDocument {
         try (BufferedReader reader = new BufferedReader(new InputStreamReader(new FileInputStream(file), StandardCharsets.UTF_8))) {
             String line;
             while ((line = reader.readLine()) != null) {
-                if (Thread.currentThread().isInterrupted()) return "";
+                if (Thread.currentThread().isInterrupted()) return null;
                 scanned += line.length() + 1;
-                if (scanned > MAX_FILE_BYTES) return "";
+                if (scanned > MAX_FILE_BYTES) return null;
                 if (first && line.startsWith("\uFEFF")) line = line.substring(1);
                 first = false;
                 if (!found) {
@@ -113,17 +113,84 @@ public final class SchemaDocument {
                         && !Character.isWhitespace(line.charAt(0))) {
                     break;
                 }
-                if (block.length() + line.length() + 1 > MAX_SECTION_CHARS) return "";
+                if (block.length() + line.length() + 1 > MAX_SECTION_CHARS) return null;
                 block.append(line).append('\n');
             }
-            if (!found) return "";
-            SchemaDocument.Node parent = new SchemaDocument(block.toString()).root.child(section);
-            SchemaDocument.Node node = parent == null ? null : parent.child(field);
-            if (node == null || !node.scalar() || node.kind == SchemaDocument.Kind.NULL || node.value == null) return "";
-            return node.value.trim();
+            if (!found) return null;
+            return new SchemaDocument(block.toString());
         } catch (IOException | RuntimeException e) {
-            return "";
+            return null;
         }
+    }
+
+    private static String scalar(File file, String section, String field) {
+        SchemaDocument document = readSection(file, section);
+        Node parent = document == null ? null : document.root.child(section);
+        Node node = parent == null ? null : parent.child(field);
+        if (node == null || !node.scalar() || node.kind == Kind.NULL || node.value == null) return "";
+        return node.value.trim();
+    }
+
+    /** 资源详情只读 schema/patch 小节，不解析大型词典或启动 Rime。 */
+    public static Map<String, String> readMetadata(File base, File custom) {
+        Map<String, String> result = new LinkedHashMap<>();
+        String[] fields = {"schema_id", "name", "author", "version", "description"};
+        SchemaDocument document = readSection(base, "schema");
+        Node schema = document == null ? null : document.root.child("schema");
+        if (schema != null) {
+            for (String field : fields) readMetadataField(result, field, document, schema.child(field));
+        }
+        // 识别常见的 schema/字段补丁。复杂引用仍需由 Rime 部署后解析。
+        SchemaDocument patchDocument = custom == null ? null : readSection(custom, "patch");
+        Node patch = patchDocument == null ? null : patchDocument.root.child("patch");
+        if (patch != null) {
+            for (Node node : patch.children) {
+                if (node.key.equals("schema")) {
+                    result.clear();
+                    if (node.kind == Kind.MAP) {
+                        for (String field : fields) readMetadataField(result, field, patchDocument, node.child(field));
+                    }
+                } else {
+                    for (String field : fields) {
+                        if (node.key.equals("schema/" + field)) readMetadataField(result, field, patchDocument, node);
+                    }
+                }
+            }
+        }
+        return result;
+    }
+
+    private static void readMetadataField(Map<String, String> result, String field,
+                                          SchemaDocument document, Node node) {
+        if (node == null) return;
+        String text = metadataText(document, node);
+        if (text == null || text.trim().isEmpty()) result.remove(field);
+        else result.put(field, text.trim());
+    }
+
+    private static String metadataText(SchemaDocument document, Node node) {
+        if (node.kind == Kind.NULL || node.kind == Kind.EMPTY) return null;
+        if (node.scalar()) return node.value;
+        if (node.kind == Kind.LIST) {
+            List<String> values = new ArrayList<>();
+            for (Node child : node.children) {
+                if (!child.scalar() || child.kind == Kind.NULL || child.kind == Kind.EMPTY) continue;
+                if (child.value != null && !child.value.trim().isEmpty()) values.add(child.value.trim());
+            }
+            return String.join("\n", values);
+        }
+        // 折叠块的说明以源码中的段落显示，不改变 YAML 编辑器原有语义。
+        if (node.kind == Kind.OPAQUE && node.value != null && node.value.matches(">[-+]?")) {
+            int start = document.source.indexOf('\n', node.valueEnd);
+            if (start < 0 || start >= node.end) return null;
+            StringBuilder text = new StringBuilder();
+            for (String line : document.source.substring(start + 1, node.end).split("\r?\n", -1)) {
+                if (text.length() > 0) text.append('\n');
+                text.append(line.trim());
+            }
+            return text.toString();
+        }
+        return null;
     }
 
     private static boolean validId(String id) {

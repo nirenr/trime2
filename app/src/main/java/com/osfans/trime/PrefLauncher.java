@@ -6,16 +6,21 @@ package com.osfans.trime;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
-import android.content.res.Configuration;
 import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
+import android.content.res.Configuration;
+import android.database.ContentObserver;
+import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.IBinder;
 import android.os.Handler;
+import android.os.IBinder;
 import android.os.Looper;
 import android.provider.Settings;
+import android.text.InputType;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
@@ -33,11 +38,9 @@ import androidx.annotation.Nullable;
 import com.androlua.LuaUtil;
 import com.osfans.trime.core.DataManager;
 import com.osfans.trime.core.Rime;
+import com.osfans.trime.core.RimeMessage;
 import com.osfans.trime.core.RimeProto;
 import com.osfans.trime.core.SchemaItem;
-import com.osfans.trime.editor.SchemaDocument;
-import com.osfans.trime.util.Function;
-import com.osfans.trime.core.RimeMessage;
 import com.osfans.trime.dialog.DeployDialog;
 import com.osfans.trime.dialog.KeyboardDialog;
 import com.osfans.trime.dialog.OptionsDialog;
@@ -47,10 +50,14 @@ import com.osfans.trime.dialog.StyleDialog;
 import com.osfans.trime.dialog.ThemeDialog;
 import com.osfans.trime.dialog.VoiceInputDialog;
 import com.osfans.trime.editor.EditorActivity;
+import com.osfans.trime.editor.SchemaDocument;
+import com.osfans.trime.share.ResourceShareActivity;
 import com.osfans.trime.ui.EdgeToEdge;
 import com.osfans.trime.ui.HomeAppearance;
 import com.osfans.trime.ui.HomeCardView;
 import com.osfans.trime.ui.HomeConfigNames;
+import com.osfans.trime.ui.ReleaseChecker;
+import com.osfans.trime.util.Function;
 import java.io.File;
 import java.util.concurrent.Future;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -61,68 +68,514 @@ import org.luaj.LuaValue;
 import org.luaj.lib.jse.JsePlatform;
 
 public class PrefLauncher extends Activity {
-    private static IBinder mToken;
-    private static final String RELEASES = "https://github.com/nirenr/trime2/releases";
-    private HomeAppearance a;
-    private LinearLayout root, content, status;
-    private ScrollView scroll;
-    private EditText test;
-    private TextView statusTitle, statusDetail, statusAction;
-    private ImageView statusIcon;
-    private HomeCardView theme, palette, keyboard, group, schema;
-    private boolean enabled;
-    private final ThreadPoolExecutor nameWorker=new ThreadPoolExecutor(1,1,0L,TimeUnit.MILLISECONDS,new LinkedBlockingQueue<Runnable>());
-    private final HomeConfigNames configNames=new HomeConfigNames(PrefLauncher::nameGlobals);
-    private Future<?> nameTask;
-    private String nameSelection;
-    private HomeConfigNames.Names shownNames;
-    private long nameGeneration;
-    private boolean namesLoading, destroyed;
-    // Same isolated Lua environment used by the visual editor. Name lookup should not
-    // execute arbitrary I/O or Android commands on the user's behalf.
-    private static Globals nameGlobals(){
-        Globals g=JsePlatform.standardGlobals();
-        for(String k:new String[]{"io","os","luajava","debug","package","require","dofile","loadfile","load","loadstring","module"})g.set(k,LuaValue.NIL);
-        return g;
-    }
-    private void cancelNames(){nameGeneration++;namesLoading=false;if(nameTask!=null){nameTask.cancel(false);nameTask=null;nameWorker.purge();}}
-    private void refreshConfigNames(String themeId,String styleId,String keyboardId){
-        if(destroyed)return;
-        String selection=themeId+"\n"+styleId+"\n"+keyboardId;
-        boolean same=selection.equals(nameSelection);
-        if(!same){cancelNames();nameSelection=selection;shownNames=null;}
-        applyNames(shownNames==null?new HomeConfigNames.Names(themeId,styleId,TextUtils.isEmpty(keyboardId)?"自动匹配":keyboardId):shownNames);
-        if(namesLoading)return;
-        final long generation=++nameGeneration;namesLoading=true;
-        nameTask=nameWorker.submit(()->{
-            HomeConfigNames.Names result;
-            try{result=configNames.read(new File(Config.getThemeDir(themeId)),themeId,styleId,keyboardId);}
-            catch(Exception e){result=new HomeConfigNames.Names(themeId,styleId,TextUtils.isEmpty(keyboardId)?"自动匹配":keyboardId);}
-            final HomeConfigNames.Names names=result;
-            runOnUiThread(()->{if(destroyed||generation!=nameGeneration||!selection.equals(nameSelection))return;namesLoading=false;shownNames=names;applyNames(names);});
-        });
-    }
-    private void applyNames(HomeConfigNames.Names names){if(theme!=null){theme.setValue(names.theme);palette.setValue(names.style);keyboard.setValue(names.keyboard);}}
+    // 更多菜单的稳定 ID，与显示顺序无关。
+    private static final int MENU_TOOLS = 1;
+    private static final int MENU_RELEASES = 2;
+    private static final int MENU_VERSION = 3;
+    private static final int MENU_DYNAMIC_COLOR = 4;
+    private static final int MENU_HARDWARE_KEYBOARD = 5;
+    private static final int MENU_CHECK_UPDATE = 6;
 
+    private static IBinder mToken;
+    private static final String RELEASES = ReleaseChecker.RELEASES;
+
+    // 首页外观及控件。
+    private HomeAppearance appearance;
+    private LinearLayout root;
+    private LinearLayout content;
+    private LinearLayout statusCard;
+    private ScrollView contentScroll;
+    private EditText testInput;
+    private TextView statusTitle;
+    private TextView statusDetail;
+    private TextView statusAction;
+    private ImageView statusIcon;
+    private HomeCardView themeCard;
+    private HomeCardView styleCard;
+    private HomeCardView keyboardCard;
+    private HomeCardView schemaGroupCard;
+    private HomeCardView schemaCard;
+    private boolean imeEnabled;
+
+    // 主题、样式、键盘名称与历史方案共用一个文件读取线程。
+    private final ThreadPoolExecutor configNameWorker = new ThreadPoolExecutor(
+            1, 1, 0L, TimeUnit.MILLISECONDS, new LinkedBlockingQueue<>());
+    private final HomeConfigNames configNames = new HomeConfigNames(PrefLauncher::createNameGlobals);
+    private Future<?> configNameTask;
+    private String configNameSelection;
+    private HomeConfigNames.Names displayedNames;
+    private long configNameGeneration;
+    private boolean configNamesLoading;
+    private boolean destroyed;
+
+    // 引擎尚未启动时读取历史方案，不主动启动 Rime。
     private Future<?> offlineSchemaTask;
     private String offlineSchemaSelection;
     private SchemaItem offlineSchema;
     private boolean offlineSchemaLoaded;
     private long offlineSchemaGeneration;
 
-    private void cancelOfflineSchema() {
-        if (offlineSchemaSelection == null && offlineSchemaTask == null) return;
-        offlineSchemaGeneration++;
-        if (offlineSchemaTask != null) {
-            offlineSchemaTask.cancel(true);
-            offlineSchemaTask = null;
-            nameWorker.purge();
+    // 监听系统输入法启用和切换状态。
+    private final ContentObserver imeObserver = new ContentObserver(new Handler(Looper.getMainLooper())) {
+
+        @Override
+        public void onChange(boolean selfChange) {
+            refreshStatus();
         }
-        offlineSchemaSelection = null;
-        offlineSchema = null;
-        offlineSchemaLoaded = false;
+    };
+
+    // Native 消息可能来自工作线程，界面更新统一投递到主线程。
+    private final Handler schemaHandler = new Handler(Looper.getMainLooper());
+    private volatile boolean homeStarted;
+    private volatile RimeProto.Status displayedSchemaStatus;
+    private final Runnable schemaRefresh = () -> {
+        if (homeStarted && !destroyed) {
+            refreshStatus();
+        }
+    };
+    private final Rime.Consumer<RimeMessage<?>> schemaListener = message -> {
+        if (!homeStarted) {
+            return;
+        }
+        if (message instanceof RimeMessage.StatusMessage) {
+            RimeProto.Status incoming = ((RimeMessage.StatusMessage) message).getData();
+            RimeProto.Status shown = displayedSchemaStatus;
+            if (incoming == null || (shown != null
+                    && TextUtils.equals(incoming.getSchemaId(), shown.getSchemaId())
+                    && TextUtils.equals(incoming.getSchemaName(), shown.getSchemaName()))) {
+                return;
+            }
+        } else if (!(message instanceof RimeMessage.SchemaMessage)) {
+            return;
+        }
+        // 不在 Native 回调中直接查询 JNI 或操作 View；合并重复刷新请求。
+        schemaHandler.removeCallbacks(schemaRefresh);
+        schemaHandler.post(schemaRefresh);
+    };
+
+    // 检查更新使用独立线程，不占用配置读取线程或 Rime 工作线程。
+    private Future<?> updateTask;
+    private final ThreadPoolExecutor updateWorker = new ThreadPoolExecutor(
+            1, 1, 10L, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
+    private AlertDialog updateDialog;
+    private long updateGeneration;
+
+    // ==================== Activity 生命周期与公开接口 ====================
+
+    public static IBinder getToken() {
+        return mToken;
     }
 
+    @Override
+    protected void onCreate(@Nullable Bundle state) {
+        setTheme(Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ? android.R.style.Theme_DeviceDefault_DayNight : android.R.style.Theme_DeviceDefault);
+        requestWindowFeature(Window.FEATURE_NO_TITLE);
+        super.onCreate(state);
+        DataManager.sync();
+        buildHome();
+        if (state != null) {
+            testInput.setText(state.getString("home.test", ""));
+            final int savedScrollY = state.getInt("home.scroll");
+            contentScroll.post(() -> contentScroll.scrollTo(0, savedScrollY));
+        }
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        mToken = getWindow().getDecorView().getWindowToken();
+        getContentResolver().registerContentObserver(Settings.Secure.getUriFor(Settings.Secure.DEFAULT_INPUT_METHOD), false, imeObserver);
+        getContentResolver().registerContentObserver(Settings.Secure.getUriFor(Settings.Secure.ENABLED_INPUT_METHODS), false, imeObserver);
+        homeStarted = true;
+        Rime.registerRimeMessageHandler(schemaListener);
+        refreshStatus();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        LuaUtil.checkStorage(this);
+        refreshStatus();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean focus) {
+        super.onWindowFocusChanged(focus);
+        if (focus) {
+            refreshStatus();
+        }
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration config) {
+        super.onConfigurationChanged(config);
+        buildHome();
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        if (testInput != null) {
+            state.putString("home.test", testInput.getText().toString());
+        }
+        if (contentScroll != null) {
+            state.putInt("home.scroll", contentScroll.getScrollY());
+        }
+    }
+
+    @Override
+    protected void onStop() {
+        // 先标记首页不可见，再注销监听和取消任务，防止迟到的回调更新界面。
+        homeStarted = false;
+        cancelUpdate();
+        Rime.unregisterRimeMessageHandler(schemaListener);
+        schemaHandler.removeCallbacks(schemaRefresh);
+        cancelOfflineSchema();
+        getContentResolver().unregisterContentObserver(imeObserver);
+        mToken = null;
+        cancelConfigNames();
+        super.onStop();
+    }
+
+    @Override
+    protected void onDestroy() {
+        destroyed = true;
+        cancelUpdate();
+        updateWorker.shutdownNow();
+        cancelOfflineSchema();
+        cancelConfigNames();
+        configNameWorker.shutdownNow();
+        super.onDestroy();
+    }
+
+    // ==================== 首页布局 ====================
+
+    // 横竖屏或动态配色变化时重建首页，同时保留测试输入内容、光标、焦点和滚动位置。
+    private void buildHome() {
+        String draft = testInput == null ? "" : testInput.getText().toString();
+        int selection = testInput == null ? 0 : testInput.getSelectionStart();
+        int oldScroll = contentScroll == null ? 0 : contentScroll.getScrollY();
+        boolean focused = testInput != null && testInput.hasFocus();
+        appearance = new HomeAppearance(this, isDynamicColorEnabled());
+        root = createVerticalLayout();
+        root.setBackgroundColor(appearance.page);
+        root.setFocusableInTouchMode(true);
+        buildToolbar();
+        contentScroll = new ScrollView(this);
+        contentScroll.setFillViewport(true);
+        contentScroll.setClipToPadding(false);
+        contentScroll.setVerticalScrollBarEnabled(false);
+        content = createVerticalLayout();
+        content.setPadding(dp(16), dp(4), dp(16), dp(16));
+        contentScroll.addView(content, new ScrollView.LayoutParams(-1, -2));
+        root.addView(contentScroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        buildStatusCard();
+        boolean narrow = getResources().getConfiguration().screenWidthDp < 360
+                || getResources().getConfiguration().fontScale > 1.2f;
+        boolean compact = getResources().getConfiguration().fontScale > 1.1f;
+        buildAppearanceCards(narrow, compact);
+        buildInputCards(narrow);
+        buildEditorCards(narrow);
+        buildResourceCards(narrow);
+        buildTestInput(draft, selection);
+        setContentView(root);
+        EdgeToEdge.apply(this, root);
+        refreshStatus();
+        contentScroll.post(() -> contentScroll.scrollTo(0, oldScroll));
+        if (focused) {
+            testInput.requestFocus();
+        } else {
+            root.requestFocus();
+        }
+    }
+
+    private void buildToolbar() {
+        LinearLayout toolbar = createHorizontalLayout();
+        toolbar.setPadding(dp(16), dp(8), dp(12), dp(8));
+        toolbar.setMinimumHeight(dp(64));
+        TextView title = appearance.text(getString(R.string.app_name_release), 24, appearance.ink, true);
+        title.setMaxLines(2);
+        toolbar.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        LinearLayout deployButton = createHorizontalLayout();
+        deployButton.setPadding(dp(12), 0, dp(12), 0);
+        deployButton.setMinimumHeight(dp(48));
+        deployButton.addView(HomeCardView.icon(this, R.drawable.home_deploy, appearance.accent), new LinearLayout.LayoutParams(dp(22), dp(22)));
+        TextView deployLabel = appearance.text("部署", 14, appearance.accent, true);
+        LinearLayout.LayoutParams labelParams = new LinearLayout.LayoutParams(-2, -2);
+        labelParams.setMarginStart(dp(6));
+        deployButton.addView(deployLabel, labelParams);
+        deployLabel.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        deployButton.setContentDescription("部署");
+        appearance.clickable(deployButton, appearance.soft, 24, 0, v -> deploy());
+        toolbar.addView(deployButton, new LinearLayout.LayoutParams(-2, -2));
+        ImageView moreButton = HomeCardView.icon(this, R.drawable.home_more, appearance.ink);
+        moreButton.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+        moreButton.setContentDescription("更多功能");
+        moreButton.setPadding(dp(12), dp(12), dp(12), dp(12));
+        appearance.clickable(moreButton, appearance.page, 24, 0, this::showMoreMenu);
+        toolbar.addView(moreButton, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        root.addView(toolbar, new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    private void buildStatusCard() {
+        statusCard = createHorizontalLayout();
+        statusCard.setPadding(dp(12), dp(12), dp(12), dp(12));
+        statusCard.setMinimumHeight(dp(76));
+        statusIcon = HomeCardView.icon(this, R.drawable.home_check, appearance.success);
+        statusCard.addView(statusIcon, new LinearLayout.LayoutParams(dp(28), dp(28)));
+        LinearLayout labels = createVerticalLayout();
+        LinearLayout.LayoutParams labelParams = new LinearLayout.LayoutParams(0, -2, 1);
+        labelParams.setMarginStart(dp(12));
+        statusTitle = appearance.text("", 16, appearance.ink, true);
+        statusDetail = appearance.text("", 12, appearance.muted, false);
+        labels.addView(statusTitle);
+        labels.addView(statusDetail);
+        statusCard.addView(labels, labelParams);
+        statusAction = appearance.text("切换", 14, appearance.accent, true);
+        statusAction.setGravity(Gravity.CENTER);
+        statusAction.setMinHeight(dp(48));
+        statusAction.setPadding(dp(14), 0, dp(14), 0);
+        appearance.clickable(statusAction, appearance.soft, 24, 0, v -> switchIme());
+        statusCard.addView(statusAction, new LinearLayout.LayoutParams(-2, -2));
+        content.addView(statusCard, new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    private void buildAppearanceCards(boolean narrow, boolean compact) {
+        addSection("外观配置");
+        themeCard = createCard(R.drawable.home_image, appearance.accent, "键盘主题", !narrow && !compact, "", v -> new ThemeDialog(this).show());
+        styleCard = createCard(R.drawable.home_palette, appearance.accent, "配色样式", !narrow && !compact, "", v -> new StyleDialog(this).show());
+        keyboardCard = createCard(R.drawable.home_keyboard, appearance.accent, "默认键盘", !narrow && !compact, "", v -> new KeyboardDialog(this).show());
+        // 窄屏和大字体使用更少的列，防止标签被截断。
+        if (narrow) {
+            addCardRow(themeCard);
+            addCardRow(styleCard);
+            addCardRow(keyboardCard);
+        } else if (compact) {
+            addCardRow(themeCard);
+            addCardRow(styleCard, keyboardCard);
+        } else {
+            addCardRow(themeCard, styleCard, keyboardCard);
+        }
+    }
+
+    private void buildInputCards(boolean narrow) {
+        addSection("输入配置");
+        schemaGroupCard = createCard(R.drawable.home_layers, appearance.accent, "方案组", false, "", v -> new SchemaGroupDialog(this).show());
+        HomeCardView manageCard = createCard(R.drawable.home_folder, appearance.accent, "管理方案", false, null, v -> new SchemaDialog(this).show());
+        schemaCard = createCard(R.drawable.home_document, appearance.accent, "输入方案", false, "", v -> new OptionsDialog(this).show());
+        HomeCardView voiceCard = createCard(R.drawable.home_mic, appearance.accent, "语音识别引擎", false, null, v -> new VoiceInputDialog(this).show());
+        addCardPair(narrow, schemaGroupCard, manageCard);
+        addCardPair(narrow, schemaCard, voiceCard);
+    }
+
+    private void buildEditorCards(boolean narrow) {
+        addSection("编辑工作台");
+        int purple = appearance.dark ? 0xffc9abff : 0xff7652c5;
+        int orange = appearance.dark ? 0xffffc18b : 0xffb75a27;
+        addCardPair(narrow, createCard(R.drawable.home_image, purple, "主题编辑器", false, null, v -> openEditor(0)), createCard(R.drawable.home_palette, orange, "样式编辑器", false, null, v -> openEditor(1)));
+        addCardPair(narrow, createCard(R.drawable.home_keyboard, appearance.accent, "键盘编辑器", false, null, v -> openEditor(2)), createCard(R.drawable.home_code, purple, "方案编辑器", false, null, v -> openEditor(3)));
+    }
+
+    private void buildResourceCards(boolean narrow) {
+        addSection("资源管理");
+        addCardPair(narrow,
+                createCard(R.drawable.home_export, appearance.accent, "导出", false, null,
+                        v -> openResourcePage(ResourceShareActivity.MODE_EXPORT)),
+                createCard(R.drawable.home_import, appearance.accent, "导入", false, null,
+                        v -> openResourcePage(ResourceShareActivity.MODE_IMPORT)));
+        addCardPair(narrow,
+                createCard(R.drawable.home_history, appearance.accent, "导入记录", false, null,
+                        v -> openResourcePage(ResourceShareActivity.MODE_HISTORY)),
+                createCard(R.drawable.home_folder, appearance.accent, "资源管理", false, null,
+                        v -> openResourcePage(ResourceShareActivity.MODE_MANAGE)));
+    }
+
+    private void openResourcePage(String mode) {
+        startActivity(new Intent(this, ResourceShareActivity.class)
+                .putExtra(ResourceShareActivity.EXTRA_DYNAMIC_COLOR, isDynamicColorEnabled())
+                .putExtra(ResourceShareActivity.EXTRA_MODE, mode));
+    }
+
+    private void buildTestInput(String draft, int selection) {
+        LinearLayout bottomBar = createHorizontalLayout();
+        bottomBar.setPadding(dp(16), dp(8), dp(16), dp(12));
+        LinearLayout inputContainer = createHorizontalLayout();
+        inputContainer.setPadding(dp(14), 0, dp(12), 0);
+        inputContainer.setBackground(appearance.shape(appearance.surface, 26, appearance.outline));
+        ImageView icon = HomeCardView.icon(this, R.drawable.home_keyboard, appearance.muted);
+        inputContainer.addView(icon, new LinearLayout.LayoutParams(dp(24), dp(24)));
+        testInput = new EditText(this);
+        testInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        testInput.setMinLines(1);
+        testInput.setMaxLines(2);
+        testInput.setTextSize(15);
+        testInput.setTextColor(appearance.ink);
+        testInput.setHintTextColor(appearance.muted);
+        testInput.setHint("点击测试键盘");
+        testInput.setBackgroundColor(Color.TRANSPARENT);
+        testInput.setMinHeight(dp(52));
+        testInput.setPadding(dp(12), 0, 0, 0);
+        testInput.setText(draft);
+        testInput.setSelection(Math.max(0, Math.min(selection, draft.length())));
+        inputContainer.addView(testInput, new LinearLayout.LayoutParams(0, -2, 1));
+        bottomBar.addView(inputContainer, new LinearLayout.LayoutParams(-1, -2));
+        root.addView(bottomBar, new LinearLayout.LayoutParams(-1, -2));
+        icon.setOnClickListener(v -> {
+            testInput.requestFocus();
+            ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(testInput, InputMethodManager.SHOW_IMPLICIT);
+        });
+    }
+
+    // ==================== 输入法状态与配置显示 ====================
+
+    private boolean isOurIme(InputMethodInfo info) {
+        return getPackageName().equals(info.getPackageName()) && TrimeService.class.getName().equals(info.getServiceName());
+    }
+
+    private void refreshStatus() {
+        if (statusCard == null) {
+            return;
+        }
+        refreshImeStatus();
+        String themeId = Config.getTheme();
+        String styleId = Config.getStyle();
+        schemaGroupCard.setValue(Config.getGroup());
+        // 不调用无参数 Config.getKeyboard()，它会写入默认键盘配置。
+        TrimeService service = TrimeService.getInstance();
+        Rime rime = service == null ? null : service.getRime();
+        boolean rimeReady = rime != null && rime.isReady();
+        RimeProto.Status currentStatus = null;
+        if (rimeReady) {
+            try {
+                currentStatus = Rime.getRimeStatus();
+            } catch (RuntimeException ignored) {
+            }
+        }
+        displayedSchemaStatus = currentStatus;
+        String schemaId = currentStatus == null ? null : currentStatus.getSchemaId();
+        String schemaName = currentStatus == null ? null : currentStatus.getSchemaName();
+        if (!rimeReady || TextUtils.isEmpty(schemaId)) {
+            showOfflineSchema();
+        } else if (".default".equals(schemaId)) {
+            cancelOfflineSchema();
+            schemaCard.setValue("未选择");
+        } else {
+            cancelOfflineSchema();
+            schemaCard.setValue(TextUtils.isEmpty(schemaName) || schemaName.trim().isEmpty() ? schemaId : schemaName);
+        }
+        String keyboardId = Config.getKeyboard(TextUtils.isEmpty(schemaId) ? ".default" : schemaId);
+        refreshConfigNames(themeId, styleId, keyboardId);
+    }
+
+    private void refreshImeStatus() {
+        InputMethodManager inputMethodManager = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        String activeImeId = Settings.Secure.getString(getContentResolver(), Settings.Secure.DEFAULT_INPUT_METHOD);
+        imeEnabled = false;
+        boolean imeSelected = false;
+        if (inputMethodManager != null) {
+            for (InputMethodInfo info : inputMethodManager.getEnabledInputMethodList()) {
+                if (isOurIme(info)) {
+                    imeEnabled = true;
+                    imeSelected = info.getId().equals(activeImeId);
+                    break;
+                }
+            }
+        }
+        statusCard.setBackground(appearance.shape(imeEnabled ? appearance.successSurface : appearance.surface, 18, imeEnabled ? 0 : appearance.outline));
+        statusIcon.setImageResource(imeEnabled ? R.drawable.home_check : R.drawable.home_alert);
+        statusIcon.setColorFilter(imeEnabled ? appearance.success : appearance.accent);
+        statusTitle.setText(imeSelected ? "正在使用" + getString(R.string.app_name_release) : imeEnabled ? "输入法已启用" : "输入法未启用");
+        statusDetail.setText(imeSelected ? "Rime 输入引擎" : imeEnabled ? "点击切换为当前输入法" : "请在系统设置中启用");
+        statusAction.setText(imeEnabled ? "切换" : "启用");
+    }
+
+    private void switchIme() {
+        if (!imeEnabled) {
+            startActivity(new Intent(Settings.ACTION_INPUT_METHOD_SETTINGS));
+        } else {
+            ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).showInputMethodPicker();
+        }
+    }
+
+    // ==================== 配置名称异步加载 ====================
+
+    // 配置名称使用与可视化编辑器相同的独立 Lua 环境，禁用常见的 I/O 和 Android 桥接接口。
+    private static Globals createNameGlobals() {
+        Globals globals = JsePlatform.standardGlobals();
+        String[] disabledLibraries = {
+                "io", "os", "luajava", "debug", "package", "require",
+                "dofile", "loadfile", "load", "loadstring", "module"
+        };
+        for (String library : disabledLibraries) {
+            globals.set(library, LuaValue.NIL);
+        }
+        return globals;
+    }
+
+    private void refreshConfigNames(String themeId, String styleId, String keyboardId) {
+        if (destroyed) {
+            return;
+        }
+        String selection = themeId + "\n" + styleId + "\n" + keyboardId;
+        boolean same = selection.equals(configNameSelection);
+        if (!same) {
+            cancelConfigNames();
+            configNameSelection = selection;
+            displayedNames = null;
+        }
+        // 缓存未命中时先显示配置 ID，异步加载后再替换为实际名称。
+        applyConfigNames(displayedNames == null
+                ? new HomeConfigNames.Names(themeId, styleId,
+                        TextUtils.isEmpty(keyboardId) ? "自动匹配" : keyboardId)
+                : displayedNames);
+        if (configNamesLoading) {
+            return;
+        }
+        final long generation = ++configNameGeneration;
+        configNamesLoading = true;
+        configNameTask = configNameWorker.submit(() -> {
+            HomeConfigNames.Names result;
+            try {
+                result = configNames.read(new File(Config.getThemeDir(themeId)), themeId, styleId, keyboardId);
+            } catch (Exception e) {
+                result = new HomeConfigNames.Names(themeId, styleId, TextUtils.isEmpty(keyboardId) ? "自动匹配" : keyboardId);
+            }
+            final HomeConfigNames.Names names = result;
+            runOnUiThread(() -> {
+                // 旧任务不得覆盖用户刚切换的配置名称。
+                if (destroyed || generation != configNameGeneration
+                        || !selection.equals(configNameSelection)) {
+                    return;
+                }
+                configNamesLoading = false;
+                displayedNames = names;
+                applyConfigNames(names);
+            });
+        });
+    }
+
+    private void applyConfigNames(HomeConfigNames.Names names) {
+        if (themeCard != null) {
+            themeCard.setValue(names.theme);
+            styleCard.setValue(names.style);
+            keyboardCard.setValue(names.keyboard);
+        }
+    }
+
+    // 取消尚未完成的名称任务；已开始的任务不强制中断，由版本号过滤过期结果。
+    private void cancelConfigNames() {
+        configNameGeneration++;
+        configNamesLoading = false;
+        if (configNameTask != null) {
+            configNameTask.cancel(false);
+            configNameTask = null;
+            configNameWorker.purge();
+        }
+    }
+
+    // ==================== 历史方案读取 ====================
+
+    // Rime 未就绪时先读取上次使用的方案，避免首页一直显示未选择。
     private void showOfflineSchema() {
         final String groupId = Config.getGroup();
         final String savedId = Function.loadString(this, "select_schema_id", "");
@@ -134,242 +587,308 @@ public class PrefLauncher extends Activity {
         if (offlineSchemaLoaded) {
             if (offlineSchema != null) {
                 String name = offlineSchema.getName();
-                schema.setValue((TextUtils.isEmpty(name) ? offlineSchema.getId() : name) + "（上次）");
+                schemaCard.setValue((TextUtils.isEmpty(name) ? offlineSchema.getId() : name) + "（上次）");
             } else {
-                schema.setValue(enabled ? "暂无方案记录" : "请先启用输入法");
+                schemaCard.setValue(imeEnabled ? "暂无方案记录" : "请先启用输入法");
             }
             return;
         }
-        schema.setValue("正在读取方案…");
-        if (offlineSchemaTask != null || !homeStarted || destroyed) return;
+        schemaCard.setValue("正在读取方案…");
+        if (offlineSchemaTask != null || !homeStarted || destroyed) {
+            return;
+        }
         final long generation = ++offlineSchemaGeneration;
-        offlineSchemaTask = nameWorker.submit(() -> {
+        offlineSchemaTask = configNameWorker.submit(() -> {
             SchemaItem result = null;
             try {
-                File user = new File(Config.getDataDir(), "schemas/" + groupId);
-                File shared = DataManager.getSharedDataDir();
-                result = SchemaDocument.lastUsed(user, shared, savedId);
-            } catch (RuntimeException ignored) {}
+                File userSchemaDir = new File(Config.getDataDir(), "schemas/" + groupId);
+                File sharedDataDir = DataManager.getSharedDataDir();
+                result = SchemaDocument.lastUsed(userSchemaDir, sharedDataDir, savedId);
+            } catch (RuntimeException ignored) {
+            }
             final SchemaItem item = result;
             schemaHandler.post(() -> {
                 if (destroyed || !homeStarted || generation != offlineSchemaGeneration
-                        || !selection.equals(offlineSchemaSelection)) return;
+                        || !selection.equals(offlineSchemaSelection)) {
+                    return;
+                }
                 offlineSchemaTask = null;
                 offlineSchema = item;
                 offlineSchemaLoaded = true;
-                // Recheck live status: engine startup may have overtaken the disk read.
+                // 磁盘读取期间引擎可能已就绪，刷新时优先采用实时状态。
                 refreshStatus();
             });
         });
     }
 
-    private final android.database.ContentObserver imeObserver = new android.database.ContentObserver(new android.os.Handler(android.os.Looper.getMainLooper())) {
-        @Override public void onChange(boolean selfChange) { refreshStatus(); }
-    };
-    // Listen only while the home screen is visible. Native messages may arrive on a worker.
-    private final Handler schemaHandler = new Handler(Looper.getMainLooper());
-    private volatile boolean homeStarted;
-    private volatile RimeProto.Status shownSchemaStatus;
-    private final Runnable schemaRefresh = () -> {
-        if (homeStarted && !destroyed) refreshStatus();
-    };
-    private final Rime.Consumer<RimeMessage<?>> schemaListener = message -> {
-        if (!homeStarted) return;
-        if (message instanceof RimeMessage.StatusMessage) {
-            RimeProto.Status incoming = ((RimeMessage.StatusMessage) message).getData();
-            RimeProto.Status shown = shownSchemaStatus;
-            if (incoming == null || (shown != null
-                    && TextUtils.equals(incoming.getSchemaId(), shown.getSchemaId())
-                    && TextUtils.equals(incoming.getSchemaName(), shown.getSchemaName()))) return;
-        } else if (!(message instanceof RimeMessage.SchemaMessage)) {
+    private void cancelOfflineSchema() {
+        if (offlineSchemaSelection == null && offlineSchemaTask == null) {
             return;
         }
-        // Do not query JNI or touch views inside the native callback.
-        schemaHandler.removeCallbacks(schemaRefresh);
-        schemaHandler.post(schemaRefresh);
-    };
-    public static IBinder getToken() { return mToken; }
-
-    @Override protected void onCreate(@Nullable Bundle state) {
-        setTheme(Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ? android.R.style.Theme_DeviceDefault_DayNight : android.R.style.Theme_DeviceDefault);
-        requestWindowFeature(Window.FEATURE_NO_TITLE);
-        super.onCreate(state);
-        DataManager.sync();
-        buildHome();
-        if (state != null) {
-            test.setText(state.getString("home.test", ""));
-            final int y=state.getInt("home.scroll"); scroll.post(() -> scroll.scrollTo(0,y));
+        offlineSchemaGeneration++;
+        if (offlineSchemaTask != null) {
+            offlineSchemaTask.cancel(true);
+            offlineSchemaTask = null;
+            configNameWorker.purge();
         }
+        offlineSchemaSelection = null;
+        offlineSchema = null;
+        offlineSchemaLoaded = false;
     }
-    private int dp(float n) { return a.dp(n); }
-    private boolean dynamic() { return getPreferences(MODE_PRIVATE).getBoolean("home.dynamic",false); }
-    private LinearLayout vertical() { LinearLayout v=new LinearLayout(this); v.setOrientation(LinearLayout.VERTICAL); return v; }
-    private LinearLayout horizontal() { LinearLayout v=new LinearLayout(this); v.setGravity(Gravity.CENTER_VERTICAL); return v; }
 
-    private void buildHome() {
-        String draft=test==null?"":test.getText().toString();
-        int selection=test==null?0:test.getSelectionStart();
-        int oldScroll=scroll==null?0:scroll.getScrollY();
-        boolean focused=test!=null&&test.hasFocus();
-        a=new HomeAppearance(this,dynamic());
-        root=vertical(); root.setBackgroundColor(a.page);
-        root.setFocusableInTouchMode(true);
-        LinearLayout top=horizontal(); top.setPadding(dp(16),dp(8),dp(12),dp(8)); top.setMinimumHeight(dp(64));
-        TextView title=a.text(getString(R.string.app_name_release),24,a.ink,true); title.setMaxLines(2);
-        top.addView(title,new LinearLayout.LayoutParams(0,-2,1));
-        LinearLayout deploy=horizontal(); deploy.setPadding(dp(12),0,dp(12),0); deploy.setMinimumHeight(dp(48));
-        deploy.addView(HomeCardView.icon(this,R.drawable.home_deploy,a.accent),new LinearLayout.LayoutParams(dp(22),dp(22)));
-        TextView deployLabel=a.text("部署",14,a.accent,true); LinearLayout.LayoutParams dl=new LinearLayout.LayoutParams(-2,-2); dl.setMarginStart(dp(6)); deploy.addView(deployLabel,dl);
-        deployLabel.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO); deploy.setContentDescription("部署");
-        a.clickable(deploy,a.soft,24,0,v -> deploy()); top.addView(deploy,new LinearLayout.LayoutParams(-2,-2));
-        ImageView more=HomeCardView.icon(this,R.drawable.home_more,a.ink); more.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES); more.setContentDescription("更多功能"); more.setPadding(dp(12),dp(12),dp(12),dp(12));
-        a.clickable(more,a.page,24,0,this::showMore); top.addView(more,new LinearLayout.LayoutParams(dp(48),dp(48)));
-        root.addView(top,new LinearLayout.LayoutParams(-1,-2));
+    // ==================== GitHub 检查更新 ====================
 
-        scroll=new ScrollView(this); scroll.setFillViewport(true); scroll.setClipToPadding(false); scroll.setVerticalScrollBarEnabled(false);
-        content=vertical(); content.setPadding(dp(16),dp(4),dp(16),dp(16));
-        scroll.addView(content,new ScrollView.LayoutParams(-1,-2)); root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-        buildStatus();
-        boolean narrow=getResources().getConfiguration().screenWidthDp<360 || getResources().getConfiguration().fontScale>1.2f;
-        boolean compact=getResources().getConfiguration().fontScale>1.1f;
-        section("外观配置");
-        theme=card(R.drawable.home_image,a.accent,"键盘主题",!narrow&&!compact,"",v -> new ThemeDialog(this).show());
-        palette=card(R.drawable.home_palette,a.accent,"配色样式",!narrow&&!compact,"",v -> new StyleDialog(this).show());
-        keyboard=card(R.drawable.home_keyboard,a.accent,"默认键盘",!narrow&&!compact,"",v -> new KeyboardDialog(this).show());
-        // On narrow displays use a full-width row for each setting, avoiding clipped labels.
-        if(narrow) { cards(theme); cards(palette); cards(keyboard); }
-        else if(compact) { cards(theme); cards(palette,keyboard); }
-        else cards(theme,palette,keyboard);
-        section("输入配置");
-        group=card(R.drawable.home_layers,a.accent,"方案组",false,"",v -> new SchemaGroupDialog(this).show());
-        HomeCardView manage=card(R.drawable.home_folder,a.accent,"管理方案",false,null,v -> new SchemaDialog(this).show());
-        schema=card(R.drawable.home_document,a.accent,"输入方案",false,"",v -> new OptionsDialog(this).show());
-        HomeCardView voice=card(R.drawable.home_mic,a.accent,"语音识别引擎",false,null,v -> new VoiceInputDialog(this).show());
-        pairs(narrow,group,manage); pairs(narrow,schema,voice);
-        section("编辑工作台");
-        int purple=a.dark?0xffc9abff:0xff7652c5, orange=a.dark?0xffffc18b:0xffb75a27;
-        pairs(narrow,card(R.drawable.home_image,purple,"主题编辑器",false,null,v -> edit(0)),card(R.drawable.home_palette,orange,"样式编辑器",false,null,v -> edit(1)));
-        pairs(narrow,card(R.drawable.home_keyboard,a.accent,"键盘编辑器",false,null,v -> edit(2)),card(R.drawable.home_code,purple,"方案编辑器",false,null,v -> edit(3)));
-        buildTest(draft,selection);
-        setContentView(root); EdgeToEdge.apply(this,root);
-        refreshStatus();
-        scroll.post(() -> scroll.scrollTo(0,oldScroll));
-        if(focused) test.requestFocus(); else root.requestFocus();
-    }
-    private void buildStatus() {
-        status=horizontal(); status.setPadding(dp(12),dp(12),dp(12),dp(12)); status.setMinimumHeight(dp(76));
-        statusIcon=HomeCardView.icon(this,R.drawable.home_check,a.success);
-        status.addView(statusIcon,new LinearLayout.LayoutParams(dp(28),dp(28)));
-        LinearLayout labels=vertical(); LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1); lp.setMarginStart(dp(12));
-        statusTitle=a.text("",16,a.ink,true); statusDetail=a.text("",12,a.muted,false);
-        labels.addView(statusTitle); labels.addView(statusDetail); status.addView(labels,lp);
-        statusAction=a.text("切换",14,a.accent,true); statusAction.setGravity(Gravity.CENTER); statusAction.setMinHeight(dp(48)); statusAction.setPadding(dp(14),0,dp(14),0);
-        a.clickable(statusAction,a.soft,24,0,v -> switchIme()); status.addView(statusAction,new LinearLayout.LayoutParams(-2,-2));
-        content.addView(status,new LinearLayout.LayoutParams(-1,-2));
-    }
-    private void section(String label) {
-        TextView t=a.text(label,17,a.ink,true); LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2); p.topMargin=dp(18); p.bottomMargin=dp(10); content.addView(t,p);
-        if(Build.VERSION.SDK_INT>=28)t.setAccessibilityHeading(true);
-    }
-    private HomeCardView card(int icon,int color,String label,boolean vertical,String value,View.OnClickListener action) { return new HomeCardView(this,a,icon,color,label,vertical,value,action); }
-    private void cards(HomeCardView... items) {
-        LinearLayout line=horizontal(); line.setGravity(Gravity.TOP); line.setBaselineAligned(false);
-        for(int i=0;i<items.length;i++) { LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-1,1); if(i>0)lp.setMarginStart(dp(8)); line.addView(items[i],lp); }
-        LinearLayout.LayoutParams rp=new LinearLayout.LayoutParams(-1,-2); rp.bottomMargin=dp(8); content.addView(line,rp);
-    }
-    private void pairs(boolean narrow,HomeCardView first,HomeCardView second) { if(narrow){cards(first); cards(second);}else cards(first,second); }
-    private void buildTest(String draft,int selection) {
-        LinearLayout bottom=horizontal(); bottom.setPadding(dp(16),dp(8),dp(16),dp(12));
-        LinearLayout field=horizontal(); field.setPadding(dp(14),0,dp(12),0); field.setBackground(a.shape(a.surface,26,a.outline));
-        ImageView icon=HomeCardView.icon(this,R.drawable.home_keyboard,a.muted); field.addView(icon,new LinearLayout.LayoutParams(dp(24),dp(24)));
-        test=new EditText(this); test.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE); test.setMinLines(1); test.setMaxLines(2); test.setTextSize(15); test.setTextColor(a.ink); test.setHintTextColor(a.muted); test.setHint("点击测试键盘"); test.setBackgroundColor(android.graphics.Color.TRANSPARENT); test.setMinHeight(dp(52)); test.setPadding(dp(12),0,0,0); test.setText(draft); test.setSelection(Math.max(0,Math.min(selection,draft.length())));
-        field.addView(test,new LinearLayout.LayoutParams(0,-2,1)); bottom.addView(field,new LinearLayout.LayoutParams(-1,-2)); root.addView(bottom,new LinearLayout.LayoutParams(-1,-2));
-        icon.setOnClickListener(v -> {test.requestFocus(); ((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(test,InputMethodManager.SHOW_IMPLICIT);});
-    }
-    private boolean isOurIme(InputMethodInfo info) { return getPackageName().equals(info.getPackageName()) && TrimeService.class.getName().equals(info.getServiceName()); }
-    private void refreshStatus() {
-        if(status==null)return;
-        InputMethodManager imm=(InputMethodManager)getSystemService(INPUT_METHOD_SERVICE);
-        String active=Settings.Secure.getString(getContentResolver(),Settings.Secure.DEFAULT_INPUT_METHOD);
-        enabled=false; boolean selected=false;
-        if(imm!=null)for(InputMethodInfo info:imm.getEnabledInputMethodList())if(isOurIme(info)){enabled=true; selected=info.getId().equals(active); break;}
-        status.setBackground(a.shape(enabled?a.successSurface:a.surface,18,enabled?0:a.outline));
-        statusIcon.setImageResource(enabled?R.drawable.home_check:R.drawable.home_alert); statusIcon.setColorFilter(enabled?a.success:a.accent);
-        statusTitle.setText(selected?"正在使用"+getString(R.string.app_name_release):enabled?"输入法已启用":"输入法未启用");
-        statusDetail.setText(selected?"Rime 输入引擎":enabled?"点击切换为当前输入法":"请在系统设置中启用");
-        statusAction.setText(enabled?"切换":"启用");
-        String themeId=Config.getTheme(),styleId=Config.getStyle();group.setValue(Config.getGroup());
-        // Do not call Config.getKeyboard() here: it also writes the default preference.
-        TrimeService service=TrimeService.getInstance();
-        Rime rime=service==null?null:service.getRime();
-        boolean ready=rime!=null&&rime.isReady();
-        RimeProto.Status current=null;
-        if(ready) {
-            try { current=Rime.getRimeStatus(); }
-            catch(RuntimeException ignored) {}
+    private void checkUpdate() {
+        if (destroyed || !homeStarted || updateTask != null) {
+            return;
         }
-        shownSchemaStatus=current;
-        String id=current==null?null:current.getSchemaId();
-        String schemaName=current==null?null:current.getSchemaName();
-        if(!ready || TextUtils.isEmpty(id)) {
-            showOfflineSchema();
-        } else if(".default".equals(id)) {
-            cancelOfflineSchema();
-            schema.setValue("未选择");
+        final String current;
+        try {
+            current = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (PackageManager.NameNotFoundException e) {
+            Toast.makeText(this, "无法读取当前版本", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final long generation = ++updateGeneration;
+        updateDialog = new AlertDialog.Builder(this)
+                .setTitle("检查更新")
+                .setMessage("正在查询 GitHub 发行版本…")
+                .setNegativeButton("取消", null)
+                .create();
+        updateDialog.setOnDismissListener(dialog -> cancelUpdate());
+        updateDialog.show();
+        updateWorker.allowCoreThreadTimeOut(true);
+        updateTask = updateWorker.submit(() -> {
+            try {
+                ReleaseChecker.Release release = ReleaseChecker.fetch();
+                runOnUiThread(() -> showUpdateResult(generation, current, release));
+            } catch (Exception e) {
+                runOnUiThread(() -> showUpdateError(generation, e));
+            }
+        });
+    }
+
+    private void showUpdateResult(long generation, String current, ReleaseChecker.Release release) {
+        if (generation != updateGeneration || destroyed || !homeStarted) {
+            return;
+        }
+        cancelUpdate();
+        Integer comparison = ReleaseChecker.compareVersions(release.tag, current);
+        String title;
+        if (comparison == null) {
+            title = "发行版本信息";
+        } else if (comparison > 0) {
+            title = "发现新版本";
+        } else if (comparison == 0) {
+            title = "已是最新版本";
         } else {
-            cancelOfflineSchema();
-            schema.setValue(TextUtils.isEmpty(schemaName)||schemaName.trim().isEmpty()?id:schemaName);
+            title = "当前版本高于正式发行版";
         }
-        String key=Config.getKeyboard(TextUtils.isEmpty(id)?".default":id);
-        refreshConfigNames(themeId,styleId,key);
+        String message = "当前版本：" + current + "\n发行版本：" + release.tag;
+        if (comparison == null) {
+            message += "\n版本格式不同，请手动确认。";
+        }
+        if (!release.title.isEmpty()) {
+            message += "\n\n" + release.title;
+        }
+        if (!release.notes.isEmpty()) {
+            String notes = release.notes;
+            if (notes.length() > 16000) {
+                notes = notes.substring(0, 16000) + "\n…（完整说明请查看发行版）";
+            }
+            message += "\n\n" + notes;
+        }
+        updateDialog = new AlertDialog.Builder(this)
+                .setTitle(title)
+                .setMessage(message)
+                .setNegativeButton("关闭", null)
+                .setPositiveButton("查看发行版", (d, w) -> openRelease(release.url))
+                .show();
+        updateDialog.setOnDismissListener(d -> updateDialog = null);
     }
-    private void switchIme() {
-        if(!enabled) startActivity(new Intent(Settings.ACTION_INPUT_METHOD_SETTINGS));
-        else ((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).showInputMethodPicker();
+
+    private void showUpdateError(long generation, Exception e) {
+        if (generation != updateGeneration || destroyed || !homeStarted) {
+            return;
+        }
+        cancelUpdate();
+        String reason = e.getMessage();
+        updateDialog = new AlertDialog.Builder(this)
+                .setTitle("检查更新失败")
+                .setMessage("请检查网络连接后重试。" + (reason == null ? "" : "\n" + reason))
+                .setNegativeButton("关闭", null)
+                .setPositiveButton("打开 GitHub", (d, w) -> openRelease(RELEASES))
+                .show();
+        updateDialog.setOnDismissListener(d -> updateDialog = null);
     }
+
+    // 取消网络任务并关闭进度或结果对话框；递增版本号以丢弃迟到的回调。
+    private void cancelUpdate() {
+        updateGeneration++;
+        if (updateTask != null) {
+            updateTask.cancel(true);
+            updateTask = null;
+        }
+        updateWorker.purge();
+        if (updateDialog != null) {
+            AlertDialog dialog = updateDialog;
+            updateDialog = null;
+            dialog.setOnDismissListener(null);
+            dialog.dismiss();
+        }
+    }
+
+    private void openRelease(String url) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        } catch (ActivityNotFoundException e) {
+            Toast.makeText(this, url, Toast.LENGTH_LONG).show();
+        }
+    }
+
+    // ==================== 菜单与功能入口 ====================
+
+    private void showMoreMenu(View anchor) {
+        PopupMenu menu = new PopupMenu(this, anchor);
+        menu.getMenu().add(0, MENU_TOOLS, 0, "工具管理");
+        menu.getMenu().add(0, MENU_CHECK_UPDATE, 2, "检查更新");
+        menu.getMenu().add(0, MENU_RELEASES, 3, "下载更多版本");
+        menu.getMenu().add(0, MENU_VERSION, 4, "版本信息");
+        if (Build.VERSION.SDK_INT >= 31) {
+            menu.getMenu().add(0, MENU_DYNAMIC_COLOR, 5, "跟随系统动态配色")
+                    .setCheckable(true)
+                    .setChecked(isDynamicColorEnabled());
+        }
+        menu.getMenu().add(0, MENU_HARDWARE_KEYBOARD, 6, "连接实体键盘时显示虚拟键盘")
+                .setCheckable(true)
+                .setChecked(Function.loadBoolean(
+                        this, TrimeService.PREF_HARDWARE_SOFT_KEYBOARD, false));
+        menu.setOnMenuItemClickListener(item -> {
+            switch (item.getItemId()) {
+                case MENU_TOOLS:
+                    startActivity(new Intent(this, ToolActivity.class));
+                    return true;
+
+                case MENU_RELEASES:
+                    openRelease(RELEASES);
+                    return true;
+
+                case MENU_CHECK_UPDATE:
+                    checkUpdate();
+                    return true;
+
+                case MENU_VERSION:
+                    showVersion();
+                    return true;
+
+                case MENU_DYNAMIC_COLOR:
+                    getPreferences(MODE_PRIVATE).edit().putBoolean("home.dynamic", !isDynamicColorEnabled()).apply();
+                    buildHome();
+                    return true;
+
+                case MENU_HARDWARE_KEYBOARD:
+                    boolean showSoftKeyboard = !Function.loadBoolean(this, TrimeService.PREF_HARDWARE_SOFT_KEYBOARD, false);
+                    Function.saveBoolean(this, TrimeService.PREF_HARDWARE_SOFT_KEYBOARD, showSoftKeyboard);
+                    TrimeService service = TrimeService.getInstance();
+                    if (service != null) {
+                        service.refreshHardwareKeyboardMode();
+                    }
+                    return true;
+
+                default:
+                    return false;
+
+            }
+        });
+        menu.show();
+    }
+
     private void deploy() {
-        if(TrimeService.getInstance()==null){Toast.makeText(this,"请先启用输入法",Toast.LENGTH_SHORT).show();return;}
+        if (TrimeService.getInstance() == null) {
+            Toast.makeText(this, "请先启用输入法", Toast.LENGTH_SHORT).show();
+            return;
+        }
         new DeployDialog(this).show();
     }
-    private void edit(int mode) { startActivity(new Intent(this,EditorActivity.class).putExtra(EditorActivity.MODE,mode)); }
-    private void showMore(View anchor) {
-        PopupMenu menu=new PopupMenu(this,anchor);
-        menu.getMenu().add(0,1,0,"工具管理");
-        menu.getMenu().add(0,2,1,"下载更多版本");
-        menu.getMenu().add(0,3,2,"版本信息");
-        if(Build.VERSION.SDK_INT>=31)menu.getMenu().add(0,4,3,"跟随系统动态配色").setCheckable(true).setChecked(dynamic());
-        menu.getMenu().add(0,5,4,"连接实体键盘时显示虚拟键盘").setCheckable(true)
-                .setChecked(Function.loadBoolean(this,TrimeService.PREF_HARDWARE_SOFT_KEYBOARD,false));
-        menu.setOnMenuItemClickListener(item -> {switch(item.getItemId()){
-            case 1:startActivity(new Intent(this,ToolActivity.class));return true;
-            case 2:try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(RELEASES)));}catch(android.content.ActivityNotFoundException e){Toast.makeText(this,RELEASES,Toast.LENGTH_LONG).show();}return true;
-            case 3:showVersion();return true;
-            case 4:getPreferences(MODE_PRIVATE).edit().putBoolean("home.dynamic",!dynamic()).apply();buildHome();return true;
-            case 5:
-                boolean enabled = !Function.loadBoolean(this,TrimeService.PREF_HARDWARE_SOFT_KEYBOARD,false);
-                Function.saveBoolean(this,TrimeService.PREF_HARDWARE_SOFT_KEYBOARD,enabled);
-                TrimeService service = TrimeService.getInstance();
-                if (service != null) service.refreshHardwareKeyboardMode();
-                return true;
-            default:return false;
-        }}); menu.show();
+
+    private void openEditor(int mode) {
+        startActivity(new Intent(this, EditorActivity.class).putExtra(EditorActivity.MODE, mode));
     }
+
     private void showVersion() {
-        String version="未知版本";
-        try {PackageInfo info=getPackageManager().getPackageInfo(getPackageName(),0); version=info.versionName;}catch(android.content.pm.PackageManager.NameNotFoundException ignored){}
-        new AlertDialog.Builder(this).setTitle(R.string.app_name_release).setMessage("版本："+version+"\n\n"+RELEASES).setPositiveButton(android.R.string.ok,null).show();
+        String version = "未知版本";
+        try {
+            PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+            version = info.versionName;
+        } catch (PackageManager.NameNotFoundException ignored) {
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.app_name_release)
+                .setMessage("版本：" + version + "\n\n" + RELEASES)
+                .setPositiveButton(android.R.string.ok, null)
+                .show();
     }
-    @Override public void onConfigurationChanged(Configuration config) {super.onConfigurationChanged(config);buildHome();}
-    @Override public void onWindowFocusChanged(boolean focus) {super.onWindowFocusChanged(focus);if(focus)refreshStatus();}
-    @Override protected void onResume(){super.onResume();LuaUtil.checkStorage(this);refreshStatus();}
-    @Override protected void onStart(){super.onStart();mToken=getWindow().getDecorView().getWindowToken();
-        getContentResolver().registerContentObserver(Settings.Secure.getUriFor(Settings.Secure.DEFAULT_INPUT_METHOD),false,imeObserver);
-        getContentResolver().registerContentObserver(Settings.Secure.getUriFor(Settings.Secure.ENABLED_INPUT_METHODS),false,imeObserver);
-        homeStarted=true;
-        Rime.registerRimeMessageHandler(schemaListener);
-        refreshStatus();
+
+    // ==================== 布局辅助方法 ====================
+
+    private int dp(float value) {
+        return appearance.dp(value);
     }
-    @Override protected void onStop(){homeStarted=false;Rime.unregisterRimeMessageHandler(schemaListener);schemaHandler.removeCallbacks(schemaRefresh);cancelOfflineSchema();getContentResolver().unregisterContentObserver(imeObserver);mToken=null;cancelNames();super.onStop();}
-    @Override protected void onDestroy(){destroyed=true;cancelOfflineSchema();cancelNames();nameWorker.shutdownNow();super.onDestroy();}
-    @Override protected void onSaveInstanceState(Bundle state){super.onSaveInstanceState(state);if(test!=null)state.putString("home.test",test.getText().toString());if(scroll!=null)state.putInt("home.scroll",scroll.getScrollY());}
+
+    private boolean isDynamicColorEnabled() {
+        return getPreferences(MODE_PRIVATE).getBoolean("home.dynamic", false);
+    }
+
+    private LinearLayout createVerticalLayout() {
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        return layout;
+    }
+
+    private LinearLayout createHorizontalLayout() {
+        LinearLayout layout = new LinearLayout(this);
+        layout.setGravity(Gravity.CENTER_VERTICAL);
+        return layout;
+    }
+
+    private void addSection(String label) {
+        TextView heading = appearance.text(label, 17, appearance.ink, true);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        params.topMargin = dp(18);
+        params.bottomMargin = dp(10);
+        content.addView(heading, params);
+        if (Build.VERSION.SDK_INT >= 28) {
+            heading.setAccessibilityHeading(true);
+        }
+    }
+
+    private HomeCardView createCard(int icon, int color, String label, boolean verticalCard, String value, View.OnClickListener action) {
+        return new HomeCardView(this, appearance, icon, color, label, verticalCard, value, action);
+    }
+
+    private void addCardRow(HomeCardView... items) {
+        LinearLayout row = createHorizontalLayout();
+        row.setGravity(Gravity.TOP);
+        row.setBaselineAligned(false);
+        for (int i = 0; i < items.length; i++) {
+            LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(0, -1, 1);
+            if (i > 0) {
+                cardParams.setMarginStart(dp(8));
+            }
+            row.addView(items[i], cardParams);
+        }
+        LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(-1, -2);
+        rowParams.bottomMargin = dp(8);
+        content.addView(row, rowParams);
+    }
+
+    private void addCardPair(boolean narrow, HomeCardView first, HomeCardView second) {
+        if (narrow) {
+            addCardRow(first);
+            addCardRow(second);
+        } else {
+            addCardRow(first, second);
+        }
+    }
+
 }

@@ -1,5 +1,7 @@
 name = "初夏和菓子"
 author = "Gemini"
+version = "1.0"
+description = "初夏和菓子风格，采用清新的薄荷绿色。"
 background = 0xfff0f9f4 -- 薄荷淡绿背景
 
 --键盘

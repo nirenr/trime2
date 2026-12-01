@@ -6,6 +6,8 @@
 
 name = "薄荷森林"
 author = "nirenr & Gemini"
+version = "1.0"
+description = "薄荷森林主题色，采用柔和的绿色配色。"
 
 -- 1. 基础全局设置
 -- 主背景色：极浅薄荷绿

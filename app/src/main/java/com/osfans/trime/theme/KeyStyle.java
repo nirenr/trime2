@@ -250,15 +250,8 @@ public class KeyStyle extends Style {
             mHasCachedSoundEffect = true;
             LuaValue ve = get("sound_effect");
             if (ve.isstring()) {
-                String s = ve.tojstring();
-                String path = Config.getStylePath(s);
-                if (new File(path).exists()) {
-                    mSoundEffect = ThemeManager.loadSound(path);
-                } else {
-                    path = Config.getSoundPath(s);
-                    if (new File(path).exists())
-                        mSoundEffect = ThemeManager.loadSound(path);
-                }
+                File file = Config.findStyleMedia(ve.tojstring(), "sounds");
+                if (file != null) mSoundEffect = ThemeManager.loadSound(file.getAbsolutePath());
             }
         }
         return mSoundEffect;

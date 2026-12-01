@@ -74,12 +74,8 @@ public class Style {
         if (v.isint()) {
             return createGradientDrawable(v.toint(),radiusPx,dp2px((float) mTable.get("stroke_width").optdouble(0)), mTable.get("stroke_color").optint(0));
         } else if (v.isstring()) {
-            File f=new File(Config.getStylePath(v.tojstring()));
-            if(f.exists())
-                return new LuaBitmapDrawable(f.getAbsolutePath());
-            f=new File(Config.getImagePath(v.tojstring()));
-            if(f.exists())
-                return new LuaBitmapDrawable(f.getAbsolutePath());
+            File file = Config.findStyleMedia(v.tojstring(), "images");
+            if (file != null) return new LuaBitmapDrawable(file.getAbsolutePath());
         }
         return null;
     }
@@ -91,12 +87,8 @@ public class Style {
         if (v.isint()) {
             return createGradientDrawable(v.toint(),radiusPx,dp2px((float) mTable.get("stroke_width").optdouble(0)), mTable.get("stroke_color").optint(0));
         } else if (v.isstring()) {
-            File f=new File(Config.getStylePath(v.tojstring()));
-            if(f.exists())
-                return new LuaBitmapDrawable(f.getAbsolutePath());
-            f=new File(Config.getImagePath(v.tojstring()));
-            if(f.exists())
-                return new LuaBitmapDrawable(f.getAbsolutePath());
+            File file = Config.findStyleMedia(v.tojstring(), "images");
+            if (file != null) return new LuaBitmapDrawable(file.getAbsolutePath());
         }
         GradientDrawable drawable = new GradientDrawable();
         drawable.setShape(GradientDrawable.RECTANGLE);

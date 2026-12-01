@@ -1,5 +1,7 @@
 name = "白昼"
 author = "nirenr"
+version = "1.0"
+description = "明亮的浅色键盘样式，适合日间使用。"
 --输入主颜色或图片
 background = 0xffdddddd
 

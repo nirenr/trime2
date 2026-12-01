@@ -39,7 +39,7 @@ final class PaletteProperties {
         hint(p+".hint",false);hint(p+".long_click",false);for(String d:new String[]{"up","down","left","right"})hint(p+".hint."+d,true);
     }
     private PaletteProperties(List<LuaValue> defaults){
-        str("","name author","");num("","background",0xffddddddL);num("","height",288);
+        str("","name author version description","");num("","background",0xffddddddL);num("","height",288);
         box("keyboard");num("keyboard","height",240);str("keyboard","font","");
         for(String p:new String[]{"key","space","enter","enter2","functional","popup.key","symbol.key","symbol.text","candidate.key","candidate.expanded.key","clipboard.key","clipboard.item","toolbar.key","toolbar.hide"})key(p);
         num("popup.key","width",10);num("popup.key","height",15);

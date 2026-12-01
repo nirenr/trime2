@@ -2,6 +2,10 @@ package com.osfans.trime.editor;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.Intent;
+import com.osfans.trime.share.ResourceShareActivity;
+import com.osfans.trime.share.ThemeMediaDialog;
+import com.osfans.trime.share.ThemeMediaFiles;
 import android.os.Bundle;
 import android.os.Build;
 import android.view.WindowManager;
@@ -26,13 +30,18 @@ import java.util.*;
 /** Standalone editor for Trime's Lua resources and Rime YAML sources. */
 public class EditorActivity extends Activity {
     public static final String MODE = "mode";
+    public static final String EXTRA_FILE = "editor_file";
+    public static final String EXTRA_SCHEMA_DIRECTORY = "editor_schema_directory";
+    // 从资源管理进入时，固定所属主题或方案组，不随当前输入法配置切换。
+    private File scopedStyleTheme, scopedSchemaDirectory;
+    private boolean schemaTargetExisted;
     private int mode;
     private File file;
     private String original, source, baseSource;
     private LinearLayout root, panel;
     private EditorAppearance ui;
     private Toolbar toolbar;
-    private static final int MENU_SAVE=1, MENU_CHOOSE=2, MENU_MODE=3, MENU_BASE=4, MENU_CLEAR=5, MENU_UNDO=6, MENU_REDO=7, MENU_FIND=8, MENU_LINE=9, MENU_INFO=10, MENU_MERGE=11, MENU_MERGE_RESULT=12, MENU_MERGE_ORIGINAL=13, MENU_MERGE_PATCH=14, MENU_MERGE_CANCEL=15, MENU_WHITESPACE=16;
+    private static final int MENU_SAVE=1, MENU_CHOOSE=2, MENU_MODE=3, MENU_BASE=4, MENU_CLEAR=5, MENU_UNDO=6, MENU_REDO=7, MENU_FIND=8, MENU_LINE=9, MENU_INFO=10, MENU_MERGE=11, MENU_MERGE_RESULT=12, MENU_MERGE_ORIGINAL=13, MENU_MERGE_PATCH=14, MENU_MERGE_CANCEL=15, MENU_WHITESPACE=16, MENU_MANAGE_RESOURCE=17;
     private ScrollView scroll;
     private com.androlua.LuaEditor codeEditor;
     private boolean yamlWhitespace=true;
@@ -80,6 +89,31 @@ public class EditorActivity extends Activity {
     private boolean busy, destroyed;
     private final java.util.concurrent.ExecutorService resources = java.util.concurrent.Executors.newSingleThreadExecutor();
     private final android.util.LruCache<String,android.graphics.Typeface> fonts = new android.util.LruCache<>(32);
+    private ThemeMediaDialog mediaDialog;
+    private ThemeMediaDialog mediaDialog() {
+        if (mediaDialog == null) {
+            mediaDialog = new ThemeMediaDialog(this, new ThemeMediaDialog.Tasks() {
+                @Override public <T> void run(String message, java.util.concurrent.Callable<T> work,
+                                               ThemeMediaDialog.Callback<T> result) {
+                    background(message, 180, work::call, result::accept);
+                }
+            });
+        }
+        return mediaDialog;
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == ThemeMediaDialog.REQUEST_MEDIA) {
+            mediaDialog().onActivityResult(requestCode, resultCode, data);
+        }
+    }
+
+    @Override protected void onStop() {
+        if (mediaDialog != null) mediaDialog.stopPlayback();
+        super.onStop();
+    }
+
     private android.app.ProgressDialog progress;
     private Runnable delayedProgress;
     private interface Work<T>{T run() throws Exception;}
@@ -94,16 +128,16 @@ public class EditorActivity extends Activity {
     }
     private void endWork(){if(delayedProgress!=null){main.removeCallbacks(delayedProgress);delayedProgress=null;}busy=false;if(progress!=null){progress.dismiss();progress=null;}}
     private void cancelPreview(){previewVersion++;if(pendingPreview!=null)main.removeCallbacks(pendingPreview);previewScheduled=false;latestPreview=null;if(previewTask!=null){previewTask.cancel(false);previews.purge();}}
-    @Override protected void onDestroy(){if(unregisterBackCallback!=null){unregisterBackCallback.run();unregisterBackCallback=null;}if(codeEditor!=null)codeEditor.cancelSpanning();destroyed=true;cancelPaletteOverview();cancelPaletteList();cancelPreview();main.removeCallbacksAndMessages(null);io.shutdown();previews.shutdownNow();resources.shutdownNow();if(progress!=null)progress.dismiss();super.onDestroy();}
+    @Override protected void onDestroy(){if(mediaDialog!=null)mediaDialog.stopPlayback();if(unregisterBackCallback!=null){unregisterBackCallback.run();unregisterBackCallback=null;}if(codeEditor!=null)codeEditor.cancelSpanning();destroyed=true;cancelPaletteOverview();cancelPaletteList();cancelPreview();main.removeCallbacksAndMessages(null);io.shutdown();previews.shutdownNow();resources.shutdownNow();if(progress!=null)progress.dismiss();super.onDestroy();}
     private static class Parsed { Globals model,palette; PaletteProperties schema; PaletteGroupSnapshot groups; Exception failure; File styleDir; ThemeServiceConfig[] services; List<PresetKeyConfig> presetKeys; String presetError; String paletteNotice; SchemaDocument scheme; }
     private Parsed parse(String input,boolean show){return parse(input,show,baseSource);}
     private Parsed parse(String input,boolean show,String base){Parsed r=new Parsed();if(!show)return r;try{if(mode==3){r.scheme=new SchemaDocument(input);return r;}r.model=mode==1?paletteEdits.evaluate(base,input):evaluatePatched(base,input);if(mode==0){r.services=new ThemeServiceConfig[]{ThemeServiceConfig.read(r.model,"ai_config"),ThemeServiceConfig.read(r.model,"asr_config")};try{r.presetKeys=PresetKeyConfig.read(r.model,evaluate(readDefaultTheme()));}catch(Exception e){r.presetError=e.getMessage();}}if(mode==1)buildPalette(r);if(mode==2){Globals theme=null;try{theme=evaluateFile(new File(Config.getThemeDir(Config.getTheme()),"main.lua"));r.presetKeys=PresetKeyConfig.read(theme,evaluate(readDefaultTheme()));}catch(Exception e){r.presetError=e.toString();if(theme==null)try{theme=evaluate(readDefaultTheme());r.presetKeys=PresetKeyConfig.read(theme,theme);}catch(Exception ignored){}}loadKeyboardPalette(r,theme);}}catch(Exception e){r.failure=e;}return r;}
     private void buildPalette(Parsed r){
         r.palette=r.model;r.schema=new PaletteProperties(r.model,paletteCatalog());r.groups=new PaletteGroupSnapshot(r.model,r.schema);
-        String theme=Config.getTheme();
+        String theme=scopedStyleTheme==null?Config.getTheme():scopedStyleTheme.getName();
         if(palettePresetCache==null||!theme.equals(palettePresetTheme)){
             try{Globals defaults=evaluate(readDefaultTheme());Globals selected=defaults;
-                try{selected=evaluateFile(new File(Config.getThemeDir(theme),"main.lua"));}catch(Exception ignored){}
+                try{selected=evaluateFile(new File(scopedStyleTheme==null?new File(Config.getThemeDir(theme)):scopedStyleTheme,"main.lua"));}catch(Exception ignored){}
                 palettePresetCache=PresetKeyConfig.read(selected,defaults);palettePresetTheme=theme;
             }catch(Exception e){r.presetError=e.getMessage();}
         }
@@ -140,7 +174,19 @@ public class EditorActivity extends Activity {
         resource(()->previewIcons.span(res,dir,label,color,pixels),span->{if(span instanceof android.text.Spanned)target.setText(span);});
     }
     private void loadFont(TextView target,String name){File dir=previewStyleDir();resource(()->{File f=PreviewIcons.find(dir,name,"fonts");if(f==null)return null;String key=f.getAbsolutePath()+":"+f.lastModified();android.graphics.Typeface font=fonts.get(key);if(font==null){font=android.graphics.Typeface.createFromFile(f);fonts.put(key,font);}return font;},target::setTypeface);}
-    private void loadBackground(View target,String name){File dir=previewStyleDir();resource(()->{File f=PreviewIcons.find(dir,name,"images");return f==null?null:android.graphics.drawable.Drawable.createFromPath(f.getAbsolutePath());},drawable->{int l=target.getPaddingLeft(),t=target.getPaddingTop(),r=target.getPaddingRight(),b=target.getPaddingBottom();target.setBackground(drawable);target.setPadding(l,t,r,b);});}
+    private void loadBackground(View target,String name){
+        File dir=previewStyleDir();
+        android.content.res.Resources res=getResources();
+        resource(()->previewIcons.background(res,dir,name),drawable->{
+            int l=target.getPaddingLeft(),t=target.getPaddingTop(),r=target.getPaddingRight(),b=target.getPaddingBottom();
+            target.setBackground(drawable);target.setPadding(l,t,r,b);
+        });
+    }
+    private void rootPreviewBackground(View target) {
+        target.setBackground(ui.shape(color("background",Color.LTGRAY),14,0));
+        LuaValue background=value(palette,"background");
+        if(background.type()==LuaValue.TSTRING)loadBackground(target,background.tojstring());
+    }
     private String eventLabel(LuaValue event){return eventLabel(event,0);}
     private String eventLabel(LuaValue event,int depth){
         if(depth>8||event.isnil())return "";
@@ -185,7 +231,22 @@ public class EditorActivity extends Activity {
         scroll=new ScrollView(this); scroll.setFillViewport(true); scroll.setClipToPadding(false); root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         panel=column(); panel.setPadding(dp(16),dp(12),dp(16),dp(20)); scroll.addView(panel);
         if(mode==3 && Build.VERSION.SDK_INT>=33) unregisterBackCallback=Api33Back.register(this);
-        section(panel,"开始编辑","选择配置文件后即可编辑，修改完成后点击保存。"); choose();
+        section(panel,"开始编辑","选择配置文件后即可编辑，修改完成后点击保存。");
+        String requestedFile = getIntent().getStringExtra(EXTRA_FILE);
+        if (requestedFile == null || requestedFile.isEmpty()) {
+            choose();
+        } else {
+            File selectedFile = new File(requestedFile);
+            if (mode == 1) {
+                // 配色入口为 themes/<主题>/styles/<配色>/main.lua。
+                scopedStyleTheme = selectedFile.getParentFile().getParentFile().getParentFile();
+            }
+            if (mode == 3) {
+                String directory = getIntent().getStringExtra(EXTRA_SCHEMA_DIRECTORY);
+                scopedSchemaDirectory = directory == null ? selectedFile.getParentFile() : new File(directory);
+            }
+            open(selectedFile);
+        }
     }
     /** One persistent save action; infrequent actions remain in the overflow. */
     private void refreshEditorMenu(){
@@ -208,6 +269,7 @@ public class EditorActivity extends Activity {
         menu.add(0,MENU_CHOOSE,1,"选择文件");
         if(file==null)return;
         menu.add(0,MENU_INFO,10,"文件信息");
+        if(mode==0||mode==1||mode==3)menu.add(0,MENU_MANAGE_RESOURCE,11,"资源管理");
         menu.add(0,MENU_MODE,2,editingBase||!visual?"返回可视化":mode==3?"编辑源码":"编辑补丁源码");
         if(mode!=3&&!editingBase){
             menu.add(0,MENU_BASE,3,"编辑原始源码");
@@ -220,6 +282,46 @@ public class EditorActivity extends Activity {
             menu.add(0,MENU_FIND,6,"查找");menu.add(0,MENU_LINE,7,"跳转行");
         }
     }
+    /** 跳转至正在编辑的资源，而非当前输入法的全局配置。退出编辑页避免继续修改已移动的文件。 */
+    private void openResourceManagement() {
+        if (file == null || mode == 2) return;
+        File target = mode == 3 ? file : file.getParentFile();
+        int category = mode == 3 ? 2 : 0;
+        String styleTheme = mode == 1 ? target.getParentFile().getParentFile().getName() : null;
+        if (mode == 3) {
+            String name = target.getName();
+            if (name.endsWith(".custom.yaml") && !name.equals("default.custom.yaml")) {
+                target = new File(target.getParentFile(), name.substring(0, name.length() - ".custom.yaml".length()) + ".schema.yaml");
+            } else if (!name.endsWith(".schema.yaml")) {
+                target = target.getParentFile();
+                category = 3;
+            }
+        }
+        final File selected = target;
+        final int selectedCategory = category;
+        guard(() -> {
+            Intent intent = new Intent(this, ResourceShareActivity.class);
+            intent.putExtra(ResourceShareActivity.EXTRA_MODE, ResourceShareActivity.MODE_MANAGE);
+            intent.putExtra(ResourceShareActivity.EXTRA_MANAGED_FILE, selected.getAbsolutePath());
+            intent.putExtra(ResourceShareActivity.EXTRA_MANAGED_CATEGORY, selectedCategory);
+            if (styleTheme != null) intent.putExtra(ResourceShareActivity.EXTRA_MANAGED_STYLE_THEME, styleTheme);
+            // 从资源管理进入编辑器时，返回原页面并定位资源，不反复堆叠两个 Activity。
+            android.content.ComponentName caller = getCallingActivity();
+            if (caller != null && ResourceShareActivity.class.getName().equals(caller.getClassName())) {
+                setResult(RESULT_OK, intent);
+            } else {
+                startActivity(intent);
+            }
+            finish();
+        });
+    }
+
+    private ThemeMediaFiles.Scope editingMediaScope() {
+        File style = file.getParentFile();
+        File theme = style.getParentFile().getParentFile();
+        return new ThemeMediaFiles.Scope(theme.getParentFile(), theme.getName(), style.getName());
+    }
+
     private void updateEditorSubtitle(boolean saved){
         if(file==null){toolbar.setSubtitle(null);return;}
         String name=(mode<2?file.getParentFile().getName()+" / ":"")+file.getName();
@@ -227,12 +329,15 @@ public class EditorActivity extends Activity {
             if(editingBase)name+=" · 原始源码";
             else if(!visual)name=(mode<2?file.getParentFile().getName()+" / ":"")+LuaPatchManager.file(file).getName();
         }else if(!visual)name+=" · 源码";
+        if (mode == 1 && scopedStyleTheme != null) name = scopedStyleTheme.getName() + " / " + name;
+        if (mode == 3 && scopedSchemaDirectory != null) name = scopedSchemaDirectory.getName() + " / " + name;
         toolbar.setSubtitle(name+(saved?" · 已保存":""));
     }
     private boolean onEditorMenu(android.view.MenuItem item){
         if(busy||destroyed)return true;
         switch(item.getItemId()){
             case MENU_CHOOSE:choose();return true;
+            case MENU_MANAGE_RESOURCE:openResourceManagement();return true;
             case MENU_SAVE:if(mergeDraft!=null)confirmMerge();else save();return true;
             case MENU_MERGE:startMerge();return true;
             case MENU_MERGE_RESULT:switchMergePage(0);return true;
@@ -290,9 +395,9 @@ public class EditorActivity extends Activity {
     private void choose(){guard(()->background("正在查找文件…",()->{
         List<File> files=new ArrayList<>();
         if(mode==0){for(File d:list(new File(Config.getThemeDir())))add(files,new File(d,"main.lua"));}
-        if(mode==1){for(File d:list(new File(Config.getStyleDir())))add(files,new File(d,"main.lua"));}
+        if(mode==1){for(File d:list(styleSelectionDirectory()))add(files,new File(d,"main.lua"));}
         if(mode==2){for(File f:list(new File(Config.getKeyboardDir())))if(f.getName().endsWith(".lua")&&!LuaPatchManager.isPatch(f.getName()))add(files,f);}
-        if(mode==3){Map<String,File> map=new TreeMap<>();for(File d:new File[]{DataManager.getSharedDataDir(),DataManager.getUserDataDir()})for(File f:list(d))if(f.isFile()&&(f.getName().endsWith(".schema.yaml")||f.getName().endsWith(".custom.yaml")||f.getName().equals("default.yaml")))map.put(f.getName(),f);files.addAll(map.values());}
+        if(mode==3){Map<String,File> map=new TreeMap<>();for(File d:new File[]{DataManager.getSharedDataDir(),schemaSelectionDirectory()})for(File f:list(d))if(f.isFile()&&(f.getName().endsWith(".schema.yaml")||f.getName().endsWith(".custom.yaml")||f.getName().equals("default.yaml")))map.put(f.getName(),f);files.addAll(map.values());}
         return files;
     },files->{
         String[] names=new String[files.size()];for(int i=0;i<names.length;i++)names[i]=mode<2?files.get(i).getParentFile().getName():files.get(i).getName();
@@ -301,15 +406,66 @@ public class EditorActivity extends Activity {
     private File[] list(File dir){File[] a=dir.listFiles();if(a==null)return new File[0];Arrays.sort(a);return a;}
     private void add(List<File> a,File f){if(f.isFile())a.add(f);}
     private static String read(File f)throws IOException{try(InputStream in=new FileInputStream(f);ByteArrayOutputStream out=new ByteArrayOutputStream()){byte[] buf=new byte[8192];int n;while((n=in.read(buf))!=-1)out.write(buf,0,n);return new String(out.toByteArray(),StandardCharsets.UTF_8);}}
-    private static final class Opened {String base,input;Parsed parsed;}
-    private void open(File f){background("正在读取配置…",()->{Opened r=new Opened();r.base=read(f);r.input=mode==3?r.base:LuaPatchManager.read(f);r.parsed=parse(r.input,true,r.base);return r;},r->{baseSource=r.base;source=original=r.input;file=mode==3?new File(DataManager.getUserDataDir(),f.getName()):f;editingBase=false;visual=true;schemeLocation.clear();install(r.parsed);render();});}
+    private File styleSelectionDirectory() {
+        return scopedStyleTheme == null ? new File(Config.getStyleDir()) : new File(scopedStyleTheme, "styles");
+    }
+
+    private File schemaSelectionDirectory() {
+        return scopedSchemaDirectory == null ? DataManager.getUserDataDir() : scopedSchemaDirectory;
+    }
+
+    private void checkScopedSchemaTarget(File target) throws IOException {
+        if (scopedSchemaDirectory == null) return;
+        File groupsRoot = new File(Config.getDataDir(), "schemas").getCanonicalFile();
+        File group = scopedSchemaDirectory.getCanonicalFile();
+        // 本地副本必须位于用户方案组内，不能通过链接写入共享目录。
+        if (!group.isDirectory() || !groupsRoot.equals(group.getParentFile())
+                || !group.getName().equals(scopedSchemaDirectory.getName())
+                || !new File(group, target.getName()).equals(target.getCanonicalFile())) {
+            throw new IOException("方案组或配置文件路径已变化，请重新打开后编辑");
+        }
+    }
+
+    private static final class Opened {
+        String base, input;
+        Parsed parsed;
+        File target;
+        boolean targetExisted;
+    }
+
+    private void open(File selectedFile) {
+        // 保存目标在读取开始时确定。共享方案只能在指定用户方案组创建副本。
+        final File target = mode == 3
+                ? new File(schemaSelectionDirectory(), selectedFile.getName()) : selectedFile;
+        background("正在读取配置…", () -> {
+            if (mode == 3) checkScopedSchemaTarget(target);
+            Opened result = new Opened();
+            result.target = target;
+            result.targetExisted = target.exists();
+            File sourceFile = mode == 3 && result.targetExisted ? target : selectedFile;
+            result.base = read(sourceFile);
+            result.input = mode == 3 ? result.base : LuaPatchManager.read(sourceFile);
+            result.parsed = parse(result.input, true, result.base);
+            return result;
+        }, result -> {
+            baseSource = result.base;
+            source = original = result.input;
+            file = result.target;
+            schemaTargetExisted = result.targetExisted;
+            editingBase = false;
+            visual = true;
+            schemeLocation.clear();
+            install(result.parsed);
+            render();
+        });
+    }
     private Globals evaluatePatched(String base,String patch){Globals g=evaluate(base);LuaPatchManager.applyChecked(g,g,base,patch);return g;}
     private Globals evaluateFile(File f)throws IOException{return evaluatePatched(read(f),LuaPatchManager.read(f));}
     private String compact(String previous,String code){Globals g=evaluate(baseSource);LuaPatchManager.Snapshot before=new LuaPatchManager.Snapshot(g);LuaPatchManager.applyChecked(g,g,baseSource,previous);g.load(code,"editor change").call();return LuaPatchManager.bindToBase(baseSource,before.delta());}
     private Globals newEditorGlobals(){Globals g=JsePlatform.standardGlobals();for(String k:new String[]{"io","os","luajava","debug","package","require","dofile","loadfile","load","loadstring","module"})g.set(k,LuaValue.NIL);return g;}
     private Globals evaluate(String s){Globals g=newEditorGlobals();g.load(s,"editor").call();return g;}
     private void render(){cancelPaletteOverview();cancelPaletteList();paletteOverview=null;paletteDetail=null;paletteList=null;paletteButtonLists=null;paletteButtonGroup=null;paletteDetailGroup=null;if(codePane!=null){if(codeEditor!=null)codeEditor.cancelSpanning();root.removeView(codePane);codePane=null;codeEditor=null;}scroll.setVisibility(View.VISIBLE);panel.removeAllViews();refreshEditorMenu();if(file==null)return;if(mergeDraft!=null){renderMergePreview();return;}if(editingBase||!visual){renderLuaSource();return;}updateEditorSubtitle(false);
-        try{if(parseFailure!=null)throw parseFailure;if(mode==0){section(panel,"主题属性","编辑主题基本信息及默认资源。");for(String k:new String[]{"name","author","style","keyboard"})field(panel,k,k,false);if(themeServices!=null)for(ThemeServiceConfig service:themeServices)renderThemeService(service);renderPresetKeys();}
+        try{if(parseFailure!=null)throw parseFailure;if(mode==0){section(panel,"主题属性","编辑主题基本信息及默认资源。");for(String k:new String[]{"name","author","version","description","style","keyboard"})field(panel,k,k,false);if(themeServices!=null)for(ThemeServiceConfig service:themeServices)renderThemeService(service);renderPresetKeys();}
         if(mode==1){renderPalette();}
         if(mode==2)renderKeyboardEditor();
         if(mode==3)renderScheme();
@@ -488,6 +644,7 @@ public class EditorActivity extends Activity {
     private String propertyName(String key) {
         switch(key) {
             case "name": return "名称"; case "author": return "作者";
+            case "version": return "版本"; case "description": return "说明";
             case "keys": return "按钮列表"; case "style": return "样式"; case "hide": return "收起按钮"; case "tool_bar": return "工具按钮栏"; case "tab_bar": return "标签栏"; case "filter_bar": return "筛选栏"; case "item": return "列表项"; case "text": return "文字标签"; case "window": return "窗口组件"; case "sound_effect": return "声音文件"; case "vibration_effect": return "振动波形"; case "keyboard": return "键盘";
             case "hint_long": return "长按助记"; case "hint_up": return "上滑助记"; case "hint_down": return "下滑助记"; case "hint_left": return "左滑助记"; case "hint_right": return "右滑助记"; case "label": return "标签"; case "click": return "单击";
             case "long_click": return "长按"; case "swipe_left": return "左滑";
@@ -522,9 +679,21 @@ public class EditorActivity extends Activity {
         LinearLayout labels=column();labels.setPadding(0,0,dp(8),0);item.addView(labels,new LinearLayout.LayoutParams(0,-2,1)); labels.addView(ui.label(propertyTitle(name),15,ui.ink,true)); labels.addView(ui.label(display(old,color),13,ui.muted,false)); if(mode==1)labels.addView(ui.label(propertyOrigin,12,ui.muted,false));
         if(color&&old.type()==LuaValue.TNUMBER){View chip=new View(this);chip.setBackground(ui.shape((int)old.tolong(),10,ui.outline));item.addView(chip,new LinearLayout.LayoutParams(dp(34),dp(34)));} TextView arrow=ui.label("  ›",23,ui.muted,false);item.addView(arrow); item.setContentDescription(propertyTitle(name)+"，"+display(old,color)); item.setOnClickListener(v->{
             if(busy||destroyed)return;
-            if(mode==1&&!color&&(old.type()==LuaValue.TNUMBER||old.isboolean())){editScalar(p,old);return;}
+            // 版本号是文本标识，说明允许换行；这些字段无需实时键盘预览。
+            boolean metadata = p.equals("name") || p.equals("author") || p.equals("version") || p.equals("description");
+            boolean image = mode == 1 && (p.equals("background") || p.endsWith(".background"));
+            boolean sound = mode == 1 && (p.equals("sound_effect") || p.endsWith(".sound_effect"));
+            if(mode==1&&!metadata&&!color&&!sound&&(old.type()==LuaValue.TNUMBER||old.isboolean())){editScalar(p,old);return;}
             previewPath=p;cancelPreview();
-            EditText edit=new EditText(this); edit.setSingleLine(true); edit.setText(display(old,color)); styleInput(edit);
+            EditText edit=new EditText(this);
+            if (p.equals("description")) {
+                edit.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+                edit.setMinLines(3);
+                edit.setMaxLines(8);
+            } else {
+                edit.setSingleLine(true);
+            }
+            edit.setText(display(old,color)); styleInput(edit);
             LinearLayout box=column();
             if(color) {
                 ColorPaletteView picker=new ColorPaletteView(this);
@@ -554,12 +723,40 @@ public class EditorActivity extends Activity {
                         try {int c=Color.parseColor(s.toString()); swatch.setBackground(ui.shape(c,12,ui.outline));
                             if(!syncing[0]){syncing[0]=true;try{picker.setColor(c);float[] h=new float[3];Color.colorToHSV(c,h);hue.setProgress((int)h[0]);opacity.setProgress(Color.alpha(c));}finally{syncing[0]=false;}}
                             temporaryPreview(live,p,literal(s.toString(),old,true));
-                        }catch(Exception ignored){if(p.endsWith("background")&&!s.toString().startsWith("#"))temporaryPreview(live,p,quote(s.toString()));}finally{palette=saved;}
+                        }catch(Exception ignored){if(image&&(!s.toString().startsWith("#")||ThemeMediaFiles.Kind.IMAGE.accepts(s.toString())))temporaryPreview(live,p,quote(s.toString()));}finally{palette=saved;}
                     }
                 });
-            } else {box.addView(edit); if(mode==1){LinearLayout live=column();box.addView(live);previewFocused(live);edit.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int st,int c,int a){} public void afterTextChanged(Editable e){} public void onTextChanged(CharSequence s,int st,int before,int count){temporaryPreview(live,p,quote(s.toString()));}});}}
+            } else {box.addView(edit); if(mode==1&&!metadata&&!sound){LinearLayout live=column();box.addView(live);previewFocused(live);edit.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int st,int c,int a){} public void afterTextChanged(Editable e){} public void onTextChanged(CharSequence s,int st,int before,int count){temporaryPreview(live,p,quote(s.toString()));}});}}
+            if (image || sound) {
+                ThemeMediaFiles.Scope scope = editingMediaScope();
+                ThemeMediaFiles.Kind kind = image ? ThemeMediaFiles.Kind.IMAGE : ThemeMediaFiles.Kind.SOUND;
+                button(box, image ? "选择 / 添加背景图片" : "选择 / 添加音效", v2 -> {
+                    mediaDialog().show(scope, kind, reference -> {
+                        // 文件已独立导入，属性仅在点击应用后修改，仍由原有补丁机制保存。
+                        if (edit.isAttachedToWindow()) edit.setText(reference);
+                    });
+                });
+                if (sound) button(box, "试听当前音效", v2 -> mediaDialog().previewSound(scope, edit.getText().toString(), edit));
+                text(box, "从系统添加的文件立即复制到资源目录；取消属性编辑不会删除已添加的文件。");
+            }
             AlertDialog dialog=new AlertDialog.Builder(this).setTitle(propertyTitle(name)).setView(wrap(box)).setNegativeButton("取消",null).setPositiveButton("应用",null).create();
-            dialog.setOnShowListener(d->dialog.getButton(-1).setOnClickListener(x->{try{String input=edit.getText().toString();if(color&&input.startsWith("#"))Color.parseColor(input);if(color&&!input.startsWith("#")&&!p.endsWith("background"))throw new IllegalArgumentException("请输入颜色");String val=mode==1&&color&&p.endsWith("background")&&!input.startsWith("#")?quote(input):literal(input,old,color);if(mode==1?changePalette(p,val,false):change(p+" = "+val))dialog.dismiss();}catch(Exception e){edit.setError(color?"请输入有效的十六进制颜色值":e.getMessage());}}));dialog.show();
+            dialog.setOnShowListener(d -> dialog.getButton(-1).setOnClickListener(x -> {
+                try {
+                    String input = edit.getText().toString();
+                    // 图片路径（包括以 # 开头的文件名）与颜色值是两种不同的 Lua 类型。
+                    boolean imagePath = image && (!input.startsWith("#") || ThemeMediaFiles.Kind.IMAGE.accepts(input));
+                    if (color && !imagePath) {
+                        if (!input.startsWith("#")) throw new IllegalArgumentException("请输入颜色");
+                        Color.parseColor(input);
+                    }
+                    String val = metadata || sound || imagePath ? quote(input) : literal(input, old, color);
+                    if (mode == 1 ? changePalette(p, val, false) : change(p + " = " + val)) dialog.dismiss();
+                } catch (Exception e) {
+                    edit.setError(color ? "请输入有效的十六进制颜色值或背景图片路径" : e.getMessage());
+                }
+            }));
+            dialog.show();
+            if (sound) dialog.setOnDismissListener(d -> { if (mediaDialog != null) mediaDialog.stopPlayback(); });
             dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
         });
         if(mode==1)item.setOnLongClickListener(v->{
@@ -674,7 +871,7 @@ public class EditorActivity extends Activity {
                 String old=previewPath;previewPath=group;
                 try{
                     switch(stage++){
-                        case 0:replacement.setBackground(ui.shape(color("background",Color.LTGRAY),14,0));compositionSample(replacement,true);toolbarSample(replacement);break;
+                        case 0:rootPreviewBackground(replacement);compositionSample(replacement,true);toolbarSample(replacement);break;
                         case 1:previewOverviewCandidates(replacement);keyboard=sampleKeyboardContainer(replacement);sampleKeyboardRow(keyboard,"QWERTYUIOP","key",false);break;
                         case 2:sampleKeyboardRow(keyboard,"ASDFGHJKL","key",false);break;
                         case 3:sampleKeyboardRow(keyboard,"ZXCVBNM","key",false);break;
@@ -1047,7 +1244,7 @@ public class EditorActivity extends Activity {
         }
     }
     private LinearLayout sampleKeyboardContainer(LinearLayout parent){
-        LinearLayout keyboard=column();keyboard.setPadding(dp(3),dp(3),dp(3),dp(3));applyKeyboardBackground(keyboard,model.get("style").optjstring("keyboard"),0xffdddddd);keyboard.setClipChildren(false);keyboard.setClipToPadding(false);parent.addView(keyboard);return keyboard;
+        LinearLayout keyboard=column();keyboard.setPadding(dp(3),dp(3),dp(3),dp(3));applyKeyboardBackground(keyboard,mode==1?"keyboard":model.get("style").optjstring("keyboard"),0xffdddddd);keyboard.setClipChildren(false);keyboard.setClipToPadding(false);parent.addView(keyboard);return keyboard;
     }
     private void sampleKeyboardRow(LinearLayout keyboard,String letters,String style,boolean popupOnly){
         LinearLayout row=new LinearLayout(this);row.setClipChildren(false);row.setClipToPadding(false);keyboard.addView(row);
@@ -1083,7 +1280,7 @@ public class EditorActivity extends Activity {
     }
     private void toolbarSample(LinearLayout parent){
         text(parent,"工具栏 · 收起键盘");
-        LinearLayout row=new LinearLayout(this);row.setGravity(android.view.Gravity.CENTER_VERTICAL);row.setBackground(ui.shape(color("toolbar.background",color("candidate.background",Color.LTGRAY)),8,0));parent.addView(row);
+        LinearLayout row=new LinearLayout(this);row.setGravity(android.view.Gravity.CENTER_VERTICAL);previewBackground(row,"toolbar",color("candidate.background",Color.LTGRAY));parent.addView(row);
         int h=Math.max(dp(20),size("candidate","height",42,180));
         HorizontalScrollView keyScroll=new HorizontalScrollView(this);keyScroll.setHorizontalScrollBarEnabled(false);row.addView(keyScroll,new LinearLayout.LayoutParams(0,h,1));
         LinearLayout items=new LinearLayout(this);keyScroll.addView(items,new FrameLayout.LayoutParams(-2,-1));
@@ -1210,7 +1407,7 @@ public class EditorActivity extends Activity {
         LinearLayout pre=new LinearLayout(this);b.addView(pre);sample(pre,"ni hao","preedit");
         candidateBarSample(b);
     }
-    private void previewKeyboardOverview(LinearLayout l){LinearLayout b=column();b.setBackground(ui.shape(color("background",Color.LTGRAY),14,0));l.addView(b);compositionSample(b,true);toolbarSample(b);previewOverviewCandidates(b);keyboardSample(b,"key",false);}
+    private void previewKeyboardOverview(LinearLayout l){LinearLayout b=column();rootPreviewBackground(b);l.addView(b);compositionSample(b,true);toolbarSample(b);previewOverviewCandidates(b);keyboardSample(b,"key",false);}
     private void previewGroupDetail(LinearLayout l){if(previewPath.equals("symbol")||previewPath.equals("clipboard")){styleButtonPreview(l,previewPath+".tool_bar.keys");}if(inGroup(previewPath,"candidate")){if(inGroup(previewPath,"candidate.expanded"))expandedCandidateSample(l);else candidateBarSample(l);return;}String focus=previewPath;while(focus.contains(".")&&!value(palette,focus).istable())focus=focus.substring(0,focus.lastIndexOf('.'));if(!focus.equals("基本信息")&&!inGroup(focus,"toolbar")&&!inGroup(focus,"composition")&&value(palette,focus).istable()){if(hintFocus(l,previewPath))return;text(l,"属性样例 · "+propertyTitle(focus));LinearLayout detail=new LinearLayout(this);l.addView(detail);sample(detail,"示例 Aa",focus);sample(detail,"按下",focus+".pressed");} }
     private void sample(LinearLayout r,String label,String style){int h=style.equals("candidate")||style.equals("candidate.pressed")||style.equals("candidate.comment")?size("candidate","height",42,100):style.equals("key")||style.equals("key.pressed")||style.equals("space")||style.equals("functional")||style.equals("enter")?Math.max(dp(20),size("keyboard","height",240,600)/4):size(style,"height",42,180);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,Math.max(dp(12),h),1);lp.setMargins(size(style,"margins.left",1,24),size(style,"margins.top",2,24),size(style,"margins.right",1,24),size(style,"margins.bottom",2,24));String owner=style.endsWith(".pressed")?style.substring(0,style.length()-8):style;r.addView(PaletteCapabilities.isButton(owner)?buttonFace(label,owner,style.endsWith(".pressed")):keyView(label,style),lp);}
     private static final String NEW_KEY = "{click=\"a\"}";
@@ -1348,7 +1545,7 @@ public class EditorActivity extends Activity {
         view.setClipChildren(false);view.setClipToPadding(false);
         if(config.get("style").isstring()){
             String style=config.get("style").tojstring();GradientDrawable bg=new GradientDrawable();bg.setColor(tint(style,"background",0));bg.setCornerRadius(size(style,"corner_radius",0,100));bg.setStroke(size(style,"stroke_width",0,30),tint(style,"stroke_color",0));view.setBackground(bg);view.setElevation(size(style,"elevation",0,40));
-            LuaValue image=inherited(style,"background");if(image.type()==LuaValue.TSTRING){File dir=previewStyleDir();String name=image.tojstring();resource(()->{File f=PreviewIcons.find(dir,name,"images");return f==null?null:android.graphics.drawable.Drawable.createFromPath(f.getAbsolutePath());},view::setBackground);}
+            LuaValue image=inherited(style,"background");if(image.type()==LuaValue.TSTRING)loadBackground(view,image.tojstring());
         }
         return view;
     }
@@ -1660,9 +1857,9 @@ public class EditorActivity extends Activity {
             File activeStyle=new File(new File(new File(Config.getThemeDir(theme),"styles"),style),"main.lua");
             File keyboards=new File(Config.getThemeDir(theme),"keyboards");
             File path=saved.getAbsoluteFile();
-            boolean reloadTheme=mode==0&&path.equals(activeTheme.getAbsoluteFile())
-                    ||mode==2&&keyboards.getAbsoluteFile().equals(path.getParentFile());
-            boolean reloadStyle=mode==1&&path.equals(activeStyle.getAbsoluteFile());
+            boolean reloadTheme=mode==0&&sameFile(path,activeTheme)
+                    ||mode==2&&sameFile(keyboards,path.getParentFile());
+            boolean reloadStyle=mode==1&&sameFile(path,activeStyle);
             if(!reloadTheme&&!reloadStyle)return "当前未使用此配置，切换后生效。";
             TrimeService service=TrimeService.getInstance();
             if(service==null||service.getRootView()==null)return "下次启动输入法时生效。";
@@ -1677,11 +1874,18 @@ public class EditorActivity extends Activity {
     /** Deployment is explicit, and uses the same dialog as the launcher. */
     private void confirmSchemaDeploy(File saved){
         if(destroyed||isFinishing())return;
+        if (!sameFile(new File(Config.getUserDataDir()), saved.getParentFile())) {
+            new AlertDialog.Builder(this).setTitle("方案已保存")
+                    .setMessage("已保存到方案组：" + saved.getParentFile().getName()
+                            + "。请切换到该方案组后部署。")
+                    .setPositiveButton("确定", null).show();
+            return;
+        }
         new AlertDialog.Builder(this).setTitle("方案已保存")
             .setMessage("是否立即部署 Rime 输入方案，使修改生效？")
             .setNegativeButton("稍后部署",null)
             .setPositiveButton("立即部署",(d,w)->{
-                if(!new File(Config.getUserDataDir()).getAbsoluteFile().equals(saved.getAbsoluteFile().getParentFile())){
+                if(!sameFile(new File(Config.getUserDataDir()), saved.getParentFile())){
                     Toast.makeText(this,"当前方案组已切换，请切回编辑的方案组后部署。",Toast.LENGTH_LONG).show();return;
                 }
                 TrimeService service=TrimeService.getInstance();
@@ -1691,10 +1895,22 @@ public class EditorActivity extends Activity {
                 new DeployDialog(this).show();
             }).show();
     }
+    private static boolean sameFile(File first, File second) {
+        try { return first.getCanonicalFile().equals(second.getCanonicalFile()); }
+        catch (IOException e) { return false; }
+    }
+
     private void save(){
         if(file==null||busy)return;if(editingBase){saveBaseSource();return;}syncRaw();final boolean lua=mode!=3;final File base=file,target=lua?LuaPatchManager.file(base):base;
         final String input=lua&&source.trim().isEmpty()?"":source,previous=original,baseText=baseSource;
+        final boolean targetExisted = schemaTargetExisted;
         background("正在保存…",()->{
+            if (!lua) checkScopedSchemaTarget(target);
+            // 防止共享方案的本地副本或指定方案组文件在编辑期间被外部修改。
+            if (!lua && (target.exists() != targetExisted
+                    || targetExisted && !read(target).equals(previous))) {
+                throw new IOException("方案文件已变化，请重新打开后编辑");
+            }
             if(lua){
                 if(!read(base).equals(baseText))throw new IOException("原始文件已变化，请重新打开后编辑");
                 if(!LuaPatchManager.read(base).equals(previous))throw new IOException("补丁文件已被其他程序修改，请重新打开后编辑");
@@ -1711,6 +1927,6 @@ public class EditorActivity extends Activity {
                 else if(!tmp.renameTo(target))throw new IOException("无法替换文件");
             }finally{tmp.delete();}
             return input;
-        },saved->{source=original=saved;if(codeEditor!=null&&!codeEditor.getText().toString().equals(saved))codeEditor.setText(saved);updateEditorSubtitle(true);if(lua)Toast.makeText(this,"补丁已保存。"+refreshSavedLua(base),Toast.LENGTH_LONG).show();else confirmSchemaDeploy(base);});
+        },saved->{source=original=saved;if(codeEditor!=null&&!codeEditor.getText().toString().equals(saved))codeEditor.setText(saved);updateEditorSubtitle(true);if(lua)Toast.makeText(this,"补丁已保存。"+refreshSavedLua(base),Toast.LENGTH_LONG).show();else {schemaTargetExisted=true;confirmSchemaDeploy(base);}});
     }
 }

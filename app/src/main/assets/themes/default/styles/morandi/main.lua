@@ -1,5 +1,7 @@
 name = "莫兰迪"
 author = "Gemini"
+version = "1.0"
+description = "莫兰迪风格，采用低饱和度色彩。"
 background = 0xffe2e2e2 -- 燕麦色背景
 
 --键盘
