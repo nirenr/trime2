@@ -18,6 +18,8 @@ import android.view.SubMenu;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.LinearLayout;
+import android.widget.FrameLayout;
+import com.osfans.trime.keyboard.LiquidGlassFrameLayout;
 import android.widget.PopupMenu;
 import android.widget.TextView;
 
@@ -120,10 +122,49 @@ public class CandidateAdapter extends RecyclerView.Adapter<CandidateAdapter.Cand
         layout.addView(tvComment, commentLp);
         layout.addView(tvText, textLp);
 
-        CandidateViewHolder holder = new CandidateViewHolder(layout, tvComment, tvText);
+        View itemView = layout;
+        if (android.os.Build.VERSION.SDK_INT >= 33
+                && mCandidateStyle.get("liquid_glass").optboolean(false)
+                && mCandidateStyle.get("glass_items").optboolean(true)) {
+            LiquidGlassFrameLayout glass = new LiquidGlassFrameLayout(context) {
+                @Override public CharSequence getAccessibilityClassName() {
+                    return layout.getAccessibilityClassName();
+                }
+            };
+            GlassBar.configure(glass, mCandidateStyle.getStyle("glass_item", mCandidateStyle));
+            // 候选词复用已有选中索引，未高亮时不绘制玻璃背景。
+            glass.setHighlightOnly(mCandidateStyle.get("glass_highlight_only").optboolean(true));
+            if (mCandidateStyle.get("glass_highlight_only").optboolean(true)) {
+                lp.setMargins(ThemeManager.dp2px(1), ThemeManager.dp2px(4),
+                        ThemeManager.dp2px(1), ThemeManager.dp2px(4));
+            }
+            glass.setLayoutParams(lp);
+            // 保留原有文字/注释布局，点击监听仍在 RecyclerView item 根节点。
+            layout.setClickable(false);
+            glass.addView(layout, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            itemView = glass;
+        }
+        CandidateViewHolder holder = new CandidateViewHolder(itemView, tvComment, tvText);
         holder.itemView.setOnTouchListener(new View.OnTouchListener() {
             @Override
             public boolean onTouch(View v, MotionEvent event) {
+                if (v instanceof LiquidGlassFrameLayout) {
+                    LiquidGlassFrameLayout glass = (LiquidGlassFrameLayout) v;
+                    switch (event.getActionMasked()) {
+                        case MotionEvent.ACTION_DOWN:
+                            glass.setGlassHotspot(event.getX(), event.getY());
+                            glass.setGlassPressed(true);
+                            break;
+                        case MotionEvent.ACTION_MOVE:
+                            glass.setGlassHotspot(event.getX(), event.getY());
+                            break;
+                        case MotionEvent.ACTION_UP:
+                        case MotionEvent.ACTION_CANCEL:
+                            glass.setGlassPressed(false);
+                            break;
+                    }
+                }
                 if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
                     mIdx = holder.getBindingAdapterPosition();
                     //Rime.highlightRimeCandidate(mIdx);
@@ -208,6 +249,16 @@ public class CandidateAdapter extends RecyclerView.Adapter<CandidateAdapter.Cand
             return true;
         });
         return holder;
+    }
+
+    @Override
+    public void onViewRecycled(@NonNull CandidateViewHolder holder) {
+        if (holder.itemView instanceof LiquidGlassFrameLayout) {
+            ((LiquidGlassFrameLayout) holder.itemView).resetGlass();
+            holder.itemView.setSelected(false);
+            holder.itemView.setBackground(null);
+        }
+        super.onViewRecycled(holder);
     }
 
     @Override

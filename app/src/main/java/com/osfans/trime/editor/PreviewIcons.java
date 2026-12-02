@@ -3,6 +3,7 @@ package com.osfans.trime.editor;
 import android.content.res.Resources;
 import android.graphics.*;
 import android.graphics.drawable.BitmapDrawable;
+import android.graphics.drawable.Drawable;
 import android.text.SpannableString;
 import android.text.Spanned;
 import android.text.style.DynamicDrawableSpan;
@@ -22,8 +23,10 @@ final class PreviewIcons {
         @Override protected int sizeOf(String key, Bitmap value) { return value.getByteCount(); }
     };
 
+    private final LruCache<String,Movie> movies = new LruCache<>(4);
+
     /** 背景使用 Style.getDrawable 相同的查找顺序，不混用图标的公共目录回退。 */
-    BitmapDrawable background(Resources resources, File styleDir, String name) throws java.io.IOException {
+    Drawable background(Resources resources, File styleDir, String name) throws java.io.IOException {
         if (styleDir == null || name == null || name.isEmpty()) return null;
         File theme = styleDir.getParentFile().getParentFile();
         com.osfans.trime.share.ThemeMediaFiles.Scope scope = new com.osfans.trime.share.ThemeMediaFiles.Scope(
@@ -32,6 +35,11 @@ final class PreviewIcons {
                 com.osfans.trime.share.ThemeMediaFiles.Kind.IMAGE, name);
         if (file == null) return null;
         String key = file.getAbsolutePath() + ":" + file.lastModified() + ":" + file.length();
+        if(name.toLowerCase(java.util.Locale.ROOT).endsWith(".gif")){
+            Movie movie=movies.get(key);
+            if(movie==null){movie=Movie.decodeFile(file.getAbsolutePath());if(movie!=null&&movie.width()>0&&movie.height()>0)movies.put(key,movie);}
+            if(movie!=null&&movie.width()>0&&movie.height()>0)return new EditorGifDrawable(movie);
+        }
         Bitmap bitmap = backgrounds.get(key);
         if (bitmap == null) {
             BitmapFactory.Options options = new BitmapFactory.Options();

@@ -6,7 +6,7 @@ import java.util.*;
 /** Renderer-specific property capabilities. Unknown styles are not destructively filtered. */
 final class PaletteCapabilities {
     private static final Set<String> KEYBOARD = set("key space enter enter2 functional");
-    private static final Set<String> BUTTONS = set("toolbar.hide toolbar.key candidate.key candidate.expanded.key popup.key symbol.key symbol.text clipboard.key clipboard.item");
+    private static final Set<String> BUTTONS = set("toolbar.hide toolbar.key candidate.key candidate.expanded.key popup.key symbol.key symbol.text clipboard.key clipboard.item clipboard.phrase symbol.tool_bar.key clipboard.tool_bar.key candidate.expanded.tool_bar.key candidate.expanded.filter_bar.key");
     private static final Set<String> NON_KEY = set("keyboard popup candidate candidate.expanded candidate.comment candidate.expanded.comment symbol clipboard toolbar preedit composition symbol.tab_bar symbol.tool_bar clipboard.tab_bar clipboard.tool_bar candidate.expanded.filter_bar candidate.expanded.tool_bar");
     private static final Set<String> FACE = set("background text_color text_size font gravity offset_x offset_y corner_radius stroke_color stroke_width elevation shadow_color");
     private static final Set<String> PRESSED = set("background text_color corner_radius stroke_color stroke_width shadow_color scale_x scale_y translation_x translation_y translation_z");
@@ -56,12 +56,12 @@ final class PaletteCapabilities {
         if(owner!=null){
             String s=path.substring(owner.length()+1);
             boolean keyboard=KEYBOARD.contains(owner), popup=owner.equals("popup.key"), toolbar=owner.equals("toolbar.key");
-            if(FACE.contains(s)||font(s)||edge(s)||feedback(s))return true;
+            if(FACE.contains(s)||font(s)||edge(s)||feedback(s)||s.equals("liquid_glass")||s.equals("glass_highlight_only")||GlassFields.MATERIAL.containsKey(s))return true;
             if(s.equals("text")&&(owner.equals("toolbar.hide")||owner.equals("candidate.key")))return true;
             if((s.equals("width")||s.equals("height"))&&popup)return true;
             boolean hasEvent=keyboard||popup||toolbar&&toolbarEvents||owner.equals("symbol.key")||owner.equals("clipboard.key")||owner.equals("candidate.expanded.key");
             if(s.equals("long_click_time")||s.equals("repeat_click_time"))return hasEvent;
-            if(s.startsWith("preview."))return (keyboard||popup)&&PREVIEW.contains(s.substring(8));
+            if(s.startsWith("preview."))return (keyboard||popup)&&(PREVIEW.contains(s.substring(8))||s.equals("preview.glass_preview")||GlassFields.previewMaterial(s.substring(8)));
             if(s.startsWith("pressed.mask."))return (keyboard||popup)&&MASK.contains(s.substring(13));
             if(s.startsWith("pressed."))return PRESSED.contains(s.substring(8));
             if(s.startsWith("long_click.")){String rest=s.substring(11);return feedback(rest)?hasEvent:(keyboard||toolbar&&toolbarHints.contains("long_click"))&&hintField(rest,false,false);}

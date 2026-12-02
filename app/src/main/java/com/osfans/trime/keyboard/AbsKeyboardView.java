@@ -33,7 +33,8 @@ public class AbsKeyboardView extends KeyboardView{
         this.globals = globals;
         String style = globals.get("style").optjstring("keyboard");
         long time=System.currentTimeMillis();
-        setBackground(ThemeManager.getStyle().getStyle(style).getBackground(0xffdddddd));
+        setBackground(ThemeManager.getStyle().getBoolean("shared_background", false) ? null : ThemeManager.getStyle().getStyle(style).getBackground(0xffdddddd));
+        LiquidGlassFrameLayout.configureBackdrop(this, ThemeManager.getStyle().getStyle(style));
         mRowHeight = globals.get("key_height").optdouble(10);
         mKeyWidth = globals.get("key_width").optdouble(20);
         loadRows();

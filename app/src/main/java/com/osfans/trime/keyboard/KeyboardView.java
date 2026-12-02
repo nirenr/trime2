@@ -141,6 +141,8 @@ public class KeyboardView extends FrameLayout {
     }
 
     // 假设这是你的 KeyboardView 容器
+    private final int[] glassPanelLocation = new int[2];
+    private final int[] glassKeyLocation = new int[2];
     private View lastKey = null; // 记录上一个按下的按键
 
     @Override
@@ -162,6 +164,14 @@ public class KeyboardView extends FrameLayout {
                 View currentKey = findKeyAt(x, y);
                 //Log.w("KeyDebug", "findKeyAt: " + currentKey);
 
+                // 滑行模式由父容器消费事件，玻璃触点需要转换到嵌套按键坐标。
+                if (currentKey instanceof KeyView && ((KeyView) currentKey).hasLiquidGlass()) {
+                    getLocationInWindow(glassPanelLocation);
+                    currentKey.getLocationInWindow(glassKeyLocation);
+                    ((KeyView) currentKey).updateGlassHotspot(
+                            x + glassPanelLocation[0] - glassKeyLocation[0],
+                            y + glassPanelLocation[1] - glassKeyLocation[1]);
+                }
                 if (currentKey != lastKey) {
                     // 2. 状态切换：旧按键弹起，新按键按下
                     if (lastKey != null) {

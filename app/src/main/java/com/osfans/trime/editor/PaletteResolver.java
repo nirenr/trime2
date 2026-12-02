@@ -15,7 +15,7 @@ final class PaletteResolver {
         Result(LuaValue value, LuaValue owner) { this.value=value; this.owner=owner; }
     }
     private static final Result MISSING = new Result(LuaValue.NIL,LuaValue.NIL);
-    private static final Set<String> KEY_STYLES=new HashSet<>(Arrays.asList("key","space","enter","enter2","functional","candidate","candidate.comment","composition","toolbar.key","toolbar.hide","composition.key","candidate.key","candidate.expanded.key","popup.key","symbol.key","symbol.text","clipboard.key","symbol.tab_bar","symbol.tool_bar","clipboard.tab_bar","clipboard.tool_bar","candidate.expanded.filter_bar","candidate.expanded.tool_bar"));
+    private static final Set<String> KEY_STYLES=new HashSet<>(Arrays.asList("key","space","enter","enter2","functional","candidate","candidate.comment","composition","toolbar.key","toolbar.hide","composition.key","candidate.key","candidate.expanded.key","popup.key","symbol.key","symbol.text","clipboard.key","clipboard.item","clipboard.phrase","candidate.expanded","candidate.expanded.comment","symbol.tab_bar","symbol.tool_bar","clipboard.tab_bar","clipboard.tool_bar","candidate.expanded.filter_bar","candidate.expanded.tool_bar","symbol.tool_bar.key","clipboard.tool_bar.key","candidate.expanded.tool_bar.key","candidate.expanded.filter_bar.key"));
     private static final Set<String> KEY_CHILDREN=new HashSet<>(Arrays.asList("pressed","hint","long_click","preview","mask","up","down","left","right"));
     private static final Set<String> DIRECTIONS=new HashSet<>(Arrays.asList("up","down","left","right"));
     private static final Set<String> PATH_IGNORED_ROOTS=new HashSet<>(Arrays.asList("_G","math","string","table","coroutine","bit32","package"));
@@ -28,7 +28,13 @@ final class PaletteResolver {
             case "symbol.text": case "clipboard.key": return "key";
             case "toolbar.hide": return "toolbar.key";
             case "popup": return "keyboard";
-            case "candidate.expanded": return "candidate";
+            case "candidate.expanded": case "candidate.glass_item": return "candidate";
+            case "candidate.expanded.glass_item": return "candidate.expanded";
+            case "candidate.expanded.comment": return "candidate.comment";
+            case "clipboard.phrase": return "clipboard.item";
+            case "symbol.tool_bar.key": return "symbol.key";
+            case "clipboard.tool_bar.key": return "clipboard.key";
+            case "candidate.expanded.tool_bar.key": case "candidate.expanded.filter_bar.key": return "candidate.expanded.key";
             case "symbol.tab_bar": case "symbol.tool_bar": case "clipboard.tab_bar": case "clipboard.tool_bar": return "candidate";
         }
         int i=p.lastIndexOf('.'); if(i<0)return null;

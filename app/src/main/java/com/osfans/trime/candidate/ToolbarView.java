@@ -52,7 +52,7 @@ public class ToolbarView extends LinearLayout implements View.OnClickListener {
     private void initView() {
         LinearLayout root = new LinearLayout(getContext());
         root.setOrientation(HORIZONTAL);
-        root.setBackground(mToolbarStyle.getBackground(0xffdddddd));
+        root.setBackground(ThemeManager.getStyle().getBoolean("shared_background", false) ? null : mToolbarStyle.getBackground(0xffdddddd));
         int elevation = mToolbarStyle.getSize("elevation", 2);
         root.setElevation(elevation);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -66,9 +66,14 @@ public class ToolbarView extends LinearLayout implements View.OnClickListener {
         int height = ThemeManager.getCandidateHeight() - elevation;
         LayoutParams lp = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
         lp.setMargins(0, 0, 0, elevation);
-        addView(root, lp);
+        View panel = GlassBar.wrap(root, mToolbarStyle);
+        addView(panel, lp);
 
         HorizontalScrollView mListView = new HorizontalScrollView(getContext());
+        if (panel != root && Build.VERSION.SDK_INT >= 23) {
+            mListView.setOnScrollChangeListener((v, x, y, oldX, oldY) ->
+                    com.osfans.trime.keyboard.LiquidGlassFrameLayout.invalidateGlassTree(v));
+        }
         mListView.setHorizontalScrollBarEnabled(false); // 禁止水平滚动条
         mListView.setVerticalScrollBarEnabled(false);
         LinearLayout itemsLayout = new LinearLayout(getContext());

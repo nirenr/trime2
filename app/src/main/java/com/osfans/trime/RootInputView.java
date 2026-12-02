@@ -8,6 +8,8 @@ package com.osfans.trime;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.graphics.RectF;
+import android.graphics.drawable.Drawable;
+import com.osfans.trime.keyboard.LiquidGlassFrameLayout;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -277,7 +279,15 @@ public class RootInputView extends FrameLayout {
         mInputViewRoot.addView(mCandidateView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ThemeManager.getCandidateHeight()));
         mInputViewRoot.addView(mInputView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ThemeManager.getKeyboardHeight()));
         Style color = ThemeManager.getStyle();
-        mRoot.setBackground(color.getBackground(0xffdddddd));
+        if (color.getBoolean("shared_background", false)) {
+            // 整个内容区只有一个 Drawable，GIF 也只播放一份。
+            mCenterLayout.setBackground(color.get("shared_background_image").optjstring("").isEmpty()
+                    ? color.getBackground(0xffdddddd)
+                    : color.getDrawable("shared_background_image", 0xffdddddd));
+            LiquidGlassFrameLayout.configureSharedBackdrop(mCenterLayout, color.getStyle("keyboard"));
+        } else {
+            mRoot.setBackground(color.getBackground(0xffdddddd));
+        }
 
         class PositionedComposition extends Composition {
             PositionedComposition(Context context) {
@@ -623,6 +633,13 @@ public class RootInputView extends FrameLayout {
             mHardwareBar = new FrameLayout(getContext());
             mHardwareBar.setClipChildren(false);
             mHardwareBar.setClipToPadding(false);
+            if (ThemeManager.getStyle().getBoolean("shared_background", false)) {
+                // 实体键盘模式：候选栏移出软键盘时，转移同一底图，避免重复 GIF 解码。
+                Drawable shared = mCenterLayout.getBackground();
+                mCenterLayout.setBackground(null);
+                mHardwareBar.setBackground(shared);
+                LiquidGlassFrameLayout.configureSharedBackdrop(mHardwareBar, ThemeManager.getStyle().getStyle("keyboard"));
+            }
             mHardwareBar.setPadding(0, 0, 0, mBottomInset);
             // 候选栏自身已有背景，外层安全区保持透明，不给导航栏染色。
             addView(mHardwareBar, 1, new FrameLayout.LayoutParams(
@@ -635,6 +652,12 @@ public class RootInputView extends FrameLayout {
             mRoot.setVisibility(GONE);
         } else {
             mHardwareBar.removeView(mCandidateView);
+            if (ThemeManager.getStyle().getBoolean("shared_background", false)) {
+                Drawable shared = mHardwareBar.getBackground();
+                mHardwareBar.setBackground(null);
+                mCenterLayout.setBackground(shared);
+                LiquidGlassFrameLayout.configureSharedBackdrop(mCenterLayout, ThemeManager.getStyle().getStyle("keyboard"));
+            }
             mInputViewRoot.addView(mCandidateView, 0, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ThemeManager.getCandidateHeight()));
             removeView(mHardwareBar);

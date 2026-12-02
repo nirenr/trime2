@@ -43,6 +43,7 @@ public class CandidateView extends LinearLayout implements View.OnClickListener 
     private CandidateAdapter mAdapter;
     private ToolbarView mToolbarView;
     private LinearLayout root;
+    private View candidatePanel;
 
     public CandidateView(@NonNull Context context) {
         super(context);
@@ -68,7 +69,7 @@ public class CandidateView extends LinearLayout implements View.OnClickListener 
             }
         };
         root.setOrientation(HORIZONTAL);
-        root.setBackground(mCandidateStyle.getBackground(0xffdddddd));
+        root.setBackground(ThemeManager.getStyle().getBoolean("shared_background", false) ? null : mCandidateStyle.getBackground(0xffdddddd));
         int elevation = mCandidateStyle.getSize("elevation", 2);
         root.setElevation(elevation);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -82,7 +83,8 @@ public class CandidateView extends LinearLayout implements View.OnClickListener 
         int height = ThemeManager.getCandidateHeight() - elevation;
         LayoutParams lp = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
         lp.setMargins(0, 0, 0, elevation);
-        addView(root, lp);
+        candidatePanel = GlassBar.wrap(root, mCandidateStyle);
+        addView(candidatePanel, lp);
         mListView = new RecyclerView(getContext());
         mListView.setClipChildren(false);
         mListView.setClipToPadding(false);
@@ -112,6 +114,13 @@ public class CandidateView extends LinearLayout implements View.OnClickListener 
         root.addView(mListView, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, height, 1));
         root.addView(mHide, new LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, height));
         mListView.setAdapter(mAdapter = new CandidateAdapter(new ArrayList<>()));
+        if (candidatePanel != root) {
+            mListView.addOnScrollListener(new RecyclerView.OnScrollListener() {
+                @Override public void onScrolled(@NonNull RecyclerView recyclerView, int dx, int dy) {
+                    com.osfans.trime.keyboard.LiquidGlassFrameLayout.invalidateGlassTree(recyclerView);
+                }
+            });
+        }
     }
 
     public boolean pageDown() {
@@ -235,7 +244,7 @@ public class CandidateView extends LinearLayout implements View.OnClickListener 
             addView(mToolbarView, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         }
         mToolbarView.setVisibility(b ? View.VISIBLE : View.GONE);
-        root.setVisibility(!b ? View.VISIBLE : View.GONE);
+        candidatePanel.setVisibility(!b ? View.VISIBLE : View.GONE);
     }
 
     public void invalidateAllKeys() {

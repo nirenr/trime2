@@ -37,7 +37,8 @@ public class RowKeyboardView extends KeyboardView implements View.OnClickListene
         this.globals = globals;
         String style = globals.get("style").optjstring("keyboard");
         long time=System.currentTimeMillis();
-        setBackground(ThemeManager.getStyle().getStyle(style).getBackground(0xffdddddd));
+        setBackground(ThemeManager.getStyle().getBoolean("shared_background", false) ? null : ThemeManager.getStyle().getStyle(style).getBackground(0xffdddddd));
+        LiquidGlassFrameLayout.configureBackdrop(this, ThemeManager.getStyle().getStyle(style));
         loadRows();
         Log.w("RowKeyboardView", "init time: "+(System.currentTimeMillis()-time) );
     }

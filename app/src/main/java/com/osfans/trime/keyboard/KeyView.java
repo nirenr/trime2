@@ -199,6 +199,8 @@ public class KeyView extends FrameLayout implements View.OnClickListener {
         mPressed = pressed;
         super.setPressed(pressed);
         showMask(pressed);
+        if (keyRoot instanceof LiquidGlassFrameLayout)
+            ((LiquidGlassFrameLayout) keyRoot).setGlassPressed(pressed);
 
         if (changed) {
             if (direction == SWIPE_NONE)
@@ -291,6 +293,11 @@ public class KeyView extends FrameLayout implements View.OnClickListener {
         mSelected = selected;
         mPressed = selected;
         super.setSelected(selected);
+        // 外层 KeyView 的选中状态需要显式同步到玻璃绘制层。
+        if (keyRoot instanceof LiquidGlassFrameLayout
+                && mKeyStyle.get("glass_highlight_only").optboolean(false)) {
+            keyRoot.setSelected(selected);
+        }
         applyStateAnimation(selected);
         if (!selected && transition != null)
             transition.resetTransition();
@@ -510,6 +517,8 @@ public class KeyView extends FrameLayout implements View.OnClickListener {
             maskBitmap.recycle();
             maskBitmap = null;
         }
+        if (keyRoot instanceof LiquidGlassFrameLayout)
+            ((LiquidGlassFrameLayout) keyRoot).resetGlass();
         super.onDetachedFromWindow();
     }
 
@@ -728,7 +737,15 @@ public class KeyView extends FrameLayout implements View.OnClickListener {
         //    setScreenReaderFocusable(true); // API 28+
         //    setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
         //}
-        keyRoot = new FrameLayout(getContext());
+        // 液体玻璃为可选样式，普通按键保持原布局及背景处理。
+        if (mKeyStyle.get("liquid_glass").optboolean(false)) {
+            LiquidGlassFrameLayout glass = new LiquidGlassFrameLayout(getContext());
+            glass.configure(mKeyStyle);
+            glass.setHighlightOnly(mKeyStyle.get("glass_highlight_only").optboolean(false));
+            keyRoot = glass;
+        } else {
+            keyRoot = new FrameLayout(getContext());
+        }
         keyRoot.setClipChildren(false);
         keyRoot.setClipToPadding(false);
 
@@ -750,7 +767,12 @@ public class KeyView extends FrameLayout implements View.OnClickListener {
         //    transition = null;
         //} else {
         Drawable[] layers = new Drawable[2];
-        layers[0] = mKeyStyle.getBackground();
+        // 高亮专用按钮的普通背景必须透明（含低版本降级层）。
+        boolean highlightOnly = keyRoot instanceof LiquidGlassFrameLayout
+                && mKeyStyle.get("glass_highlight_only").optboolean(false);
+        layers[0] = highlightOnly
+                ? new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
+                : mKeyStyle.getBackground();
         layers[1] = mPressedStyle.getBackground();
         if (layers[0] instanceof LuaBitmapDrawable) {
             if (layers[1] instanceof GradientDrawable) {
@@ -815,7 +837,14 @@ public class KeyView extends FrameLayout implements View.OnClickListener {
         addView(keyRoot, params);
         if (mKeyStyle.hasKey("preview")) {
             KeyStyle previewStyle = mKeyStyle.getKeyStyle("preview", mKeyStyle);
-            keyPreview = new TextView(getContext());
+            // 可选玻璃材质：仍然使用原有 TextView 的位置、尺寸及动画。
+            if (Build.VERSION.SDK_INT >= 33 && previewStyle.get("glass_preview").optboolean(false)) {
+                keyPreview = new LiquidGlassFrameLayout.GlassPreview(getContext(), previewStyle);
+                // 属性动画通常复用显示列表，折射必须随实际位移/缩放重新采样。
+                keyPreview.animate().setUpdateListener(animation -> keyPreview.invalidate());
+            } else {
+                keyPreview = new TextView(getContext());
+            }
             keyPreview.setIncludeFontPadding(true);
 
             // 关键修复 2：如果背景是自定义绘制的，强制设置轮廓提供者以产生阴影
@@ -1132,8 +1161,24 @@ public class KeyView extends FrameLayout implements View.OnClickListener {
         keyRoot.setMinimumWidth(minWidth);
     }
 
+    /** 仅更新玻璃触点，不拦截原有触摸事件。 */
+    boolean hasLiquidGlass() {
+        return keyRoot instanceof LiquidGlassFrameLayout;
+    }
+
+    void updateGlassHotspot(float x, float y) {
+        if (keyRoot instanceof LiquidGlassFrameLayout) {
+            ((LiquidGlassFrameLayout) keyRoot).setGlassHotspot(
+                    x - keyRoot.getLeft(), y - keyRoot.getTop());
+        }
+    }
+
     @Override
     public boolean onTouchEvent(MotionEvent event) {
+        if (event.getActionMasked() == MotionEvent.ACTION_DOWN
+                || event.getActionMasked() == MotionEvent.ACTION_MOVE) {
+            updateGlassHotspot(event.getX(), event.getY());
+        }
 
         if (event.getAction() == MotionEvent.ACTION_DOWN) {
             if (mKeyStyle.isVibrationEnabled()) {

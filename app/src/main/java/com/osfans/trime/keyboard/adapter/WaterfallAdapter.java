@@ -41,7 +41,8 @@ public class WaterfallAdapter extends RecyclerView.Adapter<WaterfallAdapter.View
         mIsPhrase=isPhrase;
         this.mData = new ArrayList<>(data);
         mStyle=ThemeManager.getStyle().getStyle("clipboard");
-        mItemStyle=mStyle.getKeyStyle("item");
+        KeyStyle item = mStyle.getKeyStyle("item");
+        mItemStyle = isPhrase ? mStyle.getKeyStyle("phrase", item) : item;
     }
 
     @NonNull

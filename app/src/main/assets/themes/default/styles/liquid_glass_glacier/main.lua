@@ -1,0 +1,166 @@
+-- 厚透镜液体玻璃：保留原有键盘布局及输入方案，仅调整视觉样式。
+name = "液体玻璃 · 冰川 · 彩色海岸"
+author = "Trime"
+version = "3.9"
+description = "多色实体轮廓与自然阴影测试；光学参数沿用 V3.3。"
+background = 0xFFEDF7FF
+keyboard = { height = 240, background = "lens_keyboard.png" }
+
+key = {
+    liquid_glass = true,
+    glass_refraction = 32, -- dp，折射位移尺度
+    glass_tint = 0.025,
+    glass_bevel = 4, glass_thickness = 15, glass_ior = 1.46,
+    glass_highlight = 0.20, glass_inner_shadow = 0.045,
+    glass_corner_power = 3.5, glass_press_depth = 0.38,
+    glass_softness = 0.10, -- 共享柔化纹理混合比例
+    text_color = 0xFF263F50, text_size = 20,
+    background = 0x10FFFFFF, corner_radius = 12,
+    -- 减少布局留白和玻璃内缩，增大可见键面，保留按压摊展空间。
+    glass_rest_inset = 0.9,
+    elevation = 0, margins = { left = 0, top = 0, right = 0, bottom = 0 },
+    long_click_time = 1000, repeat_click_time = 200,
+    hint = { text_color = 0xFF516C7D, text_size = 9 },
+    long_click = { text_color = 0xFF516C7D, text_size = 9 },
+    pressed = {
+        scale_x = 1.0, scale_y = 1.0,
+        background = 0x18FFFFFF, text_color = 0xFF263F50,
+        hint = { text_color = 0xFF263F50 }, long_click = { text_color = 0xFF263F50 }
+    },
+    -- 恢复原生向上预览动画；放大时使用当前位置未放大的背景区域。
+    preview = { glass_preview = true,
+        scale_x = 1.50, scale_y = 1.35, text_color = 0xFF263F50, text_size = 28,
+        -- 超出可采样背景或低版本时，继续使用原生半透明背景。
+        background = 0xE8EDF7FF, corner_radius = 16, elevation = 8 }
+}
+space = table.clone(key)
+space.text_size = 16
+space.corner_radius = 17
+enter = table.clone(key)
+enter.text_size = 16
+enter.glass_tint = 0.09
+enter.background = 0x18FFFFFF
+enter2 = table.clone(enter)
+enter2.corner_radius = 22
+functional = table.clone(key)
+functional.text_size = 16
+functional.glass_tint = 0.04
+space.preview = nil
+enter.preview = nil
+enter2.preview = nil
+functional.preview = nil
+
+-- 栏底板只显示背景，普通项目透明，高亮项目单独折射。
+candidate = {
+    height = 50, background = "lens_bar.png", elevation = 0,
+    liquid_glass = true, glass_panel_effect = false, corner_radius = 14,
+    glass_refraction = 8, glass_tint = 0.015,
+    glass_bevel = 4, glass_thickness = 4, glass_highlight = 0.12,
+    glass_items = true, glass_highlight_only = true,
+    glass_item = { corner_radius = 14, glass_refraction = 28, glass_tint = 0.035,
+        glass_bevel = 4, glass_thickness = 13, glass_press_depth = 0.38, glass_highlight = 0.20, glass_softness = 0.10 },
+    text_color = 0xFF263F50, text_size = 19,
+    pressed = { background = 0x24FFFFFF, text_color = 0xFF263F50, corner_radius = 14 },
+    comment = { text_size = 10, text_color = 0xFF516C7D }
+}
+
+-- 独立按压表，避免修改共享 key.pressed 或影响普通键盘按键。
+local function barKey()
+    local k = table.clone(key)
+    k.glass_highlight_only = true
+    k.background = 0x00000000
+    k.text_size = 16
+    k.corner_radius = 14
+    k.glass_refraction = 28
+    k.glass_tint = 0.035
+    k.margins = { left = 3, top = 5, right = 3, bottom = 5 }
+    k.glass_rest_inset = 2.5 -- 两栏维持原有高亮尺寸
+    k.pressed = table.clone(key.pressed)
+    k.pressed.background = 0x24FFFFFF
+    k.pressed.scale_x = 1.0
+    k.pressed.scale_y = 1.0
+    k.preview = nil -- 工具按钮不需要键盘字符预览
+    return k
+end
+candidate.key = barKey()
+-- 展开面板保留普通背景，不接入主候选栏的高亮玻璃策略。
+candidate.expanded = { height = 50, background = 0xFFEDF7FF,
+    text_color = 0xFF263F50, text_size = 19,
+    pressed = { background = 0xFFD2D8D7, text_color = 0xFF263F50 },
+    comment = table.clone(candidate.comment),
+    key = { background = 0xFFEDF7FF, text_color = 0xFF263F50, corner_radius = 10 } }
+symbol = table.clone(candidate.expanded)
+symbol.key = table.clone(key)
+symbol.text = table.clone(key)
+clipboard = table.clone(candidate.expanded)
+clipboard.item = { background = 0xFFEDF7FF, text_color = 0xFF263F50, text_size = 14 }
+toolbar = table.clone(candidate)
+-- 候选词高亮的独立曲面宽度，不影响工具栏。
+candidate.glass_item = table.clone(candidate.glass_item)
+candidate.glass_item.glass_bevel = 2
+toolbar.key = barKey()
+toolbar.schema_switches = false
+-- 保留上一版工具事件配置，不改变 Rime 输入模式。
+toolbar.keys = { { label = "菜单", send = "F4" }, "Mode_switch", "Keyboard_clipboard" }
+preedit = { text_size = 18, text_color = 0xFF263F50, background = 0xFFEDF7FF }
+height = keyboard.height + candidate.height
+
+-- 扩展面板：更多符号、剪贴板/短语和展开候选统一继承本主题。
+-- 短语可单独配置 clipboard.phrase，缺省时继承 clipboard.item。
+local function panelKey(size, transparent)
+    local k = table.clone(key)
+    k.pressed = table.clone(key.pressed)
+    k.text_size = size
+    k.preview = nil
+    k.hint = nil
+    k.long_click = nil
+    if transparent then
+        k.background = 0x00000000
+        k.glass_highlight_only = true
+    end
+    return k
+end
+local function panelStyle(p)
+    p.background = keyboard.background
+    p.glass_panel_styles = true
+    p.glass_dynamic = keyboard.glass_dynamic
+    p.glass_dynamic_fps = keyboard.glass_dynamic_fps
+    p.glass_render_scale = keyboard.glass_render_scale
+    p.key = panelKey(16, true)
+    p.tool_bar = { gravity = "right", key = panelKey(16, true) }
+end
+panelStyle(symbol)
+symbol.text = panelKey(20, false)
+symbol.tab_bar = { gravity = "top", height = 40, background = 0x00000000,
+    text_color = key.text_color, indicator_color = key.text_color,
+    pressed = { text_color = key.pressed.text_color or key.text_color } }
+panelStyle(clipboard)
+clipboard.item = panelKey(14, false)
+clipboard.item.corner_radius = 10
+-- 增大卡片内部留白，保持原有紧凑外间距，不影响主键盘。
+clipboard.item.margins = { left = 2, right = 2, top = 2, bottom = 2 }
+clipboard.item.padding = { left = 8, right = 8, top = 10, bottom = 10 }
+-- 短语列表可独立编辑；未配置时沿用 clipboard.item。
+clipboard.phrase = table.clone(clipboard.item)
+clipboard.phrase.pressed = table.clone(clipboard.item.pressed)
+clipboard.phrase.margins = table.clone(clipboard.item.margins)
+clipboard.phrase.padding = table.clone(clipboard.item.padding)
+clipboard.tab_bar = table.clone(symbol.tab_bar)
+clipboard.tab_bar.pressed = table.clone(symbol.tab_bar.pressed)
+panelStyle(candidate.expanded)
+candidate.expanded.filter_bar = { gravity = "left", show = true, key = panelKey(16, true) }
+candidate.expanded.liquid_glass = key.liquid_glass
+candidate.expanded.glass_items = key.liquid_glass
+candidate.expanded.glass_highlight_only = true
+candidate.expanded.glass_item = { corner_radius = 12 }
+for field, value in pairs(key) do
+    if type(field) == "string" and field:sub(1, 6) == "glass_" then
+        candidate.expanded.glass_item[field] = value
+    end
+end
+candidate.expanded.pressed = table.clone(candidate.pressed)
+candidate.expanded.comment = table.clone(candidate.comment)
+
+-- 共享模式：候选栏、工具栏、键盘及扩展面板由同一底图连续绘制。
+shared_background = true
+shared_background_image = "shared_background.png"

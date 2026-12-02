@@ -43,6 +43,13 @@ public class WaterfallPagerAdapter extends RecyclerView.Adapter<WaterfallPagerAd
         recyclerView.setLayoutManager(layoutManager);
         recyclerView.setItemViewCacheSize(40); // 增加缓存数量
         recyclerView.setItemAnimator(null);
+        if (com.osfans.trime.theme.ThemeManager.getStyle().getStyle("clipboard").getBoolean("glass_panel_styles", false)) {
+            recyclerView.addOnScrollListener(new RecyclerView.OnScrollListener() {
+                @Override public void onScrolled(@NonNull RecyclerView rv, int dx, int dy) {
+                    com.osfans.trime.keyboard.LiquidGlassFrameLayout.invalidateGlassTree(rv);
+                }
+            });
+        }
         return new WaterfallPagerAdapter.ListViewHolder(recyclerView);
     }
 

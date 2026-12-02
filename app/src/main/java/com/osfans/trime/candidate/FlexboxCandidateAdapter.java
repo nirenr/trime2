@@ -10,6 +10,11 @@ import android.content.Context;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.MotionEvent;
+import android.widget.FrameLayout;
+import android.graphics.drawable.StateListDrawable;
+import android.graphics.drawable.ColorDrawable;
+import com.osfans.trime.keyboard.LiquidGlassFrameLayout;
 import android.view.MenuItem;
 import android.view.SubMenu;
 import android.view.View;
@@ -41,7 +46,9 @@ public class FlexboxCandidateAdapter extends RecyclerView.Adapter<FlexboxCandida
 
     public FlexboxCandidateAdapter(ArrayList<CandidateItem> data) {
         this.mData = data;
-        mCandidateStyle = ThemeManager.getStyle().getKeyStyle("candidate");
+        KeyStyle bar = ThemeManager.getStyle().getKeyStyle("candidate");
+        KeyStyle expanded = bar.getKeyStyle("expanded", bar);
+        mCandidateStyle = expanded.getBoolean("glass_panel_styles", false) ? expanded : bar;
         mCommentStyle = mCandidateStyle.getKeyStyle("comment",mCandidateStyle);
     }
 
@@ -92,7 +99,50 @@ public class FlexboxCandidateAdapter extends RecyclerView.Adapter<FlexboxCandida
         layout.addView(tvComment);
         layout.addView(tvText);
 
-        FlexboxCandidateAdapter.CandidateViewHolder holder = new FlexboxCandidateAdapter.CandidateViewHolder(layout, tvComment, tvText);
+        View face = layout;
+        if (mCandidateStyle.getBoolean("glass_panel_styles", false)) {
+            // 展开候选没有持久高亮索引，普通项透明，按压时高亮。
+            StateListDrawable feedback = new StateListDrawable();
+            feedback.addState(new int[]{android.R.attr.state_pressed},
+                    mCandidateStyle.getKeyStyle("pressed", mCandidateStyle).getBackground(0x30FFFFFF));
+            feedback.addState(new int[]{}, new ColorDrawable(0));
+            layout.setBackground(feedback);
+            if (android.os.Build.VERSION.SDK_INT >= 33
+                    && mCandidateStyle.getBoolean("liquid_glass", false)
+                    && mCandidateStyle.getBoolean("glass_items", true)) {
+                LiquidGlassFrameLayout glass = new LiquidGlassFrameLayout(context);
+                glass.configure(mCandidateStyle.getStyle("glass_item", mCandidateStyle));
+                glass.setHighlightOnly(mCandidateStyle.getBoolean("glass_highlight_only", true));
+                layout.setBackground(null);
+                layout.setClickable(false);
+                glass.setBackground(feedback);
+                glass.setLayoutParams(lp);
+                glass.addView(layout, new FrameLayout.LayoutParams(-2, -2));
+                glass.setOnTouchListener((v, event) -> {
+                    switch (event.getActionMasked()) {
+                        case MotionEvent.ACTION_DOWN:
+                            glass.setGlassHotspot(event.getX(), event.getY());
+                            glass.setGlassPressed(true); break;
+                        case MotionEvent.ACTION_MOVE:
+                            glass.setGlassHotspot(event.getX(), event.getY()); break;
+                        case MotionEvent.ACTION_UP:
+                        case MotionEvent.ACTION_CANCEL:
+                            glass.setGlassPressed(false); break;
+                    }
+                    return false;
+                });
+                face = glass;
+            }
+        }
+        FlexboxCandidateAdapter.CandidateViewHolder holder = new FlexboxCandidateAdapter.CandidateViewHolder(face, tvComment, tvText);
+        if (mCandidateStyle.getBoolean("glass_panel_styles", false)) {
+            int normal = mCandidateStyle.getTextColor(0xff000000);
+            int active = mCandidateStyle.getKeyStyle("pressed", mCandidateStyle).getTextColor(normal);
+            tvText.setTextColor(new android.content.res.ColorStateList(
+                    new int[][]{new int[]{android.R.attr.state_pressed}, new int[]{}}, new int[]{active, normal}));
+            tvText.setDuplicateParentStateEnabled(true);
+            if (face != layout) layout.setDuplicateParentStateEnabled(true);
+        }
 
         // 在这里只设置一次监听器
         holder.itemView.setOnClickListener(v -> {
@@ -174,6 +224,8 @@ public class FlexboxCandidateAdapter extends RecyclerView.Adapter<FlexboxCandida
 
     @Override
     public void onBindViewHolder(@NonNull FlexboxCandidateAdapter.CandidateViewHolder holder, int position) {
+        if (holder.itemView instanceof LiquidGlassFrameLayout)
+            ((LiquidGlassFrameLayout) holder.itemView).resetGlass();
         final CandidateItem data = mData.get(position);
         if (!hasComment(mData) || Config.is_hide_comment()) {
             holder.tvComment.setVisibility(View.GONE);
@@ -199,6 +251,12 @@ public class FlexboxCandidateAdapter extends RecyclerView.Adapter<FlexboxCandida
             // 使用 post 避免在布局阶段刷新
             holder.itemView.post(this::loadNextPage);
         }
+    }
+
+    @Override public void onViewRecycled(@NonNull CandidateViewHolder holder) {
+        if (holder.itemView instanceof LiquidGlassFrameLayout)
+            ((LiquidGlassFrameLayout) holder.itemView).resetGlass();
+        super.onViewRecycled(holder);
     }
 
     private boolean hasComment(ArrayList<CandidateItem> data) {

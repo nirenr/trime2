@@ -60,7 +60,8 @@ public class ClipboardKeyboardView extends LinearLayout {
         mTabStyle = mClipboardStyle.getKeyStyle("tab_bar", ThemeManager.getStyle().getKeyStyle("candidate"));
         mToolStyle = mClipboardStyle.getKeyStyle("tool_bar", ThemeManager.getStyle().getKeyStyle("candidate"));
         mTrime = TrimeService.getInstance();
-        setBackground(mClipboardStyle.getBackground(0x00000000));
+        setBackground(ThemeManager.getStyle().getBoolean("shared_background", false) ? null : mClipboardStyle.getBackground(0x00000000));
+        com.osfans.trime.keyboard.LiquidGlassFrameLayout.configureBackdrop(this, mClipboardStyle);
         initView();
         setClipChildren(false);
         setClipToPadding(false);
@@ -71,10 +72,22 @@ public class ClipboardKeyboardView extends LinearLayout {
         Context themedContext = new ContextThemeWrapper(getContext(), androidx.appcompat.R.style.Theme_AppCompat_Light);
         // 使用 themedContext 来初始化 TabLayout 或 View
         TabLayout tabLayout = new TabLayout(themedContext);
-        tabLayout.setTabTextColors(mKeyStyle.getTextColor(), mKeyStyle.getKeyStyle("pressed", mKeyStyle).getTextColor());
+        if (mClipboardStyle.getBoolean("glass_panel_styles", false)) {
+            tabLayout.setBackground(mTabStyle.getBackground(0));
+            tabLayout.setTabTextColors(mTabStyle.getTextColor(), mTabStyle.getKeyStyle("pressed", mTabStyle).getTextColor());
+        } else {
+            tabLayout.setTabTextColors(mKeyStyle.getTextColor(), mKeyStyle.getKeyStyle("pressed", mKeyStyle).getTextColor());
+        }
         tabLayout.setSelectedTabIndicatorColor(mTabStyle.getColor("indicator_color", mClipboardStyle.getColor("indicator_color", mKeyStyle.getKeyStyle("pressed", mKeyStyle).getTextColor())));
         tabLayout.setTabMode(TabLayout.MODE_SCROLLABLE);
         viewPager = new ViewPager2(getContext());
+        if (mClipboardStyle.getBoolean("glass_panel_styles", false)) {
+            viewPager.registerOnPageChangeCallback(new ViewPager2.OnPageChangeCallback() {
+                @Override public void onPageScrolled(int position, float offset, int pixels) {
+                    LiquidGlassFrameLayout.invalidateGlassTree(viewPager);
+                }
+            });
+        }
         LinearLayout root = new LinearLayout(getContext());
         root.setOrientation(LinearLayout.VERTICAL);
         if (mTabStyle.getGravity() == Gravity.BOTTOM) {
@@ -102,7 +115,7 @@ public class ClipboardKeyboardView extends LinearLayout {
         LinearLayout mButtonBar = new LinearLayout(getContext());
         mButtonBar.setOrientation(LinearLayout.VERTICAL);
 
-        KeyView mHide = new KeyView(getContext(), mKeyStyle);
+        KeyView mHide = new KeyView(getContext(), mClipboardStyle.getBoolean("glass_panel_styles", false) ? mToolStyle.getKeyStyle("key", mKeyStyle) : mKeyStyle);
         mHide.setText("△");
         mHide.setContentDescription("返回");
         mHide.setOnClickListener(new OnClickListener() {
@@ -111,7 +124,7 @@ public class ClipboardKeyboardView extends LinearLayout {
                 mTrime.showClipboardView(false);
             }
         });
-        KeyView mPrev = new KeyView(getContext(), mKeyStyle);
+        KeyView mPrev = new KeyView(getContext(), mClipboardStyle.getBoolean("glass_panel_styles", false) ? mToolStyle.getKeyStyle("key", mKeyStyle) : mKeyStyle);
         mPrev.setText("⇑");
         mPrev.setContentDescription("上一页");
         mPrev.setOnClickListener(new OnClickListener() {
@@ -120,7 +133,7 @@ public class ClipboardKeyboardView extends LinearLayout {
                pageUp();
             }
         });
-        KeyView mNext = new KeyView(getContext(), mKeyStyle);
+        KeyView mNext = new KeyView(getContext(), mClipboardStyle.getBoolean("glass_panel_styles", false) ? mToolStyle.getKeyStyle("key", mKeyStyle) : mKeyStyle);
         mNext.setText("⇓");
         mNext.setContentDescription("下一页");
         mNext.setOnClickListener(new OnClickListener() {
@@ -129,7 +142,7 @@ public class ClipboardKeyboardView extends LinearLayout {
                 pageDown();
             }
         });
-        mUndo = new KeyView(getContext(), mKeyStyle);
+        mUndo = new KeyView(getContext(), mClipboardStyle.getBoolean("glass_panel_styles", false) ? mToolStyle.getKeyStyle("key", mKeyStyle) : mKeyStyle);
         mUndo.setText("撤销");
         mUndo.setOnClickListener(new OnClickListener() {
             @Override
@@ -154,7 +167,7 @@ public class ClipboardKeyboardView extends LinearLayout {
                         mButtonBar.addView(mNext, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, 1));
                         break;
                     default:
-                        KeyView key = new KeyView(getContext(), new Key(new Event(k)), mKeyStyle);
+                        KeyView key = new KeyView(getContext(), new Key(new Event(k)), mClipboardStyle.getBoolean("glass_panel_styles", false) ? mToolStyle.getKeyStyle("key", mKeyStyle) : mKeyStyle);
                         mButtonBar.addView(key, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, 1));
                 }
             }

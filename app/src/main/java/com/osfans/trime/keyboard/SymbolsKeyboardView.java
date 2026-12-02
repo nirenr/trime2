@@ -61,7 +61,8 @@ public class SymbolsKeyboardView extends LinearLayout implements ResourceFinder 
         mTabStyle = mSymbolStyle.getKeyStyle("tab_bar", ThemeManager.getStyle().getKeyStyle("candidate"));
         mToolStyle = mSymbolStyle.getKeyStyle("tool_bar", ThemeManager.getStyle().getKeyStyle("candidate"));
         mTrime = TrimeService.getInstance();
-        setBackground(mSymbolStyle.getBackground(0x00000000));
+        setBackground(ThemeManager.getStyle().getBoolean("shared_background", false) ? null : mSymbolStyle.getBackground(0x00000000));
+        com.osfans.trime.keyboard.LiquidGlassFrameLayout.configureBackdrop(this, mSymbolStyle);
         initView();
         Log.w("SymbolsKeyboardView", "init time: " + (System.currentTimeMillis() - time));
     }
@@ -75,7 +76,8 @@ public class SymbolsKeyboardView extends LinearLayout implements ResourceFinder 
         mTabStyle = mSymbolStyle.getKeyStyle("tab_bar", ThemeManager.getStyle().getKeyStyle("candidate"));
         mToolStyle = mSymbolStyle.getKeyStyle("tool_bar", ThemeManager.getStyle().getKeyStyle("candidate"));
         mTrime = TrimeService.getInstance();
-        setBackground(mSymbolStyle.getBackground(0x00000000));
+        setBackground(ThemeManager.getStyle().getBoolean("shared_background", false) ? null : mSymbolStyle.getBackground(0x00000000));
+        com.osfans.trime.keyboard.LiquidGlassFrameLayout.configureBackdrop(this, mSymbolStyle);
         initView();
         Log.w("SymbolsKeyboardView", "init time: " + (System.currentTimeMillis() - time));
     }
@@ -85,10 +87,22 @@ public class SymbolsKeyboardView extends LinearLayout implements ResourceFinder 
         Context themedContext = new ContextThemeWrapper(getContext(), androidx.appcompat.R.style.Theme_AppCompat_Light);
         // 使用 themedContext 来初始化 TabLayout 或 View
         TabLayout tabLayout = new TabLayout(themedContext);
-        tabLayout.setTabTextColors(mKeyStyle.getTextColor(), mKeyStyle.getKeyStyle("pressed", mKeyStyle).getTextColor());
+        if (mSymbolStyle.getBoolean("glass_panel_styles", false)) {
+            tabLayout.setBackground(mTabStyle.getBackground(0));
+            tabLayout.setTabTextColors(mTabStyle.getTextColor(), mTabStyle.getKeyStyle("pressed", mTabStyle).getTextColor());
+        } else {
+            tabLayout.setTabTextColors(mKeyStyle.getTextColor(), mKeyStyle.getKeyStyle("pressed", mKeyStyle).getTextColor());
+        }
         tabLayout.setSelectedTabIndicatorColor(mTabStyle.getColor("indicator_color", mSymbolStyle.getColor("indicator_color", mKeyStyle.getKeyStyle("pressed", mKeyStyle).getTextColor())));
         tabLayout.setTabMode(TabLayout.MODE_SCROLLABLE);
         viewPager = new ViewPager2(getContext());
+        if (mSymbolStyle.getBoolean("glass_panel_styles", false)) {
+            viewPager.registerOnPageChangeCallback(new ViewPager2.OnPageChangeCallback() {
+                @Override public void onPageScrolled(int position, float offset, int pixels) {
+                    LiquidGlassFrameLayout.invalidateGlassTree(viewPager);
+                }
+            });
+        }
         LinearLayout root = new LinearLayout(getContext());
         root.setOrientation(LinearLayout.VERTICAL);
         if (mTabStyle.getGravity() == Gravity.BOTTOM) {
@@ -108,7 +122,7 @@ public class SymbolsKeyboardView extends LinearLayout implements ResourceFinder 
         LinearLayout mButtonBar = new LinearLayout(getContext());
         mButtonBar.setOrientation(LinearLayout.VERTICAL);
 
-        KeyView mHide = new KeyView(getContext(), mKeyStyle);
+        KeyView mHide = new KeyView(getContext(), mSymbolStyle.getBoolean("glass_panel_styles", false) ? mToolStyle.getKeyStyle("key", mKeyStyle) : mKeyStyle);
         mHide.setText("△");
         mHide.setContentDescription("返回");
         mHide.setOnClickListener(new OnClickListener() {
@@ -117,7 +131,7 @@ public class SymbolsKeyboardView extends LinearLayout implements ResourceFinder 
                 mTrime.showSymbolsView(false);
             }
         });
-        KeyView mPrev = new KeyView(getContext(), mKeyStyle);
+        KeyView mPrev = new KeyView(getContext(), mSymbolStyle.getBoolean("glass_panel_styles", false) ? mToolStyle.getKeyStyle("key", mKeyStyle) : mKeyStyle);
         mPrev.setText("⇑");
         mPrev.setContentDescription("上一页");
         mPrev.setOnClickListener(new OnClickListener() {
@@ -126,7 +140,7 @@ public class SymbolsKeyboardView extends LinearLayout implements ResourceFinder 
                pageUp();
             }
         });
-        KeyView mNext = new KeyView(getContext(), mKeyStyle);
+        KeyView mNext = new KeyView(getContext(), mSymbolStyle.getBoolean("glass_panel_styles", false) ? mToolStyle.getKeyStyle("key", mKeyStyle) : mKeyStyle);
         mNext.setText("⇓");
         mNext.setContentDescription("下一页");
         mNext.setOnClickListener(new OnClickListener() {
@@ -135,7 +149,7 @@ public class SymbolsKeyboardView extends LinearLayout implements ResourceFinder 
                pageDown();
             }
         });
-        KeyView backSpace = new KeyView(getContext(), mKeyStyle);
+        KeyView backSpace = new KeyView(getContext(), mSymbolStyle.getBoolean("glass_panel_styles", false) ? mToolStyle.getKeyStyle("key", mKeyStyle) : mKeyStyle);
         backSpace.setText(" ⌫");
         backSpace.setContentDescription("删除");
         backSpace.setOnClickListener(new OnClickListener() {
@@ -161,7 +175,7 @@ public class SymbolsKeyboardView extends LinearLayout implements ResourceFinder 
                         mButtonBar.addView(mNext, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, 1));
                         break;
                     default:
-                        KeyView key = new KeyView(getContext(), new Key(new Event(k)), mKeyStyle);
+                        KeyView key = new KeyView(getContext(), new Key(new Event(k)), mSymbolStyle.getBoolean("glass_panel_styles", false) ? mToolStyle.getKeyStyle("key", mKeyStyle) : mKeyStyle);
                         mButtonBar.addView(key, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, 1));
                 }
             }

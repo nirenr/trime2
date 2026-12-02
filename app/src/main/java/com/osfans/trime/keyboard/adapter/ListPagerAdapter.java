@@ -61,6 +61,13 @@ public class ListPagerAdapter extends RecyclerView.Adapter<ListPagerAdapter.List
         //flexManager.setAlignItems(AlignItems.CENTER);
         flexManager.setAlignItems(AlignItems.STRETCH);
         recyclerView.setLayoutManager(flexManager);
+        if (com.osfans.trime.theme.ThemeManager.getStyle().getStyle("symbol").getBoolean("glass_panel_styles", false)) {
+            recyclerView.addOnScrollListener(new RecyclerView.OnScrollListener() {
+                @Override public void onScrolled(@NonNull RecyclerView rv, int dx, int dy) {
+                    com.osfans.trime.keyboard.LiquidGlassFrameLayout.invalidateGlassTree(rv);
+                }
+            });
+        }
         return new ListViewHolder(recyclerView);
     }
 

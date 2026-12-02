@@ -50,7 +50,8 @@ public class ExpandedCandidateView extends LinearLayout {
         mCandidateStyle = candidateStyle.getStyle("expanded", candidateStyle);
         mKeyStyle = mCandidateStyle.getKeyStyle("key", ThemeManager.getStyle().getKeyStyle("key"));
         mTrime = TrimeService.getInstance();
-        setBackground(mCandidateStyle.getBackground(0x00000000));
+        setBackground(ThemeManager.getStyle().getBoolean("shared_background", false) ? null : mCandidateStyle.getBackground(0x00000000));
+        com.osfans.trime.keyboard.LiquidGlassFrameLayout.configureBackdrop(this, mCandidateStyle);
         initView();
         //setClipChildren(false);
         //setClipToPadding(false);
@@ -81,6 +82,13 @@ public class ExpandedCandidateView extends LinearLayout {
         mListView.setLayoutManager(flexManager);
         mListView.setItemViewCacheSize(40); // 增加缓存数量
         mListView.setItemAnimator(null);
+        if (mCandidateStyle.getBoolean("glass_panel_styles", false)) {
+            mListView.addOnScrollListener(new RecyclerView.OnScrollListener() {
+                @Override public void onScrolled(@NonNull RecyclerView rv, int dx, int dy) {
+                    com.osfans.trime.keyboard.LiquidGlassFrameLayout.invalidateGlassTree(rv);
+                }
+            });
+        }
         //mListView.setInitialPrefetchItemCount(8); // 提前预取
         LinearLayout mButtons = new LinearLayout(getContext());
         mButtons.setOrientation(VERTICAL);
@@ -164,7 +172,7 @@ public class ExpandedCandidateView extends LinearLayout {
 
         mListView.setAdapter(mAdapter = new FlexboxCandidateAdapter(new ArrayList<>()));
 
-        KeyView mHide = new KeyView(getContext(), mKeyStyle);
+        KeyView mHide = new KeyView(getContext(), mCandidateStyle.getBoolean("glass_panel_styles", false) ? mCandidateStyle.getKeyStyle("tool_bar").getKeyStyle("key", mKeyStyle) : mKeyStyle);
         mHide.setText("△");
         mHide.setContentDescription("收起候选面板");
         mHide.setOnClickListener(new OnClickListener() {
@@ -173,7 +181,7 @@ public class ExpandedCandidateView extends LinearLayout {
                 mTrime.showExtractedCandidatesView(false);
             }
         });
-        KeyView mPrev = new KeyView(getContext(), mKeyStyle);
+        KeyView mPrev = new KeyView(getContext(), mCandidateStyle.getBoolean("glass_panel_styles", false) ? mCandidateStyle.getKeyStyle("tool_bar").getKeyStyle("key", mKeyStyle) : mKeyStyle);
         mPrev.setText("⇑");
         mPrev.setContentDescription("上一页");
         mPrev.setOnClickListener(new OnClickListener() {
@@ -182,7 +190,7 @@ public class ExpandedCandidateView extends LinearLayout {
                 pageUp();
             }
         });
-        KeyView mNext = new KeyView(getContext(), mKeyStyle);
+        KeyView mNext = new KeyView(getContext(), mCandidateStyle.getBoolean("glass_panel_styles", false) ? mCandidateStyle.getKeyStyle("tool_bar").getKeyStyle("key", mKeyStyle) : mKeyStyle);
         mNext.setText("⇓");
         mNext.setContentDescription("下一页");
         mNext.setOnClickListener(new OnClickListener() {
@@ -191,7 +199,7 @@ public class ExpandedCandidateView extends LinearLayout {
                 pageDown();
             }
         });
-        mChar = new KeyView(getContext(), mKeyStyle);
+        mChar = new KeyView(getContext(), mCandidateStyle.getBoolean("glass_panel_styles", false) ? mCandidateStyle.getKeyStyle("tool_bar").getKeyStyle("key", mKeyStyle) : mKeyStyle);
         mChar.setText("全/单");
         mChar.setOnClickListener(new OnClickListener() {
             @Override
@@ -220,7 +228,7 @@ public class ExpandedCandidateView extends LinearLayout {
                         mButtonBar.addView(mChar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, 1));
                         break;
                     default:
-                        KeyView key = new KeyView(getContext(), new Key(new Event(k)), mKeyStyle);
+                        KeyView key = new KeyView(getContext(), new Key(new Event(k)), mCandidateStyle.getBoolean("glass_panel_styles", false) ? mCandidateStyle.getKeyStyle("tool_bar").getKeyStyle("key", mKeyStyle) : mKeyStyle);
                         mButtonBar.addView(key, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, 1));
                 }
             }
@@ -243,7 +251,7 @@ public class ExpandedCandidateView extends LinearLayout {
     }
 
     private void addStrokeKey(LinearLayout parent, String stroke, String label, String cd) {
-        KeyView key = new KeyView(getContext(), mKeyStyle);
+        KeyView key = new KeyView(getContext(), mCandidateStyle.getBoolean("glass_panel_styles", false) ? mCandidateStyle.getKeyStyle("filter_bar").getKeyStyle("key", mKeyStyle) : mKeyStyle);
         key.setText(label);
         key.setContentDescription(cd);
         key.setOnClickListener(v -> {
