@@ -103,6 +103,9 @@ public class TrimeService extends InputMethodService {
     // 成员变量 - 标志位
     private boolean mShowExtractedCandidatesView = false;
     private boolean keyUpNeeded;
+    // 只记录已被 Rime 消费的虚拟大写组合键，抬起时保持同一 keysym。
+    private int upperShortcutReleaseCode = -1;
+    private int upperShortcutReleaseValue;
     private boolean enterAsLineBreak;
     private String mActionLabel;
     private boolean mTempAsciiMode;

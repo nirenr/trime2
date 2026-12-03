@@ -838,7 +838,7 @@ public class KeyView extends FrameLayout implements View.OnClickListener {
         if (mKeyStyle.hasKey("preview")) {
             KeyStyle previewStyle = mKeyStyle.getKeyStyle("preview", mKeyStyle);
             // 可选玻璃材质：仍然使用原有 TextView 的位置、尺寸及动画。
-            if (Build.VERSION.SDK_INT >= 33 && previewStyle.get("glass_preview").optboolean(false)) {
+            if (previewStyle.get("glass_preview").optboolean(false)) {
                 keyPreview = new LiquidGlassFrameLayout.GlassPreview(getContext(), previewStyle);
                 // 属性动画通常复用显示列表，折射必须随实际位移/缩放重新采样。
                 keyPreview.animate().setUpdateListener(animation -> keyPreview.invalidate());

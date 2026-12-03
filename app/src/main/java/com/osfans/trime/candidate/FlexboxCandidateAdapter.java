@@ -107,8 +107,7 @@ public class FlexboxCandidateAdapter extends RecyclerView.Adapter<FlexboxCandida
                     mCandidateStyle.getKeyStyle("pressed", mCandidateStyle).getBackground(0x30FFFFFF));
             feedback.addState(new int[]{}, new ColorDrawable(0));
             layout.setBackground(feedback);
-            if (android.os.Build.VERSION.SDK_INT >= 33
-                    && mCandidateStyle.getBoolean("liquid_glass", false)
+            if (mCandidateStyle.getBoolean("liquid_glass", false)
                     && mCandidateStyle.getBoolean("glass_items", true)) {
                 LiquidGlassFrameLayout glass = new LiquidGlassFrameLayout(context);
                 glass.configure(mCandidateStyle.getStyle("glass_item", mCandidateStyle));

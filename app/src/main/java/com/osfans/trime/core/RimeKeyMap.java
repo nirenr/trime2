@@ -395,7 +395,28 @@ public final class RimeKeyMap {
             case KeyEvent.KEYCODE_KATAKANA_HIRAGANA: return RimeKey_Hiragana_Katakana;
             case KeyEvent.KEYCODE_ZENKAKU_HANKAKU: return RimeKey_Zenkaku_Hankaku;
             case KeyEvent.KEYCODE_UNKNOWN: return RimeKey_VoidSymbol;
-            default: return RimeKey_VoidSymbol;
+            // 自定义英文标点键值映射
+            case 310: return 0x0021; // !
+            case 311: return 0x0022; // "
+            case 312: return 0x0024; // $
+            case 313: return 0x0025; // %
+            case 314: return 0x0026; // &
+            case 315: return 0x003a; // :
+            case 316: return 0x003c; // <
+            case 317: return 0x003e; // >
+            case 318: return 0x003f; // ?
+            case 319: return 0x005e; // ^
+            case 320: return 0x005f; // _
+            case 321: return 0x007b; // {
+            case 322: return 0x007c; // |
+            case 323: return 0x007d; // }
+            case 324: return 0x007e; // ~
+            default:
+                // 自定义大写字母键值 A～Z 对应 Rime 大写 keysym。
+                if (code >= 284 && code <= 309) {
+                    return RimeKey_A + code - 284;
+                }
+                return RimeKey_VoidSymbol;
         }
     }
 

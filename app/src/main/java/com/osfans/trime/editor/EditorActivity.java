@@ -1204,7 +1204,7 @@ public class EditorActivity extends Activity {
         return t;
     }
     private TextView popupFace(String label,String style){
-        String p=style+".preview";TextView t=Build.VERSION.SDK_INT>=33&&inherited(p,"glass_preview").optboolean(false)
+        String p=style+".preview";TextView t=inherited(p,"glass_preview").optboolean(false)
                 ?new LiquidGlassFrameLayout.GlassPreview(this,GlassFields.style(previewResolver(),p)):new TextView(this);iconLabel(t,label,style,18);
         t.setGravity(android.view.Gravity.CENTER);t.setTextColor(tint(p,"text_color",Color.BLACK));t.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP,Math.max(1,Math.min(80,metric(p,"text_size",18))));
         previewBackground(t,p,Color.WHITE);t.setElevation(size(p,"elevation",0,40));
@@ -1247,10 +1247,10 @@ public class EditorActivity extends Activity {
         key.addView(hint,new FrameLayout.LayoutParams(-2,-2,gravity));
     }
     /** 复用真实玻璃容器。普通配色保持原来的 TextView 背景与布局。 */
-    private boolean glassEnabled(String style){return Build.VERSION.SDK_INT>=33&&inherited(style,"liquid_glass").optboolean(false);}
+    private boolean glassEnabled(String style){return inherited(style,"liquid_glass").optboolean(false);}
     private FrameLayout glassFace(String style,boolean pressed,View content,boolean highlightOnly){
         FrameLayout frame;
-        if(Build.VERSION.SDK_INT>=33){
+        {
             LiquidGlassFrameLayout glass=new LiquidGlassFrameLayout(this);
             glass.configure(GlassFields.style(previewResolver(),style));glass.setHighlightOnly(highlightOnly);
             if(!highlightOnly||pressed){
@@ -1269,7 +1269,7 @@ public class EditorActivity extends Activity {
                     default:return true;
                 }
             });frame=glass;
-        }else frame=new FrameLayout(this);
+        }
         frame.setClipChildren(false);frame.setClipToPadding(false);
         frame.addView(content,new FrameLayout.LayoutParams(-1,-1));return frame;
     }
@@ -1279,7 +1279,7 @@ public class EditorActivity extends Activity {
             if(sharedPreviewRoots.containsKey(v))return true;
         return false;
     }
-    private void markBackdrop(View view,String style){if(Build.VERSION.SDK_INT>=33&&!sharedPreviewRoots.containsKey(view))LiquidGlassFrameLayout.configureBackdrop(view,GlassFields.style(previewResolver(),style));}
+    private void markBackdrop(View view,String style){if(!sharedPreviewRoots.containsKey(view))LiquidGlassFrameLayout.configureBackdrop(view,GlassFields.style(previewResolver(),style));}
     /** 栏底板可选择折射；未启用时仍为子项提供独立背景坐标系。 */
     private void addBarBackdrop(LinearLayout parent,LinearLayout row,String style,LinearLayout.LayoutParams lp,int fallback){
         if(glassEnabled(style)){

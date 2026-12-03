@@ -123,8 +123,7 @@ public class CandidateAdapter extends RecyclerView.Adapter<CandidateAdapter.Cand
         layout.addView(tvText, textLp);
 
         View itemView = layout;
-        if (android.os.Build.VERSION.SDK_INT >= 33
-                && mCandidateStyle.get("liquid_glass").optboolean(false)
+        if (mCandidateStyle.get("liquid_glass").optboolean(false)
                 && mCandidateStyle.get("glass_items").optboolean(true)) {
             LiquidGlassFrameLayout glass = new LiquidGlassFrameLayout(context) {
                 @Override public CharSequence getAccessibilityClassName() {

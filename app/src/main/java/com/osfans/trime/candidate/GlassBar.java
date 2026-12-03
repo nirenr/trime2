@@ -15,8 +15,7 @@ final class GlassBar {
     }
 
     static View wrap(View content, Style style) {
-        if (android.os.Build.VERSION.SDK_INT < 33
-                || !style.get("liquid_glass").optboolean(false)) return content;
+        if (!style.get("liquid_glass").optboolean(false)) return content;
         LiquidGlassFrameLayout panel = new LiquidGlassFrameLayout(content.getContext());
         configure(panel, style);
         panel.setBackdropPanel(true);
