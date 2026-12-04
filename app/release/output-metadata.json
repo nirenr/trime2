@@ -16,22 +16,9 @@
         }
       ],
       "attributes": [],
-      "versionCode": 96,
-      "versionName": "0.9.6",
-      "outputFile": "com.nirenr.trime-0.9.6-armeabi-v7a-release.apk"
-    },
-    {
-      "type": "ONE_OF_MANY",
-      "filters": [
-        {
-          "filterType": "ABI",
-          "value": "x86_64"
-        }
-      ],
-      "attributes": [],
-      "versionCode": 96,
-      "versionName": "0.9.6",
-      "outputFile": "com.nirenr.trime-0.9.6-x86_64-release.apk"
+      "versionCode": 97,
+      "versionName": "0.9.7",
+      "outputFile": "com.nirenr.trime-0.9.7-armeabi-v7a-release.apk"
     },
     {
       "type": "ONE_OF_MANY",
@@ -42,9 +29,9 @@
         }
       ],
       "attributes": [],
-      "versionCode": 96,
-      "versionName": "0.9.6",
-      "outputFile": "com.nirenr.trime-0.9.6-arm64-v8a-release.apk"
+      "versionCode": 97,
+      "versionName": "0.9.7",
+      "outputFile": "com.nirenr.trime-0.9.7-arm64-v8a-release.apk"
     },
     {
       "type": "ONE_OF_MANY",
@@ -55,9 +42,22 @@
         }
       ],
       "attributes": [],
-      "versionCode": 96,
-      "versionName": "0.9.6",
-      "outputFile": "com.nirenr.trime-0.9.6-x86-release.apk"
+      "versionCode": 97,
+      "versionName": "0.9.7",
+      "outputFile": "com.nirenr.trime-0.9.7-x86-release.apk"
+    },
+    {
+      "type": "ONE_OF_MANY",
+      "filters": [
+        {
+          "filterType": "ABI",
+          "value": "x86_64"
+        }
+      ],
+      "attributes": [],
+      "versionCode": 97,
+      "versionName": "0.9.7",
+      "outputFile": "com.nirenr.trime-0.9.7-x86_64-release.apk"
     }
   ],
   "elementType": "File",

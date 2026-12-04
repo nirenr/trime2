@@ -45,9 +45,10 @@ final class PaletteProperties {
     private void key(String p){
         bool(p,"liquid_glass glass_highlight_only",false);glassMaterial(p,false);
         background(p);shadow(p);textStyle(p,18);str(p,"gravity","center");num(p,"offset_x offset_y",0);edges(p+".padding");edges(p+".margins");feedback(p);
+        num(p,"press_animation_duration release_animation_duration",50);
         num(p,"long_click_time",1000);num(p,"repeat_click_time",200);feedback(p+".long_click");
         String pressed=p+".pressed";background(pressed);num(pressed,"text_color",0xff000000L);num(pressed,"shadow_color",0);transforms(pressed);
-        String preview=p+".preview";background(preview);shadow(preview);num(preview,"text_color",0xff000000L);num(preview,"text_size",18);num(preview,"width height",48);num(preview,"scale_x scale_y",1);bool(preview,"glass_preview",false);glassMaterial(preview,true);
+        String preview=p+".preview";background(preview);shadow(preview);num(preview,"text_color",0xff000000L);num(preview,"text_size",18);num(preview,"width height",48);num(preview,"scale_x scale_y",1);bool(preview,"glass_preview",false);glassMaterial(preview,true);num(preview,"animation_duration",100);
         String mask=pressed+".mask";background(mask);num(mask,"width height",48);bool(mask,"show",true);transforms(mask);
         hint(p+".hint",false);hint(p+".long_click",false);for(String d:new String[]{"up","down","left","right"})hint(p+".hint."+d,true);
     }
@@ -65,6 +66,7 @@ final class PaletteProperties {
         for(String p:new String[]{"candidate","toolbar"}){bool(p,"liquid_glass",false);bool(p,"glass_panel_effect",true);glassMaterial(p,false);glassPerformance(p);}
         for(String p:new String[]{"symbol","clipboard","candidate.expanded"}){bool(p,"glass_panel_styles",false);glassPerformance(p);}
         textStyle("candidate.expanded",22);textStyle("candidate.expanded.comment",12);background("candidate.expanded.pressed");num("candidate.expanded.pressed","text_color",0xff000000L);bool("candidate.expanded","liquid_glass glass_items",false);bool("candidate.expanded","glass_highlight_only",true);num("candidate.expanded.glass_item","corner_radius",12);glassMaterial("candidate.expanded.glass_item",false);
+        for(String p:new String[]{"candidate.glass_item","candidate.expanded.glass_item"}){num(p,"press_animation_duration",120);num(p,"release_animation_duration",340);}
         bool("candidate","glass_items glass_highlight_only",true);num("candidate.glass_item","corner_radius",12);glassMaterial("candidate.glass_item",false);
         for(String p:new String[]{"symbol","clipboard"}){background(p);num(p,"indicator_color",0xff0055ffL);str(p+".tab_bar","gravity","top");num(p+".tab_bar","height",48);num(p+".tab_bar","indicator_color",0xff0055ffL);num(p+".tab_bar","background",0);num(p+".tab_bar","text_color",0xff000000L);num(p+".tab_bar.pressed","text_color",0xff000000L);str(p+".tool_bar","gravity","right");num(p+".tool_bar","height",48);}
         background("preedit");num("preedit","text_size",18);num("preedit","text_color",0xff000000L);
@@ -78,6 +80,15 @@ final class PaletteProperties {
     PaletteProperties(LuaValue model,Catalog catalog){
         fields.putAll(catalog.fields);
         collectGlobals(model);
+        // 未设置时，液体玻璃按键的建议值应体现原有曲面动画时长。
+        PaletteResolver resolver = new PaletteResolver(model);
+        for (String path : new ArrayList<>(fields.keySet())) {
+            if (!path.endsWith(".press_animation_duration") && !path.endsWith(".release_animation_duration")) continue;
+            String owner = path.substring(0, path.lastIndexOf('.'));
+            if (resolver.value(path).isnil() && resolver.value(owner + ".liquid_glass").optboolean(false)) {
+                fields.put(path, LuaValue.valueOf(path.endsWith(".press_animation_duration") ? 120 : 340));
+            }
+        }
         // Dynamic properties can be added/removed by this edit. Order the final set once.
         Map<String,LuaValue> ordered=new LinkedHashMap<>();
         for(String p:PaletteOrder.sortedFields(fields.keySet()))ordered.put(p,fields.get(p));

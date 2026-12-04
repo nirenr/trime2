@@ -167,7 +167,7 @@ public class TrimeService extends InputMethodService {
         super.onCreate();
         CandidatesManager.initStroke(this);
         sInstance = this;
-        ThemeManager.setTheme(Config.getTheme());
+        ThemeManager.loadTheme(Config.getTheme());
         mRootInputView = new RootInputView(this);
         mInputManager = (InputManager) getSystemService(INPUT_SERVICE);
         if (mInputManager != null) mInputManager.registerInputDeviceListener(mKeyboardDevices, mHandler);
@@ -559,17 +559,15 @@ public class TrimeService extends InputMethodService {
     public void onConfigurationChanged(Configuration newConfig) {
         mPhysicalKeyboardKnown = false;
         super.onConfigurationChanged(newConfig);
-        if (orientation != newConfig.orientation) {
+        boolean orientationChanged = orientation != newConfig.orientation;
+        boolean appearanceChanged = orientationChanged || uiMode != newConfig.uiMode;
+        if (orientationChanged) {
             // Clear composing text and candidates for orientation change.
             escape();
             orientation = newConfig.orientation;
-            mRootInputView.setTheme(Config.getTheme());
         }
-        if (uiMode != newConfig.uiMode) {
-            uiMode = newConfig.uiMode;
-            ThemeManager.setTheme(Config.getTheme());
-            mRootInputView.setTheme(Config.getTheme());
-        }
+        uiMode = newConfig.uiMode;
+        if (appearanceChanged) reloadTheme();
         ThemeManager.callFunction("onConfigurationChanged", newConfig);
         updateInputViewShown();
     }
@@ -1389,6 +1387,13 @@ public class TrimeService extends InputMethodService {
 
 
     // 7. 视图状态管理与更新 (View State Management)
+
+    public void reloadTheme() {
+        if (!isActive() || mRootInputView == null) return;
+        String theme = Config.getTheme();
+        ThemeManager.loadTheme(theme);
+        mRootInputView.setTheme(theme);
+    }
 
     public void setTheme(String theme) {
         if (!isActive()) return;

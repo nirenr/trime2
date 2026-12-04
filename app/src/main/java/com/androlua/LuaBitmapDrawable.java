@@ -42,8 +42,8 @@ public class LuaBitmapDrawable extends Drawable implements Runnable, LuaGcable, 
     private int mCurrentAnimationTime;
     private Movie mMovie;
     private LoadingDrawable mLoadingDrawable;
-    private Drawable mBitmapDrawable;
-    private NineBitmapDrawable mNineBitmapDrawable;
+    private volatile Drawable mBitmapDrawable;
+    private volatile NineBitmapDrawable mNineBitmapDrawable;
     private ColorFilter mColorFilter;
     private int mFillColor;
     private int mScaleType = FIT_XY;
@@ -146,7 +146,7 @@ public class LuaBitmapDrawable extends Drawable implements Runnable, LuaGcable, 
                         init2(path);
                     } else if (parseStatus && mGifDecoder2 == null && mGifDecoder.getFrameCount() > 1) {
                         mGifDecoder2 = mGifDecoder;
-                        invalidateSelf();
+                        notifyGlassContentChanged();
                     }
                 }
             });
@@ -258,7 +258,7 @@ public class LuaBitmapDrawable extends Drawable implements Runnable, LuaGcable, 
                 }
             }, 1000);
         }
-        invalidateSelf();
+        notifyGlassContentChanged();
     }
 
     public int getWidth() {
@@ -301,6 +301,26 @@ public class LuaBitmapDrawable extends Drawable implements Runnable, LuaGcable, 
 
     // 仅在 UI 线程读取，快照不推进播放时间，也不触发额外重绘。
     private long glassFrameVersion;
+    // 解码线程发布真实资源时更新版本；静态图片也需要通知玻璃缓存。
+    private final java.util.concurrent.atomic.AtomicLong glassContentVersion =
+            new java.util.concurrent.atomic.AtomicLong();
+
+    private void notifyGlassContentChanged() {
+        glassContentVersion.incrementAndGet();
+        // Drawable 的回调属于 UI 线程，不能只在解码线程请求刷新。
+        mHandler.post(this);
+    }
+
+    public long getGlassContentVersion() {
+        return glassContentVersion.get();
+    }
+
+    /** 加载占位图不是有效的玻璃背景；GIF 必须已有实际播放帧。 */
+    public boolean isGlassFrameReady() {
+        if (mGc || mIsVideo) return false;
+        if (mGifDecoder2 != null) return mGifFrame != null;
+        return mMovie != null || mBitmapDrawable != null || mNineBitmapDrawable != null;
+    }
     private GifDecoder.GifFrame lastDrawnGif;
     private int lastDrawnMovieTime = -1;
 

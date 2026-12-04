@@ -32,13 +32,32 @@ public final class HomeConfigNames {
         LuaPatchManager.applyFile(globals,env,file);
     }
     public Names read(File dir,String themeId,String styleId,String keyboardId){
-        File themeFile=new File(dir,"main.lua"),styleFile=new File(dir,"styles/"+styleId+"/main.lua");
-        String themeVersion=version(themeFile),tKey="theme\n"+themeVersion,sKey="style\n"+themeVersion+"\n"+version(styleFile);
+        File themeFile=new File(dir,"main.lua");
+        String themeVersion=version(themeFile),tKey="theme\n"+themeVersion;
+        Globals themeGlobals=null;
+        if(styleId==null||styleId.isEmpty()){
+            String defaultKey="default-style\n"+themeVersion;
+            styleId=cache.get(defaultKey);
+            if(styleId==null){
+                themeGlobals=factory.create();
+                try{
+                    load(themeGlobals,themeGlobals,themeFile);
+                    cache.put(tKey,name(themeGlobals,themeId));
+                    styleId=themeGlobals.rawget("style").optjstring("light");
+                    if(styleId.isEmpty())styleId="light";
+                }catch(Exception e){
+                    cache.put(tKey,themeId);styleId="light";themeGlobals=null;
+                }
+                cache.put(defaultKey,styleId);
+            }
+        }
+        File styleFile=new File(dir,"styles/"+styleId+"/main.lua");
+        String sKey="style\n"+themeVersion+"\n"+version(styleFile);
         String theme=cache.get(tKey),style=cache.get(sKey),keyboard="自动匹配";
         // A cache hit requires file metadata checks only; no full theme/palette scan.
         if(theme==null||style==null){
-            Globals globals=factory.create();
-            try{load(globals,globals,themeFile);theme=name(globals,themeId);cache.put(tKey,theme);}
+            Globals globals=themeGlobals==null?factory.create():themeGlobals;
+            try{if(themeGlobals==null)load(globals,globals,themeFile);theme=name(globals,themeId);cache.put(tKey,theme);}
             catch(Exception e){theme=themeId;cache.put(tKey,theme);globals=factory.create();}
             if(style==null){
                 try{LuaTable env=new LuaTable();LuaTable meta=new LuaTable();meta.rawset("__index",globals);env.setmetatable(meta);

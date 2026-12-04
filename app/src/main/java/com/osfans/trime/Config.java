@@ -9,6 +9,7 @@ import static android.content.res.Configuration.ORIENTATION_LANDSCAPE;
 import static android.content.res.Configuration.UI_MODE_NIGHT_MASK;
 import static android.content.res.Configuration.UI_MODE_NIGHT_YES;
 
+import android.content.SharedPreferences;
 import android.os.Build;
 import android.os.Environment;
 import android.util.Log;
@@ -25,8 +26,6 @@ import java.io.FilenameFilter;
 public class Config {
 
     private static String mGroup = null;
-    private static String mTheme = null;
-    private static String mStyle = null;
     private static String mKeyboard;
 
 
@@ -86,14 +85,42 @@ public class Config {
     }
 
     public static String getTheme() {
-        if (mTheme == null)
-            mTheme = Function.loadString(LuaApplication.getInstance(), "theme", "default");
-        return mTheme;
+        return getTheme(getKeyboardState());
+    }
+
+    public static String getTheme(KeyboardState state) {
+        return getStateString("theme", state, "default");
     }
 
     public static void setTheme(String s) {
-        mTheme = s;
-        Function.saveString(LuaApplication.getInstance(), "theme", s);
+        setTheme(s, getKeyboardState());
+    }
+
+    public static void setTheme(String s, KeyboardState state) {
+        Function.saveString(LuaApplication.getInstance(), state.key("theme"), s);
+    }
+
+    public static void clearTheme(KeyboardState state) {
+        Function.getPref(LuaApplication.getInstance()).edit().remove(state.key("theme")).apply();
+    }
+
+    public static boolean hasThemeOverride(KeyboardState state) {
+        return Function.getPref(LuaApplication.getInstance()).contains(state.key("theme"));
+    }
+
+    public static KeyboardState getKeyboardState() {
+        return KeyboardState.of(
+                LuaApplication.getInstance().getResources().getConfiguration().orientation == ORIENTATION_LANDSCAPE,
+                isFloatMode(), isSmallMode());
+    }
+
+    private static String getStateString(String key, KeyboardState state, String fallback) {
+        SharedPreferences preferences = Function.getPref(LuaApplication.getInstance());
+        for (KeyboardState candidate = state; candidate != null; candidate = candidate.fallback()) {
+            String value = preferences.getString(candidate.key(key), null);
+            if (value != null) return value;
+        }
+        return fallback;
     }
 
     public static String getThemeDir() {
@@ -128,7 +155,11 @@ public class Config {
     }
 
     public static String[] getStyles() {
-        File dir = new File(getStyleDir());
+        return getStyles(getKeyboardState());
+    }
+
+    public static String[] getStyles(KeyboardState state) {
+        File dir = new File(getThemeDir(getTheme(state)), "styles");
         String[] list = dir.list(new FilenameFilter() {
             @Override
             public boolean accept(File dir, String name) {
@@ -142,31 +173,58 @@ public class Config {
     }
 
     public static String getStyleKey(String s) {
-        if ((LuaApplication.getInstance().getResources().getConfiguration().uiMode & UI_MODE_NIGHT_MASK) == UI_MODE_NIGHT_YES) {
-            return s + "_style_night";
-        } else {
-            return s + "_style";
-        }
+        return getStyleKey(s, getKeyboardState());
+    }
+
+    public static String getStyleKey(String theme, KeyboardState state) {
+        return state.key(theme + (isNightMode() ? "_style_night" : "_style"));
+    }
+
+    private static boolean isNightMode() {
+        return (LuaApplication.getInstance().getResources().getConfiguration().uiMode & UI_MODE_NIGHT_MASK) == UI_MODE_NIGHT_YES;
     }
 
     public static String getStyleKey() {
-        if ((LuaApplication.getInstance().getResources().getConfiguration().uiMode & UI_MODE_NIGHT_MASK) == UI_MODE_NIGHT_YES) {
-            return getTheme() + "_style_night";
-        } else {
-            return getTheme() + "_style";
-        }
+        return getStyleKey(getTheme());
     }
 
     public static void setStyle(String s) {
-        Function.saveString(LuaApplication.getInstance(), getStyleKey(), s);
+        setStyle(s, getKeyboardState());
+    }
+
+    public static void setStyle(String s, KeyboardState state) {
+        Function.saveString(LuaApplication.getInstance(), getStyleKey(getTheme(state), state), s);
+    }
+
+    public static void clearStyle(KeyboardState state) {
+        Function.getPref(LuaApplication.getInstance()).edit().remove(getStyleKey(getTheme(state), state)).apply();
+    }
+
+    public static boolean hasStyleOverride(KeyboardState state) {
+        return Function.getPref(LuaApplication.getInstance()).contains(getStyleKey(getTheme(state), state));
     }
 
     public static String getStyle() {
-        if ((LuaApplication.getInstance().getResources().getConfiguration().uiMode & UI_MODE_NIGHT_MASK) == UI_MODE_NIGHT_YES) {
-            return Function.loadString(LuaApplication.getInstance(), getTheme() + "_style_night", Function.loadString(LuaApplication.getInstance(), getTheme() + "_style", "light"));
-        } else {
-            return Function.loadString(LuaApplication.getInstance(), getTheme() + "_style", "light");
+        return getStyle(getKeyboardState());
+    }
+
+    public static String getStyle(KeyboardState state) {
+        String theme = getTheme(state);
+        return getStyle(theme, state, ThemeManager.getDefaultStyle(theme));
+    }
+
+    public static String getStyle(String theme, KeyboardState state, String fallback) {
+        SharedPreferences preferences = Function.getPref(LuaApplication.getInstance());
+        for (KeyboardState candidate = state; candidate != null; candidate = candidate.fallback()) {
+            String value;
+            if (isNightMode()) {
+                value = preferences.getString(candidate.key(theme + "_style_night"), null);
+                if (value != null) return value;
+            }
+            value = preferences.getString(candidate.key(theme + "_style"), null);
+            if (value != null) return value;
         }
+        return fallback;
     }
 
     public static String getStyleDir() {
@@ -251,38 +309,75 @@ public class Config {
     }
 
     public static String getKeyboard() {
-        mKeyboard = Function.loadString(LuaApplication.getInstance(), getTheme() + "_" + Rime.getCurrentRimeSchema() + "_keyboard", "");
+        mKeyboard = getKeyboard(Rime.getCurrentRimeSchema());
         Log.w("config", "getKeyboard: " + Rime.getCurrentRimeSchema() + ";" + mKeyboard);
         setKeyboard(".default", mKeyboard);
         return mKeyboard;
     }
 
     public static String getKeyboard(String id) {
-        //if (mKeyboard == null)
-        return Function.loadString(LuaApplication.getInstance(), getTheme() + "_" + id + "_keyboard", "");
+        return getKeyboard(id, getKeyboardState());
+    }
+
+    public static String getKeyboard(String id, KeyboardState state) {
+        return getStateString(getTheme(state) + "_" + id + "_keyboard", state, "");
     }
 
     public static void setKeyboard(String s) {
-        mKeyboard = s;
-        Function.saveString(LuaApplication.getInstance(), getTheme() + "_" + Rime.getCurrentRimeSchema() + "_keyboard", s);
+        setKeyboard(s, getKeyboardState());
+    }
+
+    public static void setKeyboard(String s, KeyboardState state) {
+        setKeyboard(Rime.getCurrentRimeSchema(), s, state);
     }
 
     public static void setKeyboard(String id, String s) {
-        Function.saveString(LuaApplication.getInstance(), getTheme() + "_" + id + "_keyboard", s);
+        setKeyboard(id, s, getKeyboardState());
+    }
+
+    public static void setKeyboard(String id, String s, KeyboardState state) {
+        Function.saveString(LuaApplication.getInstance(), state.key(getTheme(state) + "_" + id + "_keyboard"), s);
+    }
+
+    public static void clearKeyboard(KeyboardState state) {
+        clearKeyboard(Rime.getCurrentRimeSchema(), state);
+    }
+
+    public static void clearKeyboard(String id, KeyboardState state) {
+        String key = getTheme(state) + "_" + id + "_keyboard";
+        Function.getPref(LuaApplication.getInstance()).edit().remove(state.key(key)).apply();
+    }
+
+    public static boolean hasKeyboardOverride(KeyboardState state) {
+        return hasKeyboardOverride(Rime.getCurrentRimeSchema(), state);
+    }
+
+    public static boolean hasKeyboardOverride(String id, KeyboardState state) {
+        String key = getTheme(state) + "_" + id + "_keyboard";
+        return Function.getPref(LuaApplication.getInstance()).contains(state.key(key));
     }
 
     public static String[] getKeyboards() {
-        return new File(getKeyboardDir()).list(new FilenameFilter() {
+        return getKeyboards(getKeyboardState());
+    }
+
+    public static String[] getKeyboards(KeyboardState state) {
+        String[] list = new File(getThemeDir(getTheme(state)), "keyboards").list(new FilenameFilter() {
             @Override
             public boolean accept(File dir, String name) {
                 return name.endsWith(".lua") && !com.osfans.trime.editor.LuaPatchManager.isPatch(name);
             }
         });
+        return list == null ? new String[0] : list;
     }
 
 
     public static String getKeyboardPath(String keyboardId) {
-        return new File(getKeyboardDir(), keyboardId + ".lua").getAbsolutePath();
+        return getKeyboardPath(keyboardId, getKeyboardState());
+    }
+
+    public static String getKeyboardPath(String keyboardId, KeyboardState state) {
+        return new File(new File(getThemeDir(getTheme(state)), "keyboards"), keyboardId + ".lua").getAbsolutePath();
     }
 
     public static int getSmallModeGravity() {
@@ -294,7 +389,7 @@ public class Config {
     }
 
     public static boolean isSmallMode() {
-        return Rime.getRimeOption("small_mode");
+        return !isFloatMode() && Rime.getRimeOption("small_mode");
         //return Function.getPref(LuaApplication.getInstance()).getBoolean("small_mode", false)|| isFloatMode();
     }
 
@@ -357,14 +452,7 @@ public class Config {
     }
 
     private static String getKey(String s) {
-        StringBuilder buf = new StringBuilder(s);
-        if (LuaApplication.getInstance().getResources().getConfiguration().orientation == ORIENTATION_LANDSCAPE)
-            buf.append("_landscape");
-        if (isFloatMode())
-            buf.append("_float");
-        else if (isSmallMode())
-            buf.append("_small");
-        return buf.toString();
+        return getKeyboardState().key(s);
     }
     private static boolean _hide_comment;
     public static void set_hide_comment(boolean b) {

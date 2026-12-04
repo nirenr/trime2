@@ -679,7 +679,23 @@ public class EditorActivity extends Activity {
         if(path.equals("composition.key.pressed.hint"))return "悬浮窗口 · 高亮候选序号";
         if(path.equals("composition.key.hint"))return "悬浮窗口 · 候选序号";
         StringBuilder title = new StringBuilder();
-        for(String part:path.split("\\.")) { if(title.length()>0)title.append(" · "); title.append(propertyName(part)); }
+        String[] parts = path.split("\\.");
+        boolean waveform = false;
+        for (int i = 0; i < parts.length; i++) {
+            if (title.length() > 0) title.append(" · ");
+            String part = parts[i];
+            if (waveform && i > 0 && "vibration_effect".equals(parts[i - 1])) {
+                if ("1".equals(part)) title.append("时长数组（ms）");
+                else if ("2".equals(part)) title.append("强度数组（0～255）");
+                else title.append(part);
+            } else if (waveform && i > 1 && "vibration_effect".equals(parts[i - 2])
+                    && ("1".equals(parts[i - 1]) || "2".equals(parts[i - 1]))) {
+                title.append("第 ").append(part).append(" 段");
+            } else {
+                title.append(propertyName(part));
+            }
+            waveform |= "vibration_effect".equals(part);
+        }
         return title.toString();
     }
     private void field(LinearLayout l,String name,String p,boolean color){field(l,name,p,color,-1);}
@@ -1064,7 +1080,7 @@ public class EditorActivity extends Activity {
                 do {
                     PaletteGroupSnapshot.Field row=rows.get(index++);String p=row.path;
                     int cut=p.lastIndexOf('.');String parent=cut<0?"":p.substring(0,cut);
-                    if(!parent.equals(previous)){section(list,propertyTitle(parent),null);previous=parent;}
+                    if(!parent.equals(previous)){section(list,propertyTitle(parent),vibrationHelp(parent));previous=parent;}
                     field(list,p,p,PaletteProperties.color(p));count++;
                 }while(index<rows.size()&&count<8&&android.os.SystemClock.uptimeMillis()-start<5);
                 if(index<rows.size())panel.postOnAnimation(this);else finishPaletteList(generation);
@@ -1169,8 +1185,20 @@ public class EditorActivity extends Activity {
         if(busy||destroyed)return;final long version=++previewVersion;final String input=source,base=baseSource;
         latestPreview=()->{if(destroyed||busy)return;if(previewTask!=null){previewTask.cancel(false);previews.purge();}previewTask=previews.submit(()->{try{Globals result=palettePreviewEdits.evaluate(base,input);result.load(PaletteProperties.assignment(p,literal,false,new PaletteResolver(result)),"preview").call();main.post(()->{if(destroyed||busy||version!=previewVersion||!live.isAttachedToWindow())return;Globals saved=palette;String oldPath=previewPath;try{palette=result;previewPath=p;live.removeAllViews();previewFocused(live);}finally{palette=saved;previewPath=oldPath;}});}catch(Exception ignored){}});};if(!previewScheduled){previewScheduled=true;pendingPreview=()->{previewScheduled=false;Runnable task=latestPreview;latestPreview=null;if(task!=null)task.run();};main.postDelayed(pendingPreview,48);}
     }
+    /** 振动波形由两组等长数组组成，按相同下标配对。 */
+    private String vibrationHelp(String path) {
+        if (path.endsWith("vibration_effect.1") || path.contains("vibration_effect.1.")) {
+            return "第一个数组：每段持续时长（毫秒）。与第二个数组同下标的强度配对，0 ms 表示跳过该段。";
+        }
+        if (path.endsWith("vibration_effect.2") || path.contains("vibration_effect.2.")) {
+            return "第二个数组：每段振动强度（0～255）。0 表示不振动，255 表示最大强度；与第一个数组同下标的时长配对。";
+        }
+        return null;
+    }
     private void editScalar(String p,LuaValue old){
         previewPath=p;cancelPreview();LinearLayout box=column();LinearLayout live=column();final String[] selected={old.tojstring()};
+        String vibrationNote = vibrationHelp(p);
+        if (vibrationNote != null) text(box, vibrationNote);
         if(old.isboolean()){Switch toggle=new Switch(this);toggle.setText("启用");toggle.setChecked(old.toboolean());box.addView(toggle);toggle.setOnCheckedChangeListener((v,on)->{selected[0]=Boolean.toString(on);temporaryPreview(live,p,selected[0]);});}
         else {String n=p.substring(p.lastIndexOf('.')+1);double start=old.todouble();boolean fractional=n.startsWith("scale_")||n.equals("line_spacing_multiplier")||n.equals("letter_spacing")||start!=Math.rint(start);double step=fractional?.01:1;double min=n.startsWith("translation_")||n.startsWith("offset_")||n.equals("letter_spacing")?-100:n.endsWith("entries")?-1:0;double max=p.contains("vibration_effect.2.")?255:n.endsWith("_time")||p.contains("vibration_effect.1.")?3000:n.startsWith("scale_")||n.equals("line_spacing_multiplier")?3:n.contains("height")||n.contains("width")?800:n.equals("text_size")?80:n.equals("column_count")?20:100;GlassFields.Field glassField=GlassFields.field(n);if(glassField!=null){min=glassField.min;max=glassField.max;step=glassField.step;fractional=step<1;}min=Math.min(min,start);max=Math.max(max,start);final boolean decimal=fractional;final String format=glassField==null?"%.2f":"%.3f";final double lo=min,hi=max,increment=Math.max(step,(max-min)/20000d);TextView number=ui.label(selected[0],20,ui.accent,true);box.addView(number);SeekBar seek=new SeekBar(this);seek.setMax(Math.max(1,(int)Math.ceil((max-min)/increment)));seek.setProgress((int)Math.round((start-min)/increment));box.addView(seek);text(box,"范围："+min+" ～ "+max);seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar b){}public void onStopTrackingTouch(SeekBar b){}public void onProgressChanged(SeekBar b,int progress,boolean user){if(!user)return;double v=Math.min(hi,lo+progress*increment);selected[0]=decimal?String.format(Locale.US,format,v):Long.toString(Math.round(v));number.setText(selected[0]);temporaryPreview(live,p,selected[0]);}});}
         box.addView(live);previewFocused(live);new AlertDialog.Builder(this).setTitle(propertyTitle(p)).setView(wrap(box)).setNegativeButton("取消",null).setNeutralButton("清除设置",(d,w)->changePalette(p,"nil",true)).setPositiveButton("应用",(d,w)->changePalette(p,selected[0],false)).show();
@@ -1427,7 +1455,90 @@ public class EditorActivity extends Activity {
         int h=Math.max(dp(30),size("candidate","height",42,180));
         for(boolean pressed:new boolean[]{false,true}){FrameLayout key=decoratedKey(label,style,0,pressed,false);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,h,1);lp.setMargins(dp(2),dp(2),dp(2),dp(2));row.addView(key,lp);}return true;
     }
-    private void previewFocused(LinearLayout l){if(inGroup(previewPath,"symbol.tool_bar")||inGroup(previewPath,"clipboard.tool_bar")){if(buttonFocus(l,previewPath))return;styleButtonPreview(l,previewPath.startsWith("symbol")?"symbol.tool_bar.keys":"clipboard.tool_bar.keys");return;}String popup=previewStyle(previewPath);if(popup!=null){popupSample(l,popup,popup.equals("space")?"空格":"G");return;}if(inGroup(previewPath,"toolbar")){if(previewPath.startsWith("toolbar.key.")||previewPath.startsWith("toolbar.hide.")){if(buttonFocus(l,previewPath))return;}toolbarSample(l);return;}if(inGroup(previewPath,"candidate")&&!inGroup(previewPath,"candidate.expanded")){if(previewPath.startsWith("candidate.key.")&&buttonFocus(l,previewPath))return;candidateBarSample(l);return;}if(previewPath.startsWith("key.glass_")||previewPath.equals("key.liquid_glass")){keyboardSample(l,"key",false);return;}if(buttonFocus(l,previewPath))return;if(inGroup(previewPath,"symbol")||inGroup(previewPath,"clipboard")){extraPanelSample(l,inGroup(previewPath,"symbol")?"symbol":"clipboard");return;}if(inGroup(previewPath,"candidate.expanded")){expandedCandidateSample(l);return;}if(inGroup(previewPath,"composition")){compositionSample(l);return;}if(inGroup(previewPath,"preedit")){LinearLayout pre=new LinearLayout(this);l.addView(pre);sample(pre,"ni hao","preedit");return;}if(hintFocus(l,previewPath))return;String focus=previewPath;int dot=focus.lastIndexOf('.');if(dot>=0)focus=focus.substring(0,dot);while(focus.contains(".")&&(focus.endsWith(".padding")||focus.endsWith(".margins")||!value(palette,focus).istable()))focus=focus.substring(0,focus.lastIndexOf('.'));if(focus.equals("keyboard")||focus.equals("height")||focus.equals("background")||focus.equals("shared_background")||focus.equals("shared_background_image")){previewSample(l);return;}text(l,"实时预览 · "+propertyTitle(focus));LinearLayout row=new LinearLayout(this);l.addView(row);sample(row,"示例 Aa",focus);sample(row,"按下",focus+".pressed");}
+    /** 时长编辑使用可反复触发的样例，参数在构建时读取，避免临时预览表恢复后取错值。 */
+    private boolean animationSample(LinearLayout parent) {
+        int dot = previewPath.lastIndexOf('.');
+        if (dot < 0) return false;
+        String field = previewPath.substring(dot + 1);
+        if (!GlassFields.ANIMATION.containsKey(field)) return false;
+        String path = previewPath.substring(0, dot);
+        boolean popup = field.equals("animation_duration") && path.endsWith(".preview");
+        if (field.equals("animation_duration") && !popup) return false;
+        String style = popup ? path.substring(0, path.length() - 8) : path;
+        boolean candidate = style.endsWith(".glass_item");
+        boolean glass = candidate ? glassEnabled(style.substring(0, style.length() - 11)) : glassEnabled(style);
+        int press = animationDuration(style, "press_animation_duration", glass ? 120 : 50);
+        int release = animationDuration(style, "release_animation_duration", glass ? 340 : 50);
+        text(parent, popup ? "点击按键重播弹出动画" : "点击按键切换按下 / 松开状态");
+        FrameLayout panel = new FrameLayout(this);
+        panel.setClipChildren(false); panel.setClipToPadding(false);
+        parent.addView(panel, new LinearLayout.LayoutParams(-1, dp(220)));
+        if (sharedPreviewEnabled()) sharedPreviewBackground(panel);
+        else if (candidate) previewBackground(panel, style.substring(0, style.length() - 11), Color.LTGRAY);
+        else applyKeyboardBackground(panel, "keyboard", Color.LTGRAY);
+        markBackdrop(panel, candidate ? style.substring(0, style.length() - 11) : "keyboard");
+        FrameLayout host = new FrameLayout(this);
+        host.setClipChildren(false); host.setClipToPadding(false);
+        FrameLayout.LayoutParams hp = new FrameLayout.LayoutParams(dp(72), dp(54), android.view.Gravity.BOTTOM | android.view.Gravity.CENTER_HORIZONTAL);
+        hp.bottomMargin = dp(12); panel.addView(host, hp);
+        TextView normal = buttonFace(candidate ? "你好" : "G", style, false);
+        FrameLayout face;
+        if (glass) {
+            face = glassFace(style, false, normal, inherited(style,"glass_highlight_only").optboolean(candidate));
+            face.setOnTouchListener(null);
+        } else {
+            face = new FrameLayout(this);
+            face.addView(normal, new FrameLayout.LayoutParams(-1,-1));
+        }
+        host.addView(face,new FrameLayout.LayoutParams(-1,-1));
+        final float sx = metric(style+".pressed","scale_x",1), sy = metric(style+".pressed","scale_y",1);
+        final float tx = dp(metric(style+".pressed","translation_x",0)), ty = dp(metric(style+".pressed","translation_y",0)), tz = dp(metric(style+".pressed","translation_z",0));
+        final int normalColor = normal.getCurrentTextColor(), pressedColor = tint(style+".pressed","text_color",normalColor);
+        final TextView pressedFace = glass ? null : buttonFace(candidate ? "你好" : "G",style,true);
+        if (pressedFace != null) {
+            pressedFace.setScaleX(1); pressedFace.setScaleY(1);
+            pressedFace.setTranslationX(normal.getTranslationX()); pressedFace.setTranslationY(normal.getTranslationY()); pressedFace.setTranslationZ(0);
+            pressedFace.setAlpha(0); face.addView(pressedFace,new FrameLayout.LayoutParams(-1,-1));
+        }
+        final androidx.interpolator.view.animation.FastOutSlowInInterpolator easing = new androidx.interpolator.view.animation.FastOutSlowInInterpolator();
+        if (popup) {
+            if (!configured(style,"preview")) { text(parent,"当前样式尚未启用按键预览。"); return true; }
+            TextView bubble = popupFace("G",style);
+            int w = inherited(path,"width").isnil()?dp(72):Math.max(1,size(path,"width",64,240));
+            int h = inherited(path,"height").isnil()?dp(54):Math.max(1,size(path,"height",64,240));
+            float bx=bubble.getScaleX(), by=bubble.getScaleY();
+            int duration=animationDuration(path,"animation_duration",100);
+            host.addView(bubble,new FrameLayout.LayoutParams(w,h,android.view.Gravity.CENTER));
+            bubble.setVisibility(View.INVISIBLE); bubble.setTranslationZ(dp(24));
+            face.setOnClickListener(v->{
+                bubble.animate().cancel(); bubble.setVisibility(View.VISIBLE);
+                bubble.setAlpha(0); bubble.setScaleX(.5f); bubble.setScaleY(.5f); bubble.setTranslationY(0);
+                bubble.animate().scaleX(bx).scaleY(by).translationY(-h*by*1.01f).alpha(1)
+                    .setDuration(duration).setInterpolator(easing).setUpdateListener(a->bubble.invalidate()).start();
+            });
+        } else {
+            int transformPress=animationDuration(style,"press_animation_duration",50);
+            int transformRelease=animationDuration(style,"release_animation_duration",50);
+            face.setOnClickListener(v->{
+                boolean active=!face.isSelected(); face.setSelected(active);
+                int duration=active?transformPress:transformRelease;
+                if(face instanceof LiquidGlassFrameLayout) {
+                    // 复用实际玻璃渲染器及其按压、回弹动画。
+                    ((LiquidGlassFrameLayout)face).setGlassPressed(active);
+                }
+                face.animate().scaleX(active?sx:1).scaleY(active?sy:1).translationX(active?tx:0)
+                    .translationY(active?ty:0).translationZ(active?tz:0).setDuration(duration).setInterpolator(easing).start();
+                normal.setTextColor(active?pressedColor:normalColor);
+                if(pressedFace!=null)pressedFace.animate().alpha(active?1:0).setDuration(duration).setInterpolator(easing).start();
+            });
+            text(parent,"按下 "+press+" ms / 松开 "+release+" ms"+(glass?"（玻璃曲面）":""));
+        }
+        return true;
+    }
+    private int animationDuration(String style,String field,int fallback) {
+        return com.osfans.trime.theme.Style.normalizeAnimationDuration(metric(style,field,fallback),fallback);
+    }
+    private void previewFocused(LinearLayout l){if(animationSample(l))return;if(inGroup(previewPath,"symbol.tool_bar")||inGroup(previewPath,"clipboard.tool_bar")){if(buttonFocus(l,previewPath))return;styleButtonPreview(l,previewPath.startsWith("symbol")?"symbol.tool_bar.keys":"clipboard.tool_bar.keys");return;}String popup=previewStyle(previewPath);if(popup!=null){popupSample(l,popup,popup.equals("space")?"空格":"G");return;}if(inGroup(previewPath,"toolbar")){if(previewPath.startsWith("toolbar.key.")||previewPath.startsWith("toolbar.hide.")){if(buttonFocus(l,previewPath))return;}toolbarSample(l);return;}if(inGroup(previewPath,"candidate")&&!inGroup(previewPath,"candidate.expanded")){if(previewPath.startsWith("candidate.key.")&&buttonFocus(l,previewPath))return;candidateBarSample(l);return;}if(previewPath.startsWith("key.glass_")||previewPath.equals("key.liquid_glass")){keyboardSample(l,"key",false);return;}if(buttonFocus(l,previewPath))return;if(inGroup(previewPath,"symbol")||inGroup(previewPath,"clipboard")){extraPanelSample(l,inGroup(previewPath,"symbol")?"symbol":"clipboard");return;}if(inGroup(previewPath,"candidate.expanded")){expandedCandidateSample(l);return;}if(inGroup(previewPath,"composition")){compositionSample(l);return;}if(inGroup(previewPath,"preedit")){LinearLayout pre=new LinearLayout(this);l.addView(pre);sample(pre,"ni hao","preedit");return;}if(hintFocus(l,previewPath))return;String focus=previewPath;int dot=focus.lastIndexOf('.');if(dot>=0)focus=focus.substring(0,dot);while(focus.contains(".")&&(focus.endsWith(".padding")||focus.endsWith(".margins")||!value(palette,focus).istable()))focus=focus.substring(0,focus.lastIndexOf('.'));if(focus.equals("keyboard")||focus.equals("height")||focus.equals("background")||focus.equals("shared_background")||focus.equals("shared_background_image")){previewSample(l);return;}text(l,"实时预览 · "+propertyTitle(focus));LinearLayout row=new LinearLayout(this);l.addView(row);sample(row,"示例 Aa",focus);sample(row,"按下",focus+".pressed");}
     private void previewSample(LinearLayout l){previewKeyboardOverview(l);previewGroupDetail(l);}
     // CandidateView and ToolbarView occupy the same slot at runtime. This sample
     // deliberately renders only CandidateView, never Composition or inline preedit.

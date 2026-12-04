@@ -1112,7 +1112,7 @@ public class RootInputView extends FrameLayout {
                 Function.saveString(getContext(), "select_schema_id", id);
                 String soft_cursor_key = "soft_cursor";
                 Rime.setRimeOption(soft_cursor_key, true); //軟光標
-                setTheme(Config.getTheme());
+                mService.reloadTheme();
                 //mInputView.setKeyboard(id);
                 //mCandidateView.setSchema(id);
             }
@@ -1146,7 +1146,7 @@ public class RootInputView extends FrameLayout {
             @Override
             public void run() {
                 if (!isActive()) return;
-                setTheme(Config.getTheme());
+                mService.reloadTheme();
             }
         });
     }
@@ -1158,7 +1158,7 @@ public class RootInputView extends FrameLayout {
             @Override
             public void run() {
                 if (!isActive()) return;
-                setTheme(Config.getTheme());
+                mService.reloadTheme();
             }
         });
     }

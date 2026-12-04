@@ -9,12 +9,10 @@ import android.app.AlertDialog;
 import android.content.Context;
 import android.os.IBinder;
 import android.text.TextUtils;
-import android.view.Window;
-import android.view.WindowManager;
 
 import com.osfans.trime.BuildConfig;
 import com.osfans.trime.Config;
-import com.osfans.trime.TrimeService;
+import com.osfans.trime.KeyboardState;
 import com.osfans.trime.core.Rime;
 import com.osfans.trime.theme.ThemeManager;
 
@@ -34,7 +32,12 @@ import java.util.List;
 
 public class KeyboardDialog implements ResourceFinder {
     private final AlertDialog mDialog;
-    private IBinder mWindowToken;
+    private final KeyboardState mState;
+    private final String mSchema;
+
+    private File getKeyboardDir() {
+        return new File(Config.getThemeDir(Config.getTheme(mState)), "keyboards");
+    }
 
     @Override
     public InputStream findResource(String name) {
@@ -48,7 +51,7 @@ public class KeyboardDialog implements ResourceFinder {
                 e.printStackTrace();
         }
         try {
-            return new FileInputStream(new File(Config.getKeyboardDir(), name));
+            return new FileInputStream(new File(getKeyboardDir(), name));
         } catch (Exception e) {
             if (BuildConfig.DEBUG)
                 e.printStackTrace();
@@ -62,7 +65,7 @@ public class KeyboardDialog implements ResourceFinder {
             return null;
         if (filename.startsWith("/"))
             return filename;
-        return new File(Config.getKeyboardDir(), filename).getAbsolutePath();
+        return new File(getKeyboardDir(), filename).getAbsolutePath();
     }
 
     /**
@@ -79,20 +82,27 @@ public class KeyboardDialog implements ResourceFinder {
     }
 
     public KeyboardDialog(Context context) {
+        this(context, Config.getKeyboardState());
+    }
+
+    public KeyboardDialog(Context context, KeyboardState state) {
+        this(context, state, null);
+    }
+
+    public KeyboardDialog(Context context, KeyboardState state, Runnable onSaved) {
+        mState = state;
+        mSchema = Rime.getCurrentRimeSchema();
         AlertDialog.Builder builder =
                 new AlertDialog.Builder(context, ThemeManager.getDialogTheme())
-                        .setTitle("选择默认键盘")
-                        //setPositiveButton(
-                        //       "主题",
-                        //       (dialog, id) -> new ThemeDialog(context).show(mWindowToken))
+                        .setTitle("选择默认键盘 · " + state.label)
                         .setNegativeButton(android.R.string.cancel, null);
 
-        if (Rime.getCurrentRimeSchema().equals(".default")) {
+        if (mSchema == null || mSchema.isEmpty() || mSchema.equals(".default")) {
             builder.setMessage("请先正确配置");
         } else {
             // 1. 获取当前选中的 ID 和所有样式文件夹名
-            String currentKeyboardId = Config.getKeyboard();
-            String[] rawKeyboardIds = Config.getKeyboards();
+            String currentKeyboardId = Config.getKeyboard(mSchema, state);
+            String[] rawKeyboardIds = Config.getKeyboards(state);
 
             // 2. 准备 Lua 环境
             Globals luaGlobals = JsePlatform.standardGlobals();
@@ -126,33 +136,32 @@ public class KeyboardDialog implements ResourceFinder {
                 }
             });
             KeyboardItems.add(0,new KeyboardItem("","自动匹配"));
+            if (state.fallback() != null) {
+                KeyboardItems.add(0, new KeyboardItem(null, "继承" + state.fallback().label + "键盘"));
+            }
             // 5. 拆分排序后的数据供 Dialog 使用
             int size = KeyboardItems.size();
             String[] sortedNames = new String[size];
             String[] sortedIds = new String[size];
-            int currentSelectedIndex = 0;
+            int currentSelectedIndex = -1;
+            boolean inherited = state.fallback() != null && !Config.hasKeyboardOverride(mSchema, state);
 
             for (int i = 0; i < size; i++) {
                 KeyboardItem item = KeyboardItems.get(i);
                 sortedNames[i] = item.displayName;
                 sortedIds[i] = item.id;
                 // 重新匹配当前选中的索引位置
-                if (item.id.equals(currentKeyboardId)) {
+                if (item.id == null ? inherited : !inherited && item.id.equals(currentKeyboardId)) {
                     currentSelectedIndex = i;
                 }
             }
 
-            builder.setSingleChoiceItems(
-                    sortedNames,
-                    currentSelectedIndex,
-                    (dialog, index) -> {
-                        dialog.dismiss();
+            AppearanceDialogSupport.choices(builder, sortedNames, currentSelectedIndex,
+                    index -> {
                         String selectedId = sortedIds[index];
-                        Config.setKeyboard(selectedId);
-                        TrimeService trime = TrimeService.getInstance();
-                        if (trime != null) {
-                            trime.setKeyboard(selectedId);
-                        }
+                        if (selectedId == null) Config.clearKeyboard(mSchema, mState);
+                        else Config.setKeyboard(mSchema, selectedId, mState);
+                        AppearanceDialogSupport.refreshKeyboard(onSaved);
                     });
         }
         mDialog = builder.create();
@@ -168,7 +177,7 @@ public class KeyboardDialog implements ResourceFinder {
         env.setmetatable(mt);
 
         try {
-            String path = Config.getKeyboardPath(keyboardId);
+            String path = Config.getKeyboardPath(keyboardId, mState);
             LuaValue chunk = globals.loadfilex(path, env);
             if (chunk.isfunction()) {
                 chunk.call();
@@ -187,26 +196,11 @@ public class KeyboardDialog implements ResourceFinder {
     }
 
     public void show() {
-        if (mDialog == null) return;
-        mDialog.show();
+        show(null);
     }
 
     public void show(IBinder token) {
-        if (mDialog == null) return;
-        mWindowToken = token;
-        if (mWindowToken == null) {
-            show();
-            return;
-        }
-        Window win = mDialog.getWindow();
-        if (win != null) {
-            WindowManager.LayoutParams attr = win.getAttributes();
-            attr.type = WindowManager.LayoutParams.TYPE_APPLICATION_ATTACHED_DIALOG;
-            win.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);
-            attr.token = token;
-            win.setAttributes(attr);
-        }
-        mDialog.show();
+        AppearanceDialogSupport.show(mDialog, token);
     }
 }
 

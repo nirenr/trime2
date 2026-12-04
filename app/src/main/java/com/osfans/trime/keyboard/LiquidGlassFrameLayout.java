@@ -80,6 +80,7 @@ public class LiquidGlassFrameLayout extends FrameLayout {
     private float wavePhase = 1f;
     private float pressure, touchX = .5f, touchY = .5f;
     private ValueAnimator animator;
+    private int pressDuration = 120, releaseDuration = 340;
     private boolean pressed, shaderFailed, backdropPanel;
     private boolean highlightOnly;
     // 栏底板可仅作为背景采样容器，不执行整栏折射。
@@ -124,6 +125,8 @@ public class LiquidGlassFrameLayout extends FrameLayout {
         // 静止玻璃的内缩距离；与布局 margins 分开，便于控制键间距。
         restInsetDp = clamp(style.getFloat("glass_rest_inset", 2.5f), 0, 6);
         panelEffect = style.get("glass_panel_effect").optboolean(true);
+        pressDuration = style.getAnimationDuration("press_animation_duration", 120);
+        releaseDuration = style.getAnimationDuration("release_animation_duration", 340);
     }
 
     private static float clamp(float v, float min, float max) {
@@ -175,8 +178,17 @@ public class LiquidGlassFrameLayout extends FrameLayout {
         if (pressed == value) return;
         pressed = value;
         if (animator != null) animator.cancel();
+        int duration = value ? pressDuration : releaseDuration;
+        // 关闭动画时直接更新曲面，避免零时长造成波纹相位除零。
+        if (duration == 0) {
+            animator = null;
+            pressure = value ? 1f : 0f;
+            wavePhase = 1f;
+            invalidate();
+            return;
+        }
         animator = ValueAnimator.ofFloat(pressure, value ? 1f : 0f);
-        animator.setDuration(value ? 120 : 340);
+        animator.setDuration(duration);
         animator.setInterpolator(value ? new DecelerateInterpolator(1.5f)
                 : new OvershootInterpolator(0.65f));
         animator.addUpdateListener(a -> {
@@ -199,7 +211,9 @@ public class LiquidGlassFrameLayout extends FrameLayout {
 
     @Override protected void onAttachedToWindow() {
         super.onAttachedToWindow();
+        shaderFailed = false;
         observedRoot = observeRoot(this);
+        invalidate();
     }
 
     private static WeakReference<View> observeRoot(View view) {
@@ -284,21 +298,31 @@ public class LiquidGlassFrameLayout extends FrameLayout {
                 Backdrop old = BACKDROPS.get(panel);
                 if (old == null) continue;
                 Drawable source = old.source.get();
+                if (source == null) continue;
+                // 静态图片异步解码、GIF 首帧就绪都可能发生在第一次绘制之后。
+                // 即使尚未进入动态模式，也要让占位快照失效。
+                boolean contentChanged = old.contentVersion != contentVersion(source)
+                        || old.ready != frameReady(source);
                 GlassFrameSource animated = frameSource(source);
-                if (animated == null) continue;
-                if (!animated.hasDynamicGlassFrames()) continue;
-                DynamicSettings settings = PANEL_SETTINGS.get(panel);
-                if (old.dynamic && old.version > 0 && settings != null && !settings.enabled) continue;
-                int fps = settings == null ? 30 : settings.fps;
-                // 旧设备降低纹理更新负担，按压动画仍由原动画驱动。
-                if (Build.VERSION.SDK_INT < 33) fps = Math.min(fps, 15);
-                long interval = 1_000_000_000L / fps;
-                if (old.dynamic && (old.version == animated.getGlassFrameVersion()
-                        || now - old.updatedAt < interval)) continue;
+                if (!contentChanged) {
+                    if (!old.ready || animated == null || !animated.hasDynamicGlassFrames()) continue;
+                    DynamicSettings settings = PANEL_SETTINGS.get(panel);
+                    if (old.dynamic && old.version > 0 && settings != null && !settings.enabled) continue;
+                    int fps = settings == null ? 30 : settings.fps;
+                    // 旧设备降低纹理更新负担，按压动画仍由原动画驱动。
+                    if (Build.VERSION.SDK_INT < 33) fps = Math.min(fps, 15);
+                    long interval = 1_000_000_000L / fps;
+                    if (old.dynamic && (old.version == animated.getGlassFrameVersion()
+                            || now - old.updatedAt < interval)) continue;
+                }
                 try {
                     Backdrop next = createBackdrop(panel, source, now);
                     if (next != null) {
                         BACKDROPS.put(panel, next);
+                        if (old.ready != next.ready) {
+                            Log.d(TAG, "背景纹理" + (next.ready ? "已就绪" : "等待加载")
+                                    + ": " + panel.getClass().getSimpleName());
+                        }
                         changed = true;
                     }
                 } catch (RuntimeException e) {
@@ -314,10 +338,28 @@ public class LiquidGlassFrameLayout extends FrameLayout {
         if (source == null || panel.getWidth() <= 0 || panel.getHeight() <= 0) return null;
         Backdrop cached = BACKDROPS.get(panel);
         if (cached != null && cached.source.get() == source && cached.width == panel.getWidth()
-                && cached.height == panel.getHeight()) return cached;
+                && cached.height == panel.getHeight()
+                && cached.contentVersion == contentVersion(source)
+                && cached.ready == frameReady(source)) return cached.ready ? cached : null;
         Backdrop result = createBackdrop(panel, source, android.os.SystemClock.elapsedRealtimeNanos());
-        if (result != null) BACKDROPS.put(panel, result);
-        return result;
+        if (result != null) {
+            BACKDROPS.put(panel, result);
+            if (!result.ready && (cached == null || cached.ready))
+                Log.d(TAG, "等待背景纹理加载: " + panel.getClass().getSimpleName());
+            else if (result.ready && cached != null && !cached.ready)
+                Log.d(TAG, "背景纹理已就绪: " + panel.getClass().getSimpleName());
+        }
+        return result != null && result.ready ? result : null;
+    }
+
+    private static boolean frameReady(Drawable source) {
+        return !(source instanceof LuaBitmapDrawable)
+                || ((LuaBitmapDrawable) source).isGlassFrameReady();
+    }
+
+    private static long contentVersion(Drawable source) {
+        return source instanceof LuaBitmapDrawable
+                ? ((LuaBitmapDrawable) source).getGlassContentVersion() : 0;
     }
 
     private static GlassFrameSource frameSource(Drawable source) {
@@ -337,6 +379,10 @@ public class LiquidGlassFrameLayout extends FrameLayout {
         if (w <= 0 || h <= 0) return null;
         GlassFrameSource animated = frameSource(source);
         boolean dynamic = animated != null && animated.hasDynamicGlassFrames();
+        long revision = contentVersion(source);
+        // 记录待加载状态以便帧监听器发现真实资源就绪；不创建无效 Bitmap。
+        if (!frameReady(source))
+            return new Backdrop(source, null, null, w, h, dynamic, 0, now, revision, false);
         // 动态帧默认 75% 分辨率；静态纹理保持原有尺寸和采样方式。
         DynamicSettings settings = PANEL_SETTINGS.get(panel);
         float scale = settings == null ? .75f : settings.scale;
@@ -350,7 +396,7 @@ public class LiquidGlassFrameLayout extends FrameLayout {
             if (old.width() != w || old.height() != h) source.setBounds(0, 0, w, h);
             Canvas snapshot = new Canvas(bitmap);
             snapshot.scale((float) bw / w, (float) bh / h);
-            if (dynamic) animated.drawGlassFrame(snapshot);
+            if (animated != null) animated.drawGlassFrame(snapshot);
             else source.draw(snapshot);
         } finally {
             if (!source.getBounds().equals(old)) source.setBounds(old);
@@ -363,17 +409,17 @@ public class LiquidGlassFrameLayout extends FrameLayout {
         Bitmap soft = Build.VERSION.SDK_INT < 33 ? small : Bitmap.createScaledBitmap(small, bw, bh, true);
         // 不回收旧帧：RenderThread 可能仍持有旧纹理，交由 GC 安全释放。
         return new Backdrop(source, bitmap, soft, w, h, dynamic,
-                dynamic ? animated.getGlassFrameVersion() : 0, now);
+                dynamic ? animated.getGlassFrameVersion() : 0, now, revision, true);
     }
 
     private static final class Backdrop {
         final WeakReference<Drawable> source;
         final Bitmap bitmap, soft;
         final int width, height;
-        final boolean dynamic;
-        final long version, updatedAt;
+        final boolean dynamic, ready;
+        final long version, updatedAt, contentVersion;
         Backdrop(Drawable source, Bitmap bitmap, Bitmap soft, int width, int height,
-                 boolean dynamic, long version, long updatedAt) {
+                 boolean dynamic, long version, long updatedAt, long contentVersion, boolean ready) {
             this.source = new WeakReference<>(source);
             this.bitmap = bitmap;
             this.soft = soft;
@@ -382,6 +428,8 @@ public class LiquidGlassFrameLayout extends FrameLayout {
             this.dynamic = dynamic;
             this.version = version;
             this.updatedAt = updatedAt;
+            this.contentVersion = contentVersion;
+            this.ready = ready;
         }
     }
 
@@ -555,7 +603,10 @@ public class LiquidGlassFrameLayout extends FrameLayout {
         }
 
         @Override protected void onAttachedToWindow() {
-            super.onAttachedToWindow();previewRoot = observeRoot(this);
+            super.onAttachedToWindow();
+            failed = false;
+            previewRoot = observeRoot(this);
+            invalidate();
         }
 
         @Override protected void onDetachedFromWindow() {

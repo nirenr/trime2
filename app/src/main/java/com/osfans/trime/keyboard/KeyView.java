@@ -259,7 +259,7 @@ public class KeyView extends FrameLayout implements View.OnClickListener {
                     .alpha(1.0f)
                     .scaleX(mMaskStyle.getScaleX())
                     .scaleY(mMaskStyle.getScaleY())
-                    .setDuration(100)
+                    .setDuration(mKeyStyle.getAnimationDuration("press_animation_duration", 100))
                     .setInterpolator(FAST_OUT_SLOW_IN)
                     .start();
             // 如果遮罩背景是可播放的动画 (如 Frame Animation)
@@ -271,7 +271,7 @@ public class KeyView extends FrameLayout implements View.OnClickListener {
             // 抬起特效：淡出并隐藏
             mMaskView.animate()
                     .alpha(0f)
-                    .setDuration(150)
+                    .setDuration(mKeyStyle.getAnimationDuration("release_animation_duration", 150))
                     .withEndAction(new Runnable() {
                         @Override
                         public void run() {
@@ -304,6 +304,8 @@ public class KeyView extends FrameLayout implements View.OnClickListener {
     }
 
     private void applyStateAnimation(boolean isPressed) {
+        int duration = mKeyStyle.getAnimationDuration(
+                isPressed ? "press_animation_duration" : "release_animation_duration", 50);
 
         // 1. 缩放与位移动画 (ViewPropertyAnimator 自动管理)
         float scaleX = isPressed ? mPressedStyle.getScaleX() : 1.0f;
@@ -318,7 +320,7 @@ public class KeyView extends FrameLayout implements View.OnClickListener {
                 .translationZ(translationZ)
                 .translationY(translationY)
                 .translationX(translationX)
-                .setDuration(50)
+                .setDuration(duration)
                 .setInterpolator(FAST_OUT_SLOW_IN)
                 .start();
 
@@ -326,9 +328,9 @@ public class KeyView extends FrameLayout implements View.OnClickListener {
         // 2. 背景过渡动画
         if (transition != null) {
             if (isPressed) {
-                transition.startTransition(50);
+                transition.startTransition(duration);
             } else {
-                transition.reverseTransition(50);
+                transition.reverseTransition(duration);
             }
         } else {
             Drawable bg = keyRoot.getBackground();
@@ -434,7 +436,7 @@ public class KeyView extends FrameLayout implements View.OnClickListener {
                 .translationZ(1)
                 .translationY(-previewStyle.getHeight(getHeight()) * previewStyle.getScaleY() * 1.01f)
                 .translationX(0)
-                .setDuration(100)
+                .setDuration(previewStyle.getAnimationDuration("animation_duration", 100))
                 .alpha(1.f)
                 .setInterpolator(FAST_OUT_SLOW_IN)
                 //.setListener(mAnimatorListener)

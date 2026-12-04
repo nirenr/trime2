@@ -201,6 +201,16 @@ public class Style {
         return getColor("background", def);
     }
 
+    /** 动画时长为毫秒，不进行 dp 换算；0 表示立即完成。 */
+    public int getAnimationDuration(String key, int def) {
+        return normalizeAnimationDuration(get(key).optdouble(def), def);
+    }
+
+    public static int normalizeAnimationDuration(double value, int def) {
+        if (Double.isNaN(value) || Double.isInfinite(value)) return def;
+        return (int) Math.round(Math.max(0, Math.min(2000, value)));
+    }
+
     public float getFloat(String key, float def) {
         return (float) mTable.get(key).optdouble(def);
     }

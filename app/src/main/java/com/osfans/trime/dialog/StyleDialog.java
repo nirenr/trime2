@@ -7,14 +7,10 @@ package com.osfans.trime.dialog;
 
 import android.app.AlertDialog;
 import android.content.Context;
-import android.content.DialogInterface;
 import android.os.IBinder;
-import android.view.Window;
-import android.view.WindowManager;
 
 import com.osfans.trime.Config;
-import com.osfans.trime.TrimeService;
-import com.osfans.trime.core.Rime;
+import com.osfans.trime.KeyboardState;
 import com.osfans.trime.theme.ThemeManager;
 
 import org.luaj.Globals;
@@ -23,14 +19,13 @@ import org.luaj.LuaValue;
 import org.luaj.lib.jse.JsePlatform;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 
 public class StyleDialog {
     private final AlertDialog mDialog;
-    private IBinder mWindowToken;
+    private final KeyboardState mState;
 
     /**
      * 内部辅助类：用于绑定样式ID和解析出的显示名称
@@ -46,24 +41,30 @@ public class StyleDialog {
     }
 
     public StyleDialog(Context context) {
+        this(context, Config.getKeyboardState());
+    }
+
+    public StyleDialog(Context context, KeyboardState state) {
+        this(context, state, null);
+    }
+
+    public StyleDialog(Context context, KeyboardState state, Runnable onSaved) {
+        mState = state;
         AlertDialog.Builder builder =
                 new AlertDialog.Builder(context, ThemeManager.getDialogTheme())
-                        .setTitle("选择样式")
-                        .setPositiveButton(
-                                "主题",
-                                (dialog, id) -> new ThemeDialog(context).show(mWindowToken))
+                        .setTitle("选择样式 · " + state.label)
                         .setNegativeButton(android.R.string.cancel, null);
 
-        if (Rime.getCurrentRimeSchema().equals(".default")) {
-            builder.setMessage("请先正确配置");
+        if (Config.getStyles(state).length == 0) {
+            builder.setMessage("当前主题暂无样式，请先导入或部署样式。");
         } else {
             // 1. 获取当前选中的 ID 和所有样式文件夹名
-            String currentStyleId = Config.getStyle();
-            String[] rawStyleIds = Config.getStyles();
+            String currentStyleId = Config.getStyle(state);
+            String[] rawStyleIds = Config.getStyles(state);
 
             // 2. 准备 Lua 环境
             Globals luaGlobals = JsePlatform.standardGlobals();
-            luaGlobals.finder = ThemeManager.getFinder();
+            luaGlobals.finder = AppearanceDialogSupport.finder(Config.getTheme(state));
 
             // 3. 遍历并解析每个样式的显示名称
             List<StyleItem> styleItems = new ArrayList<>();
@@ -90,33 +91,31 @@ public class StyleDialog {
                 }
             });
 
+            styleItems.add(0, new StyleItem(null, "使用继承或主题默认样式"));
+
             // 5. 拆分排序后的数据供 Dialog 使用
             int size = styleItems.size();
             String[] sortedNames = new String[size];
             String[] sortedIds = new String[size];
-            int currentSelectedIndex = 0;
+            int currentSelectedIndex = -1;
+            boolean inherited = !Config.hasStyleOverride(state);
 
             for (int i = 0; i < size; i++) {
                 StyleItem item = styleItems.get(i);
                 sortedNames[i] = item.displayName;
                 sortedIds[i] = item.id;
                 // 重新匹配当前选中的索引位置
-                if (item.id.equals(currentStyleId)) {
+                if (item.id == null ? inherited : !inherited && item.id.equals(currentStyleId)) {
                     currentSelectedIndex = i;
                 }
             }
 
-            builder.setSingleChoiceItems(
-                    sortedNames,
-                    currentSelectedIndex,
-                    (dialog, index) -> {
-                        dialog.dismiss();
+            AppearanceDialogSupport.choices(builder, sortedNames, currentSelectedIndex,
+                    index -> {
                         String selectedId = sortedIds[index];
-                        Config.setStyle(selectedId);
-                        TrimeService trime = TrimeService.getInstance();
-                        if (trime != null) {
-                            trime.setStyle(selectedId);
-                        }
+                        if (selectedId == null) Config.clearStyle(mState);
+                        else Config.setStyle(selectedId, mState);
+                        AppearanceDialogSupport.refreshKeyboard(onSaved);
                     });
         }
         mDialog = builder.create();
@@ -132,7 +131,8 @@ public class StyleDialog {
         env.setmetatable(mt);
 
         try {
-            String path = Config.getStylePath(styleId, "main.lua");
+            String path = new java.io.File(Config.getThemeDir(Config.getTheme(mState)),
+                    "styles/" + styleId + "/main.lua").getAbsolutePath();
             LuaValue chunk = globals.loadfilex(path, env);
             if (chunk.isfunction()) {
                 chunk.call();
@@ -149,25 +149,10 @@ public class StyleDialog {
     }
 
     public void show() {
-        if (mDialog == null) return;
-        mDialog.show();
+        show(null);
     }
 
     public void show(IBinder token) {
-        if (mDialog == null) return;
-        mWindowToken = token;
-        if (mWindowToken == null) {
-            show();
-            return;
-        }
-        Window win = mDialog.getWindow();
-        if (win != null) {
-            WindowManager.LayoutParams attr = win.getAttributes();
-            attr.type = WindowManager.LayoutParams.TYPE_APPLICATION_ATTACHED_DIALOG;
-            win.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);
-            attr.token = token;
-            win.setAttributes(attr);
-        }
-        mDialog.show();
+        AppearanceDialogSupport.show(mDialog, token);
     }
 }

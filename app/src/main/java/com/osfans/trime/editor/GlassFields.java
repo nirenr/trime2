@@ -14,8 +14,12 @@ final class GlassFields {
     }
     static final Map<String,Field> MATERIAL=new LinkedHashMap<>();
     static final Map<String,Field> PERFORMANCE=new LinkedHashMap<>();
+    static final Map<String,Field> ANIMATION=new LinkedHashMap<>();
     static final Map<String,String> FLAGS=new LinkedHashMap<>();
     static {
+        ANIMATION.put("press_animation_duration",new Field("按下动画时长（ms）",50,0,2000,1));
+        ANIMATION.put("release_animation_duration",new Field("松开动画时长（ms）",50,0,2000,1));
+        ANIMATION.put("animation_duration",new Field("预览弹出动画时长（ms）",100,0,2000,1));
         MATERIAL.put("glass_refraction",new Field("折射强度（dp）",12,0,64,.5));
         MATERIAL.put("glass_bevel",new Field("曲面宽度（dp）",6,1,24,.5));
         MATERIAL.put("glass_thickness",new Field("玻璃厚度（dp）",8,0,32,.5));
@@ -35,13 +39,14 @@ final class GlassFields {
         FLAGS.put("glass_item","候选词玻璃材质");
         FLAGS.put("glass_panel_styles","独立扩展面板样式");
     }
-    static Field field(String name){Field f=MATERIAL.get(name);return f==null?PERFORMANCE.get(name):f;}
+    static Field field(String name){Field f=MATERIAL.get(name);return f==null?(PERFORMANCE.containsKey(name)?PERFORMANCE.get(name):ANIMATION.get(name)):f;}
     static String title(String name){Field f=field(name);return f==null?FLAGS.get(name):f.title;}
     static boolean previewMaterial(String name){return MATERIAL.containsKey(name)&&!name.equals("glass_press_depth")&&!name.equals("glass_rest_inset");}
     static Style style(PaletteResolver resolver,String path){
         LuaTable table=new LuaTable();
         for(String name:MATERIAL.keySet())copy(resolver,path,table,name);
         for(String name:PERFORMANCE.keySet())copy(resolver,path,table,name);
+        for(String name:ANIMATION.keySet())copy(resolver,path,table,name);
         for(String name:FLAGS.keySet())if(!name.equals("glass_item"))copy(resolver,path,table,name);
         copy(resolver,path,table,"corner_radius");return new Style(table);
     }

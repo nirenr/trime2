@@ -7,14 +7,10 @@ package com.osfans.trime.dialog;
 
 import android.app.AlertDialog;
 import android.content.Context;
-import android.content.DialogInterface;
 import android.os.IBinder;
-import android.view.Window;
-import android.view.WindowManager;
 
 import com.osfans.trime.Config;
-import com.osfans.trime.TrimeService;
-import com.osfans.trime.core.Rime;
+import com.osfans.trime.KeyboardState;
 import com.osfans.trime.theme.ThemeManager;
 
 import org.luaj.Globals;
@@ -23,15 +19,13 @@ import org.luaj.LuaValue;
 import org.luaj.lib.jse.JsePlatform;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 
 public class ThemeDialog {
     private AlertDialog mDialog; // 原 mDig
-    private boolean mNeedUpdateRimeOption;
-    private IBinder mWindowToken; // 原 mToken
+    private final KeyboardState mState;
 
     /**
      * 内部类：用于绑定主题 ID 和 Lua 中定义的显示名称
@@ -47,22 +41,25 @@ public class ThemeDialog {
     }
 
     public ThemeDialog(Context context) {
+        this(context, Config.getKeyboardState());
+    }
+
+    public ThemeDialog(Context context, KeyboardState state) {
+        this(context, state, null);
+    }
+
+    public ThemeDialog(Context context, KeyboardState state, Runnable onSaved) {
+        mState = state;
         AlertDialog.Builder builder =
                 new AlertDialog.Builder(context, ThemeManager.getDialogTheme())
-                        .setTitle("选择主题")
-                        .setPositiveButton(
-                                "样式",
-                                (dialog, id) -> {
-                                    dialog.dismiss();
-                                    new StyleDialog(context).show(mWindowToken);
-                                })
+                        .setTitle("选择主题 · " + state.label)
                         .setNegativeButton(android.R.string.cancel, null);
 
-        if (Rime.getCurrentRimeSchema().equals(".default")) {
-            builder.setMessage("请先正确配置");
+        if (Config.getThemes().length == 0) {
+            builder.setMessage("暂无主题，请先导入或部署主题。");
         } else {
             // 1. 获取当前选中的主题 ID 和所有文件夹名
-            String currentThemeId = Config.getTheme();
+            String currentThemeId = Config.getTheme(state);
             String[] rawThemeIds = Config.getThemes();
 
             // 2. 初始化 Lua 环境
@@ -93,34 +90,33 @@ public class ThemeDialog {
                 }
             });
 
+            if (state.fallback() != null) {
+                themeItems.add(0, new ThemeItem(null, "继承" + state.fallback().label + "主题"));
+            }
+
             // 5. 准备 UI 数组
             int count = themeItems.size();
             String[] displayNames = new String[count];
             String[] sortedIds = new String[count];
-            int currentSelectedIndex = 0;
+            int currentSelectedIndex = -1;
+            boolean inherited = state.fallback() != null && !Config.hasThemeOverride(state);
 
             for (int i = 0; i < count; i++) {
                 ThemeItem item = themeItems.get(i);
                 displayNames[i] = item.displayName;
                 sortedIds[i] = item.id;
                 // 重新定位当前选中的索引
-                if (item.id.equals(currentThemeId)) {
+                if (item.id == null ? inherited : !inherited && item.id.equals(currentThemeId)) {
                     currentSelectedIndex = i;
                 }
             }
 
-            builder.setSingleChoiceItems(
-                    displayNames,
-                    currentSelectedIndex,
-                    (dialog, index) -> {
-                        dialog.dismiss();
+            AppearanceDialogSupport.choices(builder, displayNames, currentSelectedIndex,
+                    index -> {
                         String selectedThemeId = sortedIds[index];
-                        Config.setTheme(selectedThemeId);
-                        mNeedUpdateRimeOption = true;
-                        TrimeService trimeService = TrimeService.getInstance();
-                        if (trimeService != null) {
-                            trimeService.setTheme(selectedThemeId);
-                        }
+                        if (selectedThemeId == null) Config.clearTheme(mState);
+                        else Config.setTheme(selectedThemeId, mState);
+                        AppearanceDialogSupport.refreshKeyboard(onSaved);
                     });
         }
         mDialog = builder.create();
@@ -130,6 +126,7 @@ public class ThemeDialog {
      * 从主题目录下的 main.lua 文件中读取 name 变量
      */
     private String getThemeNameFromLua(Globals globals, String themeId) {
+        globals.finder = AppearanceDialogSupport.finder(themeId);
         LuaTable env = new LuaTable();
         LuaTable mt = new LuaTable();
         mt.set("__index", globals);
@@ -154,31 +151,13 @@ public class ThemeDialog {
     }
 
     public void show() {
-        if (mDialog == null) return;
-        mDialog.show();
+        show(null);
     }
 
     /**
      * 将对话框附着到指定的 IBinder Token（通常由 TrimeService 传入）
      */
     public void show(IBinder token) {
-        if (mDialog == null) return;
-        mWindowToken = token;
-
-        if (mWindowToken == null) {
-            show();
-            return;
-        }
-
-        Window window = mDialog.getWindow();
-        if (window != null) {
-            WindowManager.LayoutParams layoutParams = window.getAttributes();
-            // 确保对话框在输入法窗口层级正确显示
-            layoutParams.type = WindowManager.LayoutParams.TYPE_APPLICATION_ATTACHED_DIALOG;
-            window.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);
-            layoutParams.token = token;
-            window.setAttributes(layoutParams);
-        }
-        mDialog.show();
+        AppearanceDialogSupport.show(mDialog, token);
     }
 }

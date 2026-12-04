@@ -95,6 +95,9 @@ public class PrefLauncher extends Activity {
     private HomeCardView keyboardCard;
     private HomeCardView schemaGroupCard;
     private HomeCardView schemaCard;
+    // The state being edited is independent of the live keyboard's state.
+    private KeyboardState appearanceState = KeyboardState.PORTRAIT;
+    private TextView appearanceStateLabel;
     private boolean imeEnabled;
 
     // 主题、样式、键盘名称与历史方案共用一个文件读取线程。
@@ -172,6 +175,13 @@ public class PrefLauncher extends Activity {
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         super.onCreate(state);
         DataManager.sync();
+        if (state != null) {
+            try {
+                appearanceState = KeyboardState.valueOf(state.getString("home.appearance_state", KeyboardState.PORTRAIT.name()));
+            } catch (IllegalArgumentException ignored) {
+                appearanceState = KeyboardState.PORTRAIT;
+            }
+        }
         buildHome();
         if (state != null) {
             testInput.setText(state.getString("home.test", ""));
@@ -215,6 +225,7 @@ public class PrefLauncher extends Activity {
     @Override
     protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
+        state.putString("home.appearance_state", appearanceState.name());
         if (testInput != null) {
             state.putString("home.test", testInput.getText().toString());
         }
@@ -341,10 +352,10 @@ public class PrefLauncher extends Activity {
     }
 
     private void buildAppearanceCards(boolean narrow, boolean compact) {
-        addSection("外观配置");
-        themeCard = createCard(R.drawable.home_image, appearance.accent, "键盘主题", !narrow && !compact, "", v -> new ThemeDialog(this).show());
-        styleCard = createCard(R.drawable.home_palette, appearance.accent, "配色样式", !narrow && !compact, "", v -> new StyleDialog(this).show());
-        keyboardCard = createCard(R.drawable.home_keyboard, appearance.accent, "默认键盘", !narrow && !compact, "", v -> new KeyboardDialog(this).show());
+        buildAppearanceHeading();
+        themeCard = createCard(R.drawable.home_image, appearance.accent, "键盘主题", !narrow && !compact, "", v -> new ThemeDialog(this, appearanceState, this::refreshStatus).show());
+        styleCard = createCard(R.drawable.home_palette, appearance.accent, "配色样式", !narrow && !compact, "", v -> new StyleDialog(this, appearanceState, this::refreshStatus).show());
+        keyboardCard = createCard(R.drawable.home_keyboard, appearance.accent, "默认键盘", !narrow && !compact, "", v -> new KeyboardDialog(this, appearanceState, this::refreshStatus).show());
         // 窄屏和大字体使用更少的列，防止标签被截断。
         if (narrow) {
             addCardRow(themeCard);
@@ -356,6 +367,47 @@ public class PrefLauncher extends Activity {
         } else {
             addCardRow(themeCard, styleCard, keyboardCard);
         }
+    }
+
+    private void buildAppearanceHeading() {
+        LinearLayout heading = createHorizontalLayout();
+        TextView title = appearance.text("外观配置", 17, appearance.ink, true);
+        heading.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        if (Build.VERSION.SDK_INT >= 28) title.setAccessibilityHeading(true);
+
+        LinearLayout selector = createHorizontalLayout();
+        selector.setPadding(dp(10), 0, dp(8), 0);
+        selector.setMinimumHeight(dp(44));
+        appearanceStateLabel = appearance.text(appearanceState.label, 14, appearance.accent, false);
+        appearanceStateLabel.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        selector.addView(appearanceStateLabel, new LinearLayout.LayoutParams(-2, -2));
+        ImageView arrow = HomeCardView.icon(this, R.drawable.ic_baseline_arrow_drop_down_24, appearance.accent);
+        LinearLayout.LayoutParams arrowParams = new LinearLayout.LayoutParams(dp(20), dp(20));
+        arrowParams.setMarginStart(dp(4));
+        selector.addView(arrow, arrowParams);
+        selector.setContentDescription("设置模式：" + appearanceState.label);
+        appearance.clickable(selector, appearance.surface, 8, appearance.outline, view -> {
+            PopupMenu menu = new PopupMenu(this, view);
+            KeyboardState[] states = KeyboardState.values();
+            for (int i = 0; i < states.length; i++) {
+                menu.getMenu().add(0, i, i, states[i].label)
+                        .setCheckable(true).setChecked(states[i] == appearanceState);
+            }
+            menu.getMenu().setGroupCheckable(0, true, true);
+            menu.setOnMenuItemClickListener(item -> {
+                appearanceState = states[item.getItemId()];
+                appearanceStateLabel.setText(appearanceState.label);
+                selector.setContentDescription("设置模式：" + appearanceState.label);
+                refreshStatus();
+                return true;
+            });
+            menu.show();
+        });
+        heading.addView(selector, new LinearLayout.LayoutParams(-2, -2));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        params.topMargin = dp(18);
+        params.bottomMargin = dp(10);
+        content.addView(heading, params);
     }
 
     private void buildInputCards(boolean narrow) {
@@ -437,8 +489,9 @@ public class PrefLauncher extends Activity {
             return;
         }
         refreshImeStatus();
-        String themeId = Config.getTheme();
-        String styleId = Config.getStyle();
+        String themeId = Config.getTheme(appearanceState);
+        // A missing override is resolved from this theme's Lua default on the name worker.
+        String styleId = Config.getStyle(themeId, appearanceState, null);
         schemaGroupCard.setValue(Config.getGroup());
         // 不调用无参数 Config.getKeyboard()，它会写入默认键盘配置。
         TrimeService service = TrimeService.getInstance();
@@ -463,8 +516,8 @@ public class PrefLauncher extends Activity {
             cancelOfflineSchema();
             schemaCard.setValue(TextUtils.isEmpty(schemaName) || schemaName.trim().isEmpty() ? schemaId : schemaName);
         }
-        String keyboardId = Config.getKeyboard(TextUtils.isEmpty(schemaId) ? ".default" : schemaId);
-        refreshConfigNames(themeId, styleId, keyboardId);
+        String keyboardId = Config.getKeyboard(TextUtils.isEmpty(schemaId) ? ".default" : schemaId, appearanceState);
+        refreshConfigNames(appearanceState, themeId, styleId, keyboardId);
     }
 
     private void refreshImeStatus() {
@@ -512,11 +565,11 @@ public class PrefLauncher extends Activity {
         return globals;
     }
 
-    private void refreshConfigNames(String themeId, String styleId, String keyboardId) {
+    private void refreshConfigNames(KeyboardState state, String themeId, String styleId, String keyboardId) {
         if (destroyed) {
             return;
         }
-        String selection = themeId + "\n" + styleId + "\n" + keyboardId;
+        String selection = state.name() + "\n" + themeId + "\n" + styleId + "\n" + keyboardId;
         boolean same = selection.equals(configNameSelection);
         if (!same) {
             cancelConfigNames();
@@ -525,7 +578,7 @@ public class PrefLauncher extends Activity {
         }
         // 缓存未命中时先显示配置 ID，异步加载后再替换为实际名称。
         applyConfigNames(displayedNames == null
-                ? new HomeConfigNames.Names(themeId, styleId,
+                ? new HomeConfigNames.Names(themeId, TextUtils.isEmpty(styleId) ? "主题默认" : styleId,
                         TextUtils.isEmpty(keyboardId) ? "自动匹配" : keyboardId)
                 : displayedNames);
         if (configNamesLoading) {
@@ -538,7 +591,7 @@ public class PrefLauncher extends Activity {
             try {
                 result = configNames.read(new File(Config.getThemeDir(themeId)), themeId, styleId, keyboardId);
             } catch (Exception e) {
-                result = new HomeConfigNames.Names(themeId, styleId, TextUtils.isEmpty(keyboardId) ? "自动匹配" : keyboardId);
+                result = new HomeConfigNames.Names(themeId, TextUtils.isEmpty(styleId) ? "主题默认" : styleId, TextUtils.isEmpty(keyboardId) ? "自动匹配" : keyboardId);
             }
             final HomeConfigNames.Names names = result;
             runOnUiThread(() -> {
