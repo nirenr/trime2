@@ -2,6 +2,7 @@ package com.osfans.trime.editor;
 
 import org.luaj.LuaValue;
 import org.luaj.LuaTable;
+import com.osfans.trime.keyboard.MenuStyle;
 import java.util.*;
 
 /** Schema for optional runtime style properties, plus arbitrary existing Lua fields. */
@@ -50,6 +51,7 @@ final class PaletteProperties {
         String pressed=p+".pressed";background(pressed);num(pressed,"text_color",0xff000000L);num(pressed,"shadow_color",0);transforms(pressed);
         String preview=p+".preview";background(preview);shadow(preview);num(preview,"text_color",0xff000000L);num(preview,"text_size",18);num(preview,"width height",48);num(preview,"scale_x scale_y",1);bool(preview,"glass_preview",false);glassMaterial(preview,true);num(preview,"animation_duration",100);
         String mask=pressed+".mask";background(mask);num(mask,"width height",48);bool(mask,"show",true);transforms(mask);
+        num(mask,"press_animation_duration",100);num(mask,"release_animation_duration",150);
         hint(p+".hint",false);hint(p+".long_click",false);for(String d:new String[]{"up","down","left","right"})hint(p+".hint."+d,true);
     }
     private PaletteProperties(List<LuaValue> defaults){
@@ -75,11 +77,18 @@ final class PaletteProperties {
         num("composition.key.hint","text_size",12);num("composition.key.hint","text_color",0xff000000L);str("composition.key.hint","font","");num("composition.key.pressed.hint","text_color",0xff000000L);
         str("toolbar.hide","text","▽");str("candidate.key","text","▽");str("candidate.expanded.filter_bar","gravity","left");bool("candidate.expanded.filter_bar","show",true);str("candidate.expanded.tool_bar","gravity","right");bool("toolbar","schema_switches",false);str("preedit","inline","none");str("composition","position","fixed");str("composition","movable","false");num("composition","min_length sticky_lines min_height line_spacing spacing border round_corner",0);num("composition","max_length",5);num("composition","max_entries cloud_max_entries",-1);num("composition","min_width",10);num("composition","max_width",230);num("composition","max_height",400);num("composition","line_spacing_multiplier",1);bool("composition","all_phrases",false);bool("composition","use_cursor",true);
         for(LuaValue builtin:defaults)collectGlobals(builtin);
+        collect("menu",MenuStyle.defaults(new LuaTable()),new IdentityHashMap<LuaValue,Boolean>(),0);
+        glassPerformance("menu");
+        for(String part:new String[]{"key","schema","switch","title"}){
+            String p="menu."+part;bool(p,"liquid_glass glass_highlight_only",false);glassMaterial(p,false);
+            num(p,"press_animation_duration",120);num(p,"release_animation_duration",340);
+        }
     }
     PaletteProperties(LuaValue model,List<LuaValue> defaults){this(model,catalog(defaults));}
     PaletteProperties(LuaValue model,Catalog catalog){
         fields.putAll(catalog.fields);
         collectGlobals(model);
+        collect("menu",MenuStyle.resolve(model),new IdentityHashMap<LuaValue,Boolean>(),0);
         // 未设置时，液体玻璃按键的建议值应体现原有曲面动画时长。
         PaletteResolver resolver = new PaletteResolver(model);
         for (String path : new ArrayList<>(fields.keySet())) {

@@ -71,7 +71,14 @@ final class PaletteResolver {
         Set<LuaValue> seen=Collections.newSetFromMap(new IdentityHashMap<LuaValue,Boolean>());
         while(t.istable()&&seen.add(t)){if(!t.rawget(k).isnil())return t;LuaValue mt=t.getmetatable();if(mt==null||!mt.istable())break;t=mt.rawget(LuaValue.valueOf("__index"));}return LuaValue.NIL;
     }
-    Result resolve(String p) {int i=p.lastIndexOf('.');return lookup(i<0?"":p.substring(0,i),i<0?p:p.substring(i+1),0);}
+    Result resolve(String p) {
+        if(p.equals("menu")||p.startsWith("menu.")){
+            int i=p.lastIndexOf('.');LuaValue owner=i<0?root:rawPath(p.substring(0,i));
+            LuaValue key=PaletteProperties.luaKey(p.substring(i+1));
+            return new Result(com.osfans.trime.keyboard.MenuStyle.value(root,p),owner.istable()&&!owner.rawget(key).isnil()?owner:LuaValue.NIL);
+        }
+        int i=p.lastIndexOf('.');return lookup(i<0?"":p.substring(0,i),i<0?p:p.substring(i+1),0);
+    }
     // Nested padding/margins are independent Style tables, not per-edge merges.
     LuaValue value(String p) {return resolve(p).value;}
     boolean hasRaw(String style,String field) {
@@ -143,6 +150,6 @@ final class PaletteResolver {
     AliasIndex aliasIndex(){AliasIndex index=new AliasIndex(root);return index.dynamic?null:index;}
     private String join(List<String> paths){StringBuilder b=new StringBuilder();for(String p:paths){if(b.length()>0)b.append(" / ");b.append(p);}return b.toString();}
     String origin(String p) {Result r=resolve(p);return origin(p,r,paths(r.owner));}
-    String origin(String p,Result r,List<String> aliases) {if(r.value.isnil())return "未设置 · 建议值（非实际默认值）";int i=p.lastIndexOf('.');String parent=i<0?"":p.substring(0,i),field=i<0?p:p.substring(i+1);if(r.owner==rawPath(parent)){return aliases.size()>1?"共享引用 · "+join(aliases):"当前独立定义";}return aliases.isEmpty()?"继承 / 动态值":"继承自 "+aliases.get(0)+"."+field;}
+    String origin(String p,Result r,List<String> aliases) {if(p.startsWith("menu.")&&!r.value.isnil()&&r.owner.isnil())return "内置菜单默认值 / 继承值";if(r.value.isnil())return "未设置 · 建议值（非实际默认值）";int i=p.lastIndexOf('.');String parent=i<0?"":p.substring(0,i),field=i<0?p:p.substring(i+1);if(r.owner==rawPath(parent)){return aliases.size()>1?"共享引用 · "+join(aliases):"当前独立定义";}return aliases.isEmpty()?"继承 / 动态值":"继承自 "+aliases.get(0)+"."+field;}
     String sourcePath(String p) {Result r=resolve(p);List<String> aliases=paths(r.owner);int i=p.lastIndexOf('.');return aliases.isEmpty()?null:aliases.get(0)+"."+p.substring(i+1);}
 }

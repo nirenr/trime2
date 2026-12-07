@@ -1,0 +1,103 @@
+package com.osfans.trime.editor;
+
+import org.luaj.LuaTable;
+import org.luaj.LuaValue;
+import java.util.*;
+
+/** Menu form data and edits, shared by the visual manager and patch replay tests. */
+final class MenuButtonConfig {
+    static final String[] KINDS={"text","key","script","preset","keep"};
+    static final class Item {
+        final String label,icon,kind,payload,catalogId;
+        Item(String label,String icon,String kind,String payload,String catalogId){this.label=label;this.icon=icon;this.kind=kind;this.payload=payload;this.catalogId=catalogId;}
+    }
+    static final class Choice {
+        final String id,label,icon;
+        final LuaValue event;
+        Choice(String id,String label,String icon,LuaValue event){this.id=id;this.label=label;this.icon=icon;this.event=event;}
+    }
+    static final List<Choice> CATALOG;
+    static {
+        List<Choice> all=new ArrayList<>();
+        all.add(choice("theme","主题","主题","SETTINGS","theme",null,null));
+        all.add(choice("color","配色","配色","SETTINGS","color",null,null));
+        all.add(choice("clipboard","剪贴板","剪贴板","Eisu_toggle",null,"clipboard",null));
+        all.add(choice("phrase","常用语","常用语","Eisu_toggle",null,"phrase",null));
+        all.add(choice("small","单手","单手","Mode_switch",null,null,"small_mode"));
+        all.add(choice("float","悬浮","悬浮","Mode_switch",null,null,"float_mode"));
+        all.add(choice("symbols","符号","符号","Eisu_toggle",null,"symbols",null));
+        all.add(choice("settings","设置","设置","SETTINGS",null,null,null));
+        all.add(choice("voice","语音","语 音","VOICE_ASSIST",null,null,null));
+        all.add(choice("paste","粘贴","粘贴","Control+v",null,null,null));
+        all.add(choice("undo","撤销","撤销","Control+z",null,null,null));
+        LuaTable date=new LuaTable();date.set("label","日期");date.set("command","date");date.set("option","yyyy-MM-dd");all.add(new Choice("date","日期","日期",date));
+        all.add(choice("hide","收起","▽","Escape",null,null,null));
+        CATALOG=Collections.unmodifiableList(all);
+    }
+    private static Choice choice(String id,String label,String icon,String send,String option,String select,String toggle){
+        LuaTable value=new LuaTable();value.set("label",label);value.set("send",send);
+        if(option!=null)value.set("option",option);if(select!=null)value.set("select",select);if(toggle!=null)value.set("toggle",toggle);
+        return new Choice(id,label,icon,value);
+    }
+    static Choice choice(String id){for(Choice c:CATALOG)if(c.id.equals(id))return c;throw new IllegalArgumentException("未知菜单功能");}
+    private static LuaValue event(LuaValue entry,LuaValue presets){
+        LuaValue e=entry.istable()&&!entry.get("click").isnil()?entry.get("click"):entry;
+        if(e.type()==LuaValue.TSTRING&&presets.istable()&&presets.get(e).istable())return presets.get(e);
+        return e;
+    }
+    static List<Item> items(LuaValue list,LuaValue presets){
+        List<Item> out=new ArrayList<>();
+        for(int i=1;i<=list.length();i++){
+            LuaValue entry=list.get(i),action=event(entry,presets),raw=entry.istable()?entry.get("click"):entry;
+            String label=entry.istable()?entry.get("label").optjstring(""):"";
+            if(label.isEmpty()&&action.istable()){
+                label=action.get("label").optjstring("");
+                if(label.isEmpty()&&action.get("states").istable())label=action.get("states").get(1).optjstring("");
+            }
+            if(label.isEmpty())label=raw.type()==LuaValue.TSTRING?raw.tojstring():"按钮 "+i;
+            String image=entry.istable()?entry.get("icon").optjstring(label):label;
+            String kind="keep",payload="",catalog="";
+            if(raw.type()==LuaValue.TSTRING){kind="preset";payload=raw.tojstring();}
+            else if(action.istable()){
+                if(!action.get("commit").isnil()){kind="text";payload=action.get("commit").tojstring();}
+                else if(action.get("command").optjstring("").endsWith(".lua")&&action.get("option").optjstring("").isEmpty()){kind="script";payload=action.get("command").tojstring();}
+                else if(!action.get("send").optjstring("").isEmpty()&&action.get("option").optjstring("").isEmpty()&&action.get("select").optjstring("").isEmpty()&&action.get("toggle").optjstring("").isEmpty()){kind="key";payload=action.get("send").tojstring();}
+            }
+            if(action.istable())for(Choice c:CATALOG)if(matches(action,c.event)){catalog=c.id;break;}
+            out.add(new Item(label,image,kind,payload,catalog));
+        }return Collections.unmodifiableList(out);
+    }
+    private static boolean matches(LuaValue a,LuaValue b){
+        for(String key:new String[]{"send","option","select","toggle","commit","text","command"})if(!a.get(key).optjstring("").equals(b.get(key).optjstring("")))return false;
+        return true;
+    }
+    private static LuaTable copy(LuaValue entry){
+        LuaTable out=new LuaTable();if(entry.istable()){
+            for(LuaValue k:entry.checktable().keys())out.rawset(k,entry.rawget(k));
+            LuaValue meta=entry.getmetatable();if(meta!=null&&!meta.isnil())out.setmetatable(meta);
+        }else if(!entry.isnil())out.set("click",entry);return out;
+    }
+    static void add(LuaTable list,String id){
+        Choice c=choice(id);LuaTable entry=copy(c.event);entry.set("icon",c.icon);list.set(list.length()+1,entry);
+    }
+    static void configure(LuaTable list,int index,boolean adding,String label,String icon,String kind,String payload){
+        if(label.trim().isEmpty())throw new IllegalArgumentException("请输入按钮名称");
+        if(!Arrays.asList(KINDS).contains(kind))throw new IllegalArgumentException("请选择执行动作");
+        if(!kind.equals("keep")&&payload.trim().isEmpty())throw new IllegalArgumentException("请输入执行内容");
+        if(kind.equals("script")&&!payload.trim().endsWith(".lua"))throw new IllegalArgumentException("脚本名称必须以 .lua 结尾");
+        if(index<1||index>(adding?list.length()+1:list.length()))throw new IllegalArgumentException("按钮位置已变化，请重新选择");
+        if(adding&&kind.equals("keep"))throw new IllegalArgumentException("新按钮需要设置执行动作");
+        LuaTable entry=copy(adding?LuaValue.NIL:list.get(index));
+        if(!kind.equals("keep")){
+            // Replace the executable part together; retain unrelated extension metadata.
+            for(String key:new String[]{"click","send","commit","text","command","option","select","toggle","states","options"})entry.set(key,LuaValue.NIL);
+            if(kind.equals("text"))entry.set("commit",payload);
+            else if(kind.equals("key"))entry.set("send",payload.trim());
+            else if(kind.equals("script"))entry.set("command",payload.trim());
+            else entry.set("click",payload.trim());
+        }
+        entry.set("label",label.trim());entry.set("icon",icon.trim().isEmpty()?LuaValue.NIL:LuaValue.valueOf(icon.trim()));
+        if(adding){for(int i=list.length();i>=index;i--)list.set(i+1,list.get(i));}
+        list.set(index,entry);
+    }
+}

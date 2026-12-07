@@ -446,6 +446,27 @@ public class Rime implements RimeApi, RimeLifecycleOwner {
         return withRimeContext(() -> new RimeSchema(getCurrentRimeSchema()));
     }
 
+    public MenuSnapshot menuSnapshot() {
+        return withRimeContext(() -> {
+            String id=getCurrentRimeSchema();
+            RimeSchema schema=schemaCached;
+            if(schema==null||!id.equals(schema.getSchemaId()))schema=new RimeSchema(id);
+            return new MenuSnapshot(id,getRimeSchemaList(),schema.getSwitches(),Rime::getRimeOption);
+        });
+    }
+
+    public boolean toggleMenuSwitch(String schemaId,int index) {
+        return Boolean.TRUE.equals(withRimeContext(() -> {
+            if(!schemaId.equals(getCurrentRimeSchema()))return false;
+            RimeSchema schema=schemaCached;
+            if(schema==null||!schemaId.equals(schema.getSchemaId()))schema=new RimeSchema(schemaId);
+            java.util.List<RimeSchema.Switch> switches=schema.getSwitches();
+            if(index<0||index>=switches.size()||!MenuSwitches.visible(switches.get(index)))return false;
+            MenuSwitches.toggle(switches.get(index),Rime::getRimeOption,Rime::setRimeOption);
+            emitResponse();return true;
+        }));
+    }
+
     @Override
     public boolean commitComposition() {
         return Boolean.TRUE.equals(withRimeContext(() -> {

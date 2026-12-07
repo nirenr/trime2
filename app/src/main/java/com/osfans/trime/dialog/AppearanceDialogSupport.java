@@ -9,32 +9,56 @@ import android.view.Window;
 import android.view.WindowManager;
 import com.androlua.LuaApplication;
 import com.osfans.trime.Config;
+import com.osfans.trime.KeyboardState;
 import com.osfans.trime.TrimeService;
+import com.osfans.trime.core.Rime;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.InputStream;
 import org.luaj.lib.ResourceFinder;
 
-/** Shared window handling and pending selection for the three appearance dialogs. */
+/** Shared window handling and immediate selection for the three appearance dialogs. */
 final class AppearanceDialogSupport {
     private AppearanceDialogSupport() {}
 
-    interface OnSave {
-        void save(int index);
+    interface OnSelect {
+        void select(int index);
     }
 
-    static void choices(AlertDialog.Builder builder, String[] labels, int checked, OnSave onSave) {
-        int[] pending = {checked};
-        builder.setSingleChoiceItems(labels, checked, (dialog, index) -> pending[0] = index);
-        builder.setPositiveButton("保存", (dialog, which) -> {
-            if (pending[0] >= 0 && pending[0] < labels.length) onSave.save(pending[0]);
+    static void choices(AlertDialog.Builder builder, String[] labels, int checked, OnSelect onSelect) {
+        builder.setSingleChoiceItems(labels, checked, (dialog, index) -> {
+            if (index < 0 || index >= labels.length) return;
+            dialog.dismiss();
+            onSelect.select(index);
         });
     }
 
-    static void refreshKeyboard(Runnable onSaved) {
+    enum Target { THEME, STYLE, KEYBOARD }
+
+    private static String currentValue(Target target, String schema) {
+        switch (target) {
+            case THEME: return Config.getTheme();
+            case STYLE: return Config.getStyle();
+            default: return Config.getKeyboard(schema);
+        }
+    }
+
+    static void apply(Target target, KeyboardState state, String schema, Runnable change, Runnable onChanged) {
+        String activeSchema = Rime.getCurrentRimeSchema();
+        String before = currentValue(target, activeSchema);
+        change.run();
         TrimeService service = TrimeService.getInstance();
-        if (service != null) service.reloadTheme();
-        if (onSaved != null) onSaved.run();
+        boolean editingActive = state == Config.getKeyboardState()
+                && (target != Target.KEYBOARD || java.util.Objects.equals(schema, activeSchema));
+        if (service != null && (editingActive
+                || !java.util.Objects.equals(before, currentValue(target, activeSchema)))) {
+            switch (target) {
+                case THEME: service.reloadTheme(true); break;
+                case STYLE: service.reloadStyle(); break;
+                case KEYBOARD: service.setKeyboard(Config.getKeyboard()); break;
+            }
+        }
+        if (onChanged != null) onChanged.run();
     }
 
     static ResourceFinder finder(String theme) {

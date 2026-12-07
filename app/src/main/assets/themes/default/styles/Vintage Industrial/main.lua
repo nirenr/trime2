@@ -117,3 +117,31 @@ preedit = {
 }
 
 height = keyboard.height + candidate.height
+
+-- 原生菜单。方案切换和方案开关固定显示；keys 仅配置自定义功能按钮。
+menu = {
+    background = keyboard.background or background,
+    column_count = 4,
+    spacing = 4,
+    padding = 10,
+    item_height = 56,
+    icon_size = 24,
+    show_labels = true,
+    key = {
+        background = key.background,
+        text_color = key.text_color,
+        text_size = 12,
+        corner_radius = 6,
+        pressed = { background = key.pressed.background, text_color = key.pressed.text_color },
+    },
+    keys = {
+        { label = "主题", send = "SETTINGS", option = "theme" },
+        { label = "配色", send = "SETTINGS", option = "color" },
+        { label = "剪贴板", send = "Eisu_toggle", select = "clipboard" },
+        { label = "常用语", send = "Eisu_toggle", select = "phrase" },
+        { label = "单手", send = "Mode_switch", toggle = "small_mode" },
+        { label = "悬浮", send = "Mode_switch", toggle = "float_mode" },
+        { label = "符号", send = "Eisu_toggle", select = "symbols" },
+        { label = "设置", send = "SETTINGS" },
+    },
+}

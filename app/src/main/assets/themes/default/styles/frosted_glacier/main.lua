@@ -1,10 +1,10 @@
 -- 轻量毛玻璃：背景资源已离线执行高斯模糊，运行时只绘制普通半透明按键。
 -- 不启用 AGSL、动态帧缓存或逐键模糊；沿用原生输入及预览逻辑。
-name = "毛玻璃 · 冰蓝（轻量）"
+name = "冰蓝 · 毛玻璃（轻量）"
 author = "Trime"
 version = "1.1"
 description = "静态高斯模糊背景与更通透的半透明键面，适合低性能设备。"
-background = 0xFFE8F3FA
+background = 0xFFADC5CF -- 底部导航栏与冰蓝背景下沿的灰蓝色衔接
 keyboard = { height = 240, background = "frost_keyboard.png" }
 -- 普通键面不透明度约 60%，按压约 78%，保留清晰的状态反馈。
 key = {
@@ -121,3 +121,31 @@ candidate.expanded.comment = table.clone(candidate.comment)
 -- 共享模式：候选栏、工具栏、键盘及扩展面板由同一底图连续绘制。
 shared_background = true
 shared_background_image = "shared_background.png"
+
+-- 原生菜单。方案切换和方案开关固定显示；keys 仅配置自定义功能按钮。
+menu = {
+    background = keyboard.background or background,
+    column_count = 4,
+    spacing = 4,
+    padding = 10,
+    item_height = 56,
+    icon_size = 24,
+    show_labels = true,
+    key = {
+        background = key.background,
+        text_color = key.text_color,
+        text_size = 12,
+        corner_radius = 6,
+        pressed = { background = key.pressed.background, text_color = key.pressed.text_color },
+    },
+    keys = {
+        { label = "主题", send = "SETTINGS", option = "theme" },
+        { label = "配色", send = "SETTINGS", option = "color" },
+        { label = "剪贴板", send = "Eisu_toggle", select = "clipboard" },
+        { label = "常用语", send = "Eisu_toggle", select = "phrase" },
+        { label = "单手", send = "Mode_switch", toggle = "small_mode" },
+        { label = "悬浮", send = "Mode_switch", toggle = "float_mode" },
+        { label = "符号", send = "Eisu_toggle", select = "symbols" },
+        { label = "设置", send = "SETTINGS" },
+    },
+}

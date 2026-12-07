@@ -26,6 +26,7 @@ import java.util.List;
 public class ThemeDialog {
     private AlertDialog mDialog; // 原 mDig
     private final KeyboardState mState;
+    private IBinder mWindowToken;
 
     /**
      * 内部类：用于绑定主题 ID 和 Lua 中定义的显示名称
@@ -53,6 +54,10 @@ public class ThemeDialog {
         AlertDialog.Builder builder =
                 new AlertDialog.Builder(context, ThemeManager.getDialogTheme())
                         .setTitle("选择主题 · " + state.label)
+                        .setPositiveButton("样式", (dialog, which) -> {
+                            dialog.dismiss();
+                            new StyleDialog(context, state, onSaved).show(mWindowToken);
+                        })
                         .setNegativeButton(android.R.string.cancel, null);
 
         if (Config.getThemes().length == 0) {
@@ -114,9 +119,10 @@ public class ThemeDialog {
             AppearanceDialogSupport.choices(builder, displayNames, currentSelectedIndex,
                     index -> {
                         String selectedThemeId = sortedIds[index];
-                        if (selectedThemeId == null) Config.clearTheme(mState);
-                        else Config.setTheme(selectedThemeId, mState);
-                        AppearanceDialogSupport.refreshKeyboard(onSaved);
+                        AppearanceDialogSupport.apply(AppearanceDialogSupport.Target.THEME, mState, null, () -> {
+                            if (selectedThemeId == null) Config.clearTheme(mState);
+                            else Config.setTheme(selectedThemeId, mState);
+                        }, onSaved);
                     });
         }
         mDialog = builder.create();
@@ -158,6 +164,7 @@ public class ThemeDialog {
      * 将对话框附着到指定的 IBinder Token（通常由 TrimeService 传入）
      */
     public void show(IBinder token) {
+        mWindowToken = token;
         AppearanceDialogSupport.show(mDialog, token);
     }
 }

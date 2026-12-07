@@ -8,7 +8,7 @@ import java.util.*;
 /** 主题媒体的路径规则与文件操作。与运行时 Style/KeyStyle 的查找顺序一致。 */
 public final class ThemeMediaFiles {
     public enum Kind {
-        IMAGE("images", "图片", "image/*", "png", "jpg", "jpeg", "webp", "gif", "bmp"),
+        IMAGE("images", "图片", "image/*", "png", "jpg", "jpeg", "webp", "gif", "bmp", "svg"),
         SOUND("sounds", "音效", "audio/*", "ogg", "wav", "mp3", "m4a", "aac", "flac", "opus");
         public final String folder, label, mime;
         private final Set<String> extensions;

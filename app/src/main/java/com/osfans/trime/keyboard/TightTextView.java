@@ -10,6 +10,8 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Rect;
+import android.text.Spanned;
+import android.text.style.ReplacementSpan;
 import android.util.AttributeSet;
 import android.widget.TextView;
 
@@ -32,6 +34,11 @@ public class TightTextView extends TextView {
 
     @Override
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+        if (hasReplacementSpan()) {
+            // TextView measures ImageSpan from drawable bounds instead of the label's glyphs.
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+            return;
+        }
         String text = getText().toString();
         Paint paint = getPaint();
         paint.getTextBounds(text, 0, text.length(), mTextBounds);
@@ -51,6 +58,11 @@ public class TightTextView extends TextView {
 
     @Override
     protected void onDraw(Canvas canvas) {
+        if (hasReplacementSpan()) {
+            // Preserve the span so TextView draws the image rather than its backing label.
+            super.onDraw(canvas);
+            return;
+        }
         String text = getText().toString();
         Paint paint = getPaint();
         paint.setColor(getCurrentTextColor());
@@ -65,6 +77,12 @@ public class TightTextView extends TextView {
         float baselineY = (getHeight() / 2f) - mTextBounds.top/2f;// (fm.ascent + fm.descent) / 2f;
 
         canvas.drawText(text, x, baselineY, paint);
+    }
+
+    private boolean hasReplacementSpan() {
+        CharSequence text = getText();
+        return text instanceof Spanned
+                && ((Spanned) text).getSpans(0, text.length(), ReplacementSpan.class).length > 0;
     }
 
     // 允许动态调节紧凑度

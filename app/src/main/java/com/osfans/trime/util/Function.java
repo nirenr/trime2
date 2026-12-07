@@ -43,6 +43,7 @@ import com.androlua.LuaApplication;
 import com.osfans.trime.AiClient;
 import com.osfans.trime.BuildConfig;
 import com.osfans.trime.Config;
+import com.osfans.trime.PrefLauncher;
 import com.osfans.trime.TrimeService;
 import com.osfans.trime.VivoGpt;
 import com.osfans.trime.core.DataManager;
@@ -584,7 +585,11 @@ public class Function {
     }
 
     public static void showPrefDialog(Context trimeService) {
-
+        Intent intent = new Intent(trimeService, PrefLauncher.class)
+                .setAction(Intent.ACTION_MAIN)
+                .addCategory(Intent.CATEGORY_LAUNCHER)
+                .addFlags(FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        trimeService.startActivity(intent);
     }
 
     public static void saveString(Context context, String id, String s) {

@@ -159,9 +159,10 @@ public class KeyboardDialog implements ResourceFinder {
             AppearanceDialogSupport.choices(builder, sortedNames, currentSelectedIndex,
                     index -> {
                         String selectedId = sortedIds[index];
-                        if (selectedId == null) Config.clearKeyboard(mSchema, mState);
-                        else Config.setKeyboard(mSchema, selectedId, mState);
-                        AppearanceDialogSupport.refreshKeyboard(onSaved);
+                        AppearanceDialogSupport.apply(AppearanceDialogSupport.Target.KEYBOARD, mState, mSchema, () -> {
+                            if (selectedId == null) Config.clearKeyboard(mSchema, mState);
+                            else Config.setKeyboard(mSchema, selectedId, mState);
+                        }, onSaved);
                     });
         }
         mDialog = builder.create();

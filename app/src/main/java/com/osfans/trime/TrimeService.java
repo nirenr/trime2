@@ -293,6 +293,7 @@ public class TrimeService extends InputMethodService {
 
     @Override
     public void onWindowHidden() {
+        if(mRootInputView!=null)mRootInputView.hideMenu();
         mHardwareInput = false;
         boolean hadHardwareCandidates = mHardwareCandidatesShown;
         mHardwareCandidatesShown = false;
@@ -692,6 +693,7 @@ public class TrimeService extends InputMethodService {
 
     @Override
     public void onStartInput(EditorInfo attribute, boolean restarting) {
+        if(!restarting&&mRootInputView!=null)mRootInputView.hideMenu();
         mPhysicalKeyboardKnown = false;
         // Function.printStackTrace("onStartInput");
         //if (BuildConfig.DEBUG)
@@ -816,6 +818,11 @@ public class TrimeService extends InputMethodService {
 
     // 5. 事件处理逻辑 (Event & Key Handling)
     public void onEvent(Event event) {
+        // Virtual theme menu entries bypass Rime's configurable switcher hotkeys.
+        if(event.getCode()==KeyEvent.KEYCODE_MENU||event.getCode()==KeyEvent.KEYCODE_F4
+                ||event.getCode()==KeyEvent.KEYCODE_GRAVE&&event.getMask()==KeyEvent.META_CTRL_ON){
+            showMenu();return;
+        }
         if (BuildConfig.DEBUG) android.util.Log.w(TAG, "onEvent: " + event);
         if (BuildConfig.DEBUG) android.util.Log.w(TAG, "onEvent:1 " + event.getCode());
         if (BuildConfig.DEBUG) android.util.Log.w(TAG, "onEvent:2 " + event.getMask());
@@ -854,6 +861,7 @@ public class TrimeService extends InputMethodService {
                 case KeyEvent.KEYCODE_FUNCTION:
                     String cmd = event.getCommand();
                     String opt = event.getOption();
+                    if("menu".equals(cmd)){showMenu();return;}
                     if (cmd.equals("filter")) {
                         if (opt.equals("char"))
                             CandidatesManager.toggleFilterChar();
@@ -927,7 +935,7 @@ public class TrimeService extends InputMethodService {
                     showColorDialog();
                     break;
                 case KeyEvent.KEYCODE_MENU:
-                    new OptionsDialog(this).show(getToken());
+                    showMenu();
                     break;
                 default:
                     onKey(event.getCode(), event.getMask());
@@ -1087,6 +1095,9 @@ public class TrimeService extends InputMethodService {
 
     @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
+        if(isActive()&&keyCode==KeyEvent.KEYCODE_MENU){if(event.getRepeatCount()==0)showMenu();mConsumedHardwareKeys.add(hardwareKeyId(event));return true;}
+        if(isActive()&&mRootInputView!=null&&(keyCode==KeyEvent.KEYCODE_BACK||keyCode==KeyEvent.KEYCODE_ESCAPE)
+                &&mRootInputView.menuBack()){mConsumedHardwareKeys.add(hardwareKeyId(event));return true;}
         if (isActive()) observeHardwareKeyboard(event);
         if (!canHandleHardwareKey(keyCode)) return super.onKeyDown(keyCode, event);
         if (keyCode != KeyEvent.KEYCODE_BACK) {
@@ -1214,6 +1225,7 @@ public class TrimeService extends InputMethodService {
             // Native 通知可能来自工作线程。UI 只异步处理，不能在回调里等待 Rime。
             mHandler.post(() -> {
                 if (!isActive() || !mRime.isReady()) return;
+                mRootInputView.refreshMenu();
                 if ("ascii_mode".equals(data.getOption())) {
                     mRootInputView.setAsciiMode(data.isValue());
                     updateRimeOption();
@@ -1389,10 +1401,29 @@ public class TrimeService extends InputMethodService {
     // 7. 视图状态管理与更新 (View State Management)
 
     public void reloadTheme() {
+        reloadTheme(false);
+    }
+
+    public void reloadTheme(boolean clearComposition) {
         if (!isActive() || mRootInputView == null) return;
+        if (clearComposition && Rime.isComposing()) {
+            onKey(KeyEvent.KEYCODE_ESCAPE, 0);
+            mRime.clearComposition();
+        }
         String theme = Config.getTheme();
         ThemeManager.loadTheme(theme);
         mRootInputView.setTheme(theme);
+    }
+
+    public void reloadStyle() {
+        if (!isActive() || mRootInputView == null) return;
+        if (Rime.isComposing()) {
+            onKey(KeyEvent.KEYCODE_ESCAPE, 0);
+            mRime.clearComposition();
+        }
+        String style = Config.getStyle();
+        ThemeManager.loadStyle(style);
+        mRootInputView.setStyle(style);
     }
 
     public void setTheme(String theme) {
@@ -1621,7 +1652,7 @@ public class TrimeService extends InputMethodService {
 
     private boolean handleOption(int keyCode) {
         if (keyCode == KeyEvent.KEYCODE_MENU) {
-            new OptionsDialog(this).show(getToken());
+            showMenu();
             return true;
         }
         return false;
@@ -1638,6 +1669,7 @@ public class TrimeService extends InputMethodService {
 
     private boolean handleBack(int keyCode) {
         if (keyCode == KeyEvent.KEYCODE_BACK || keyCode == KeyEvent.KEYCODE_ESCAPE) {
+            if(mRootInputView.menuBack())return true;
             Function.printStackTrace("back");
             requestHideSelf(0);
             return true;
@@ -1723,6 +1755,8 @@ public class TrimeService extends InputMethodService {
     public void showSchemaDialog() {
         new OptionsDialog(this).show(getToken());
     }
+
+    public void showMenu(){if(isActive()&&mRootInputView!=null)mRootInputView.showMenu(false);}
 
     public void showColorDialog() {
         new StyleDialog(this).show(getToken());

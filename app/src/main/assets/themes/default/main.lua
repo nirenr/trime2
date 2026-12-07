@@ -96,7 +96,7 @@ preset_keys = {
     redo = { label = "重做", send = "Control+Shift+z" }, -->=Android 6.0
     undo = { label = "撤销", send = "Control+z" }, -->=Android 6.0
     -- rime組合鍵
-    F4 = { label = "菜单", send = "Control+grave" },
+    F4 = { label = "菜单", send = "Menu" },
     BackToPreviousSyllable = { label = "删音节", send = "Control+BackSpace" },
     CommitRawInput = { label = "编码", send = "Control+Return" },
     CommitScriptText = { label = "编码", send = "Shift+Return" },

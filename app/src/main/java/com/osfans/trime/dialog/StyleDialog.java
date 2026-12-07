@@ -26,6 +26,7 @@ import java.util.List;
 public class StyleDialog {
     private final AlertDialog mDialog;
     private final KeyboardState mState;
+    private IBinder mWindowToken;
 
     /**
      * 内部辅助类：用于绑定样式ID和解析出的显示名称
@@ -53,6 +54,10 @@ public class StyleDialog {
         AlertDialog.Builder builder =
                 new AlertDialog.Builder(context, ThemeManager.getDialogTheme())
                         .setTitle("选择样式 · " + state.label)
+                        .setPositiveButton("主题", (dialog, which) -> {
+                            dialog.dismiss();
+                            new ThemeDialog(context, state, onSaved).show(mWindowToken);
+                        })
                         .setNegativeButton(android.R.string.cancel, null);
 
         if (Config.getStyles(state).length == 0) {
@@ -113,9 +118,10 @@ public class StyleDialog {
             AppearanceDialogSupport.choices(builder, sortedNames, currentSelectedIndex,
                     index -> {
                         String selectedId = sortedIds[index];
-                        if (selectedId == null) Config.clearStyle(mState);
-                        else Config.setStyle(selectedId, mState);
-                        AppearanceDialogSupport.refreshKeyboard(onSaved);
+                        AppearanceDialogSupport.apply(AppearanceDialogSupport.Target.STYLE, mState, null, () -> {
+                            if (selectedId == null) Config.clearStyle(mState);
+                            else Config.setStyle(selectedId, mState);
+                        }, onSaved);
                     });
         }
         mDialog = builder.create();
@@ -153,6 +159,7 @@ public class StyleDialog {
     }
 
     public void show(IBinder token) {
+        mWindowToken = token;
         AppearanceDialogSupport.show(mDialog, token);
     }
 }

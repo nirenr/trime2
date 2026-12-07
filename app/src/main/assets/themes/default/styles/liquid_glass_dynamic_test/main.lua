@@ -1,9 +1,9 @@
 -- 厚透镜液体玻璃：保留原有键盘布局及输入方案，仅调整视觉样式。
-name = "液体玻璃 · 动态光影 30FPS"
+name = "动态光影 30FPS · 液体玻璃"
 author = "Trime"
 version = "4.0"
 description = "30FPS GIF 动态折射测试，经典透镜参数不变。"
-background = 0xFFEFF7EB
+background = 0xFFB2CBC6 -- 底部导航栏使用动画各帧下沿的稳定青灰综合色
 keyboard = { height = 240, background = "motion_keyboard.gif",
     glass_dynamic = true, glass_dynamic_fps = 30, glass_render_scale = 0.75 }
 
@@ -166,3 +166,31 @@ candidate.expanded.comment = table.clone(candidate.comment)
 -- 共享模式：候选栏、工具栏、键盘及扩展面板由同一底图连续绘制。
 shared_background = true
 shared_background_image = "shared_background.gif"
+
+-- 原生菜单。方案切换和方案开关固定显示；keys 仅配置自定义功能按钮。
+menu = {
+    background = keyboard.background or background,
+    column_count = 4,
+    spacing = 4,
+    padding = 10,
+    item_height = 56,
+    icon_size = 24,
+    show_labels = true,
+    key = {
+        background = key.background,
+        text_color = key.text_color,
+        text_size = 12,
+        corner_radius = 6,
+        pressed = { background = key.pressed.background, text_color = key.pressed.text_color },
+    },
+    keys = {
+        { label = "主题", send = "SETTINGS", option = "theme" },
+        { label = "配色", send = "SETTINGS", option = "color" },
+        { label = "剪贴板", send = "Eisu_toggle", select = "clipboard" },
+        { label = "常用语", send = "Eisu_toggle", select = "phrase" },
+        { label = "单手", send = "Mode_switch", toggle = "small_mode" },
+        { label = "悬浮", send = "Mode_switch", toggle = "float_mode" },
+        { label = "符号", send = "Eisu_toggle", select = "symbols" },
+        { label = "设置", send = "SETTINGS" },
+    },
+}

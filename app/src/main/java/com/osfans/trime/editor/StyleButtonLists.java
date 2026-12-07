@@ -9,12 +9,14 @@ import org.luaj.LuaValue;
 final class StyleButtonLists {
     static final String TOOLBAR="toolbar.keys", CANDIDATE="candidate.expanded.tool_bar.keys",
             SYMBOL="symbol.tool_bar.keys", CLIPBOARD="clipboard.tool_bar.keys";
-    static final String[] PATHS={TOOLBAR,CANDIDATE,SYMBOL,CLIPBOARD};
+    static final String MENU="menu.keys";
+    static final String[] PATHS={TOOLBAR,CANDIDATE,SYMBOL,CLIPBOARD,MENU};
     interface Edit { void apply(LuaTable list); }
     private StyleButtonLists() {}
     static boolean contains(String path){for(String p:PATHS)if(path.equals(p)||path.startsWith(p+"."))return true;return false;}
     static boolean supports(String path){for(String p:PATHS)if(p.equals(path))return true;return false;}
     static String[] defaults(String path){
+        if(MENU.equals(path))return new String[]{"Theme_settings","Color_settings","Keyboard_clipboard","Keyboard_phrase","Mode_small","Mode_float","Keyboard_symbols","Settings"};
         if(TOOLBAR.equals(path))return new String[0];
         if(CANDIDATE.equals(path))return new String[]{"hide","page_up","page_down","char_filter"};
         if(SYMBOL.equals(path))return new String[]{"hide","page_up","page_down","BackSpace"};
@@ -24,10 +26,11 @@ final class StyleButtonLists {
     static LuaValue configured(LuaValue root,String path){return new PaletteResolver(root).value(path);}
     static LuaTable read(LuaValue root,String path){
         LuaValue value=configured(root,path);if(value.istable())return value.checktable();
+        if(MENU.equals(path))return com.osfans.trime.keyboard.MenuStyle.defaultKeys();
         LuaTable list=new LuaTable();int i=1;for(String key:defaults(path))list.rawset(i++,LuaValue.valueOf(key));return list;
     }
     static String fixedLabel(String path,String name){
-        if(TOOLBAR.equals(path))return null;
+        if(TOOLBAR.equals(path)||MENU.equals(path))return null;
         switch(name){case "hide":return "△";case "page_up":return "⇑";case "page_down":return "⇓";case "char_filter":return CANDIDATE.equals(path)?"全/单":null;default:return null;}
     }
     private static LuaTable copy(LuaValue value){
@@ -78,6 +81,15 @@ final class StyleButtonLists {
         if(label==null||label.isEmpty())return LuaValue.valueOf(event);LuaTable value=new LuaTable();value.rawset("click",LuaValue.valueOf(event));value.rawset("label",LuaValue.valueOf(label));return value;
     }
     static void replace(LuaTable list,int index,String event,String label){index(list,index);if(event.trim().isEmpty())throw new IllegalArgumentException("请输入按键事件");list.rawset(index,entry(event,label));}
+    static void configureMenu(LuaTable list,int index,boolean adding,String event,String label,String icon){
+        if(adding){if(event.trim().isEmpty())throw new IllegalArgumentException("请选择或输入按键事件");insert(list,index,event,label);}
+        else index(list,index);
+        LuaValue old=list.rawget(index);LuaTable value=old.istable()?copy(old):new LuaTable();
+        if(!old.istable())value.set("click",old);
+        if(!event.isEmpty())value.set("click",event);
+        value.set("label",label.isEmpty()?LuaValue.NIL:LuaValue.valueOf(label));
+        value.set("icon",icon.isEmpty()?LuaValue.NIL:LuaValue.valueOf(icon));list.rawset(index,value);
+    }
     static void label(LuaTable list,int index,String label){
         index(list,index);LuaValue e=list.rawget(index);if(!e.istable()||e.get("options").istable())throw new IllegalArgumentException("该按钮需要使用源码编辑");
         e.rawset("label",label.isEmpty()?LuaValue.NIL:LuaValue.valueOf(label));

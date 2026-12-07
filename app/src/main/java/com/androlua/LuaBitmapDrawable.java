@@ -18,6 +18,7 @@ import android.view.Surface;
 
 import com.androlua.AsyncTaskX;
 import com.osfans.trime.BuildConfig;
+import com.osfans.trime.theme.SvgBackgroundDrawable;
 
 import org.luaj.LuaValue;
 
@@ -126,6 +127,18 @@ public class LuaBitmapDrawable extends Drawable implements Runnable, LuaGcable, 
     }
 
     private void init(final String path) {
+        if (SvgBackgroundDrawable.isSvg(path)) {
+            try {
+                mBitmapDrawable = SvgBackgroundDrawable.load(new File(path));
+                mBitmapDrawable.setAlpha(mAlpha);
+                mBitmapDrawable.setColorFilter(mColorFilter);
+            } catch (IOException e) {
+                mLoadingDrawable.setState(-1);
+                Log.w("LuaBitmapDrawable", "无法加载 SVG 背景: " + path, e);
+            }
+            notifyGlassContentChanged();
+            return;
+        }
         // 判断是否为常见的视频后缀
         if (isVideoFile(path)) {
             initVideo(path);

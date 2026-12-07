@@ -41,10 +41,12 @@ import com.osfans.trime.enums.WindowsPositionType;
 import com.osfans.trime.keyboard.ClipboardKeyboardView;
 import com.osfans.trime.keyboard.FloatKeyboard;
 import com.osfans.trime.keyboard.KeyView;
+import com.osfans.trime.keyboard.MenuKeyboardView;
 import com.osfans.trime.keyboard.SymbolsKeyboardView;
 import com.osfans.trime.theme.Style;
 import com.osfans.trime.theme.ThemeManager;
 import com.osfans.trime.util.Function;
+import com.osfans.trime.ui.ImeNavigationBackground;
 
 import java.util.ArrayList;
 
@@ -67,6 +69,7 @@ public class RootInputView extends FrameLayout {
     private TextView mCloud;
     private FrameLayout mCenterLayout;
     private View mCustomView;
+    private MenuKeyboardView mMenuView;
     private boolean mShowExtractedCandidatesView;
     private final Handler mHandler = new Handler(Looper.getMainLooper());
     private final TrimeService mService;
@@ -84,6 +87,7 @@ public class RootInputView extends FrameLayout {
     private boolean mCandidatesOnly;
     private boolean mSoftNavigationActive;
     private int mOriginalNavigationBarColor;
+    private ImeNavigationBackground mNavigationBackground;
     private FrameLayout mHardwareBar;
     private int mSoftCandidateVisibility;
     private int mBottomInset;
@@ -105,6 +109,7 @@ public class RootInputView extends FrameLayout {
 
     /** 服务销毁不等同于 View 暂时离开窗口；这里只在服务真正销毁时调用。 */
     public void dispose() {
+        if(mMenuView!=null)mMenuView.dispose();
         updateNavigationBar(false);
         mDisposed = true;
         mHandler.removeCallbacksAndMessages(null);
@@ -123,6 +128,8 @@ public class RootInputView extends FrameLayout {
     @SuppressLint({"ClickableViewAccessibility", "AppCompatCustomView"})
     private void initView(@NonNull Context context) {
         if (!isActive()) return;
+        if(mMenuView!=null)mMenuView.dispose();
+        mMenuView=null;
         boolean candidatesOnly = mCandidatesOnly;
         mCandidatesOnly = false;
         mHardwareBar = null;
@@ -279,14 +286,14 @@ public class RootInputView extends FrameLayout {
         mInputViewRoot.addView(mCandidateView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ThemeManager.getCandidateHeight()));
         mInputViewRoot.addView(mInputView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ThemeManager.getKeyboardHeight()));
         Style color = ThemeManager.getStyle();
+        // Root background also fills one-handed side space and the bottom inset.
+        mRoot.setBackground(color.getBackground(0xffdddddd));
         if (color.getBoolean("shared_background", false)) {
             // 整个内容区只有一个 Drawable，GIF 也只播放一份。
             mCenterLayout.setBackground(color.get("shared_background_image").optjstring("").isEmpty()
                     ? color.getBackground(0xffdddddd)
                     : color.getDrawable("shared_background_image", 0xffdddddd));
             LiquidGlassFrameLayout.configureSharedBackdrop(mCenterLayout, color.getStyle("keyboard"));
-        } else {
-            mRoot.setBackground(color.getBackground(0xffdddddd));
         }
 
         class PositionedComposition extends Composition {
@@ -611,8 +618,11 @@ public class RootInputView extends FrameLayout {
             mSoftNavigationActive = true;
             int color = ThemeManager.getStyle().getBackgroundColor(0);
             if (win.getNavigationBarColor() != color) win.setNavigationBarColor(color);
+            if(mNavigationBackground==null)mNavigationBackground=new ImeNavigationBackground(win);
+            mNavigationBackground.show(color);
         } else if (mSoftNavigationActive) {
             mSoftNavigationActive = false;
+            if(mNavigationBackground!=null)mNavigationBackground.hide();
             if (win.getNavigationBarColor() != mOriginalNavigationBarColor)
                 win.setNavigationBarColor(mOriginalNavigationBarColor);
         }
@@ -621,6 +631,7 @@ public class RootInputView extends FrameLayout {
     /** 仅移动现有候选控件，不复制 Adapter，也不修改主题的虚拟键盘尺寸。 */
     public void setCandidatesOnly(boolean candidatesOnly) {
         if (!isActive() || mCandidatesOnly == candidatesOnly) return;
+        hideMenu();
         // 先关闭展开面板，确保候选数据和父容器一致。
         if (mShowExtractedCandidatesView) showExtractedCandidatesView(false);
         if (mCandidatesOnly) showClipboardView(false);
@@ -778,18 +789,51 @@ public class RootInputView extends FrameLayout {
 
     public void setTheme(String theme) {
         if (!isActive()) return;
+        boolean menu=isMenuVisible();
         removeAllViews();
         initView(getContext());
+        if(menu)showMenu(false);
     }
 
     public void setStyle(String theme) {
         if (!isActive()) return;
+        boolean menu=isMenuVisible();
         removeAllViews();
         initView(getContext());
+        if(menu)showMenu(false);
     }
+
+    public boolean isMenuVisible(){return mMenuView!=null&&mMenuView.getParent()!=null&&mMenuView.getVisibility()==VISIBLE;}
+
+    public void showMenu(boolean schemes){
+        if(!isActive())return;
+        if(isMenuVisible()){if(schemes)mMenuView.showSchemes();else mMenuView.back();return;}
+        showExtractedCandidatesView(false);showSymbolsView(false);showClipboardView(false);showCustomView(null);
+        mMenuView=new MenuKeyboardView(getContext(),mService,this::hideMenu);
+        if(mCandidatesOnly){
+            mHardwareBar.addView(mMenuView,new FrameLayout.LayoutParams(-1,ThemeManager.getContentHeight()));
+            mCandidateView.setVisibility(GONE);
+        }else showCustomView(mMenuView);
+        mPreedit.setVisibility(INVISIBLE);mCloud.setVisibility(INVISIBLE);
+        if(schemes)mMenuView.showSchemes();
+    }
+
+    public boolean menuBack(){if(!isMenuVisible())return false;mMenuView.back();return true;}
+
+    public void hideMenu(){
+        if(mMenuView==null)return;
+        MenuKeyboardView view=mMenuView;mMenuView=null;view.dispose();
+        if(view.getParent() instanceof ViewGroup)((ViewGroup)view.getParent()).removeView(view);
+        if(mCustomView==view){mCustomView=null;mInputViewRoot.setVisibility(VISIBLE);}
+        if(mCandidatesOnly&&mCandidateView!=null)mCandidateView.setVisibility(VISIBLE);
+        if(mPreedit!=null){mHandler.post(mComposingRunnable);mHandler.post(mCloudRunnable);}
+    }
+
+    public void refreshMenu(){if(isMenuVisible())mMenuView.requestRefresh();}
 
     public void showCustomView(View keyboardView) {
         if (mCandidatesOnly && keyboardView != null) return;
+        if(keyboardView!=mMenuView)hideMenu();
         if (mCustomView != null) {
             mCenterLayout.removeView(mCustomView);
         }
@@ -891,6 +935,8 @@ public class RootInputView extends FrameLayout {
             if (!isActive()) return;
             String s = mLastComposingText;
 
+            if(isMenuVisible()){mPreedit.setVisibility(INVISIBLE);return;}
+
             if (TextUtils.isEmpty(s)) {
                 mPreedit.setVisibility(View.INVISIBLE);
             } else {
@@ -938,6 +984,7 @@ public class RootInputView extends FrameLayout {
             if (!isActive()) return;
             // 这里的 s 直接取最新的 mLastCloudText
             String s = mLastCloudText;
+            if(isMenuVisible()){mCloud.setVisibility(INVISIBLE);return;}
             mCloud.setText(s);
 
             if (TextUtils.isEmpty(s)) {
@@ -979,6 +1026,8 @@ public class RootInputView extends FrameLayout {
         if (!isActive()) return;
         mHandler.post(() -> {
             if (!isActive()) return;
+            if("menu".equals(id)){showMenu(false);return;}
+            hideMenu();
             if (mCustomView != null) {
                 mCenterLayout.removeView(mCustomView);
                 mCustomView = null;
@@ -1015,6 +1064,7 @@ public class RootInputView extends FrameLayout {
 
     public void invalidateAllKeys() {
         if (!isActive()) return;
+        refreshMenu();
         Config.set_hide_comment(Rime.getRimeOption("_hide_comment"));
         Config.set_hide_key_hint(Rime.getRimeOption("_hide_key_hint"));
         if (mInputView != null) mInputView.invalidateAllKeys();
@@ -1170,6 +1220,7 @@ public class RootInputView extends FrameLayout {
             public void run() {
                 if (!isActive()) return;
                 mPreedit.setText(c);
+                if(isMenuVisible())mPreedit.setVisibility(INVISIBLE);
             }
         });
     }

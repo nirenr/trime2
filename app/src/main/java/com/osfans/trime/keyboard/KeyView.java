@@ -14,7 +14,7 @@ import android.graphics.Color;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
 import android.graphics.Rect;
-import android.graphics.drawable.AnimationDrawable;
+import android.graphics.drawable.Animatable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
@@ -22,6 +22,7 @@ import android.graphics.drawable.TransitionDrawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.VibrationEffect;
+import android.text.Spanned;
 import android.text.TextUtils;
 import android.util.Log;
 import android.util.TypedValue;
@@ -259,19 +260,21 @@ public class KeyView extends FrameLayout implements View.OnClickListener {
                     .alpha(1.0f)
                     .scaleX(mMaskStyle.getScaleX())
                     .scaleY(mMaskStyle.getScaleY())
-                    .setDuration(mKeyStyle.getAnimationDuration("press_animation_duration", 100))
+                    .setDuration(mMaskStyle.getAnimationDuration("press_animation_duration",
+                            mKeyStyle.getAnimationDuration("press_animation_duration", 100)))
                     .setInterpolator(FAST_OUT_SLOW_IN)
                     .start();
-            // 如果遮罩背景是可播放的动画 (如 Frame Animation)
+            // GIF playback restarts for every press; static masks keep their existing behavior.
             Drawable bg = mMaskView.getBackground();
-            if (bg instanceof AnimationDrawable) {
-                ((AnimationDrawable) bg).start();
+            if (bg instanceof Animatable) {
+                ((Animatable) bg).start();
             }
         } else {
             // 抬起特效：淡出并隐藏
             mMaskView.animate()
                     .alpha(0f)
-                    .setDuration(mKeyStyle.getAnimationDuration("release_animation_duration", 150))
+                    .setDuration(mMaskStyle.getAnimationDuration("release_animation_duration",
+                            mKeyStyle.getAnimationDuration("release_animation_duration", 150)))
                     .withEndAction(new Runnable() {
                         @Override
                         public void run() {
@@ -279,8 +282,8 @@ public class KeyView extends FrameLayout implements View.OnClickListener {
                             mMaskView.setVisibility(GONE);
                             // 停止帧动画
                             Drawable bg = mMaskView.getBackground();
-                            if (bg instanceof AnimationDrawable) {
-                                ((AnimationDrawable) bg).stop();
+                            if (bg instanceof Animatable) {
+                                ((Animatable) bg).stop();
                             }
                         }
                     })
@@ -390,8 +393,9 @@ public class KeyView extends FrameLayout implements View.OnClickListener {
             keyPreview.setVisibility(GONE);
             return;
         }
+        KeyStyle previewStyle = mKeyStyle.getKeyStyle("preview", mKeyStyle);
         if (text != null) {
-            keyPreview.setText(text);
+            keyPreview.setText(text instanceof Spanned ? text : previewStyle.getSpan(text.toString()));
         } else {
             keyPreview.setVisibility(GONE);
             return;
@@ -429,7 +433,6 @@ public class KeyView extends FrameLayout implements View.OnClickListener {
             keyPreview.setTranslationZ(1);
             keyPreview.setVisibility(VISIBLE);
         }
-        KeyStyle previewStyle = mKeyStyle.getKeyStyle("preview", mKeyStyle);
         keyPreview.animate()
                 .scaleX(previewStyle.getScaleX())
                 .scaleY(previewStyle.getScaleY())
@@ -487,9 +490,11 @@ public class KeyView extends FrameLayout implements View.OnClickListener {
         if (mMaskView != null) {
             mMaskView.animate().cancel();
             Drawable bg = mMaskView.getBackground();
-            if (bg instanceof android.graphics.drawable.AnimationDrawable) {
-                ((android.graphics.drawable.AnimationDrawable) bg).stop();
+            if (bg instanceof Animatable) {
+                ((Animatable) bg).stop();
             }
+            mMaskView.setVisibility(GONE);
+            mMaskView.setAlpha(0f);
         }
         // 1. 停止并取消所有正在运行的属性动画，释放引用
         if (keyRoot != null) {
@@ -514,6 +519,14 @@ public class KeyView extends FrameLayout implements View.OnClickListener {
             setOnClickListener(null);
         if (mPressed)
             setPressed(false);
+        // setPressed(false) can start the release transition; do not leave it on a detached view.
+        if (mMaskView != null) {
+            mMaskView.animate().cancel();
+            Drawable bg = mMaskView.getBackground();
+            if (bg instanceof Animatable) ((Animatable) bg).stop();
+            mMaskView.setVisibility(GONE);
+            setTranslationZ(0);
+        }
         // 视图销毁时释放内存
         if (maskBitmap != null) {
             maskBitmap.recycle();
@@ -874,7 +887,12 @@ public class KeyView extends FrameLayout implements View.OnClickListener {
             mMaskView.setClipToOutline(false); // 允许阴影溢出边界绘制
 
             // 1. 设置遮罩背景：可以是 ColorDrawable, GradientDrawable, LuaBitmapDrawable (GIF/视频), 或 AnimationDrawable
-            Drawable maskBg = mMaskStyle.getBackground(0);
+            Drawable maskBg = null;
+            String maskImage = mMaskStyle.get("background").type() == org.luaj.LuaValue.TSTRING
+                    ? mMaskStyle.getString("background") : "";
+            if (maskImage.toLowerCase(java.util.Locale.ROOT).endsWith(".gif"))
+                maskBg = GifMaskDrawable.load(Config.findStyleMedia(maskImage, "images"));
+            if (maskBg == null) maskBg = mMaskStyle.getBackground(0);
             if (maskBg != null) {
                 mMaskView.setBackground(maskBg);
             } else {

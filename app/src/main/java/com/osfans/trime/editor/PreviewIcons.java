@@ -11,6 +11,7 @@ import android.text.style.ImageSpan;
 import android.util.LruCache;
 import com.osfans.trime.Config;
 import com.osfans.trime.theme.KeyStyle;
+import com.osfans.trime.theme.SvgBackgroundDrawable;
 import java.io.File;
 
 /** Preview-local image resources; no live KeyStyle cache or global style mutation. */
@@ -34,6 +35,7 @@ final class PreviewIcons {
         File file = com.osfans.trime.share.ThemeMediaFiles.resolve(scope,
                 com.osfans.trime.share.ThemeMediaFiles.Kind.IMAGE, name);
         if (file == null) return null;
+        if (SvgBackgroundDrawable.isSvg(file.getName())) return SvgBackgroundDrawable.load(file);
         String key = file.getAbsolutePath() + ":" + file.lastModified() + ":" + file.length();
         if(name.toLowerCase(java.util.Locale.ROOT).endsWith(".gif")){
             Movie movie=movies.get(key);

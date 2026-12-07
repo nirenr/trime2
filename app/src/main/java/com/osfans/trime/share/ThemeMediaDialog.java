@@ -25,6 +25,7 @@ import java.util.concurrent.Callable;
 import com.osfans.trime.share.ThemeMediaFiles.Entry;
 import com.osfans.trime.share.ThemeMediaFiles.Kind;
 import com.osfans.trime.share.ThemeMediaFiles.Scope;
+import com.osfans.trime.theme.SvgBackgroundDrawable;
 
 /** 资源管理与样式属性编辑共用的媒体选择器，复用调用方的工作线程。 */
 public final class ThemeMediaDialog {
@@ -178,7 +179,9 @@ public final class ThemeMediaDialog {
         return name;
     }
 
-    private static Bitmap thumbnail(File file) {
+    private static Bitmap thumbnail(File file) throws IOException {
+        if (SvgBackgroundDrawable.isSvg(file.getName()))
+            return SvgBackgroundDrawable.load(file).thumbnail(640);
         BitmapFactory.Options options = new BitmapFactory.Options();
         options.inJustDecodeBounds = true;
         BitmapFactory.decodeFile(file.getAbsolutePath(), options);
@@ -191,6 +194,11 @@ public final class ThemeMediaDialog {
 
     private static void validate(File file, Kind kind) throws IOException {
         if (kind == Kind.IMAGE) {
+            if (SvgBackgroundDrawable.isSvg(file.getName())) {
+                Bitmap sample = SvgBackgroundDrawable.load(file).thumbnail(640);
+                sample.recycle();
+                return;
+            }
             BitmapFactory.Options bounds = new BitmapFactory.Options();
             bounds.inJustDecodeBounds = true;
             BitmapFactory.decodeFile(file.getAbsolutePath(), bounds);

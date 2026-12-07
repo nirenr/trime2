@@ -1,9 +1,9 @@
 -- 厚透镜液体玻璃：保留原有键盘布局及输入方案，仅调整视觉样式。
-name = "液体玻璃 · 暖白 · 日光建筑"
+name = "暖白 · 日光建筑 · 液体玻璃"
 author = "Trime"
 version = "3.9"
 description = "多色实体轮廓与自然阴影测试；光学参数沿用 V3.3。"
-background = 0xFFFFF3E3
+background = 0xFFD3CCBA -- 底部导航栏与建筑背景下沿的暖砂色衔接
 keyboard = { height = 240, background = "lens_keyboard.png" }
 
 key = {
@@ -164,3 +164,31 @@ candidate.expanded.comment = table.clone(candidate.comment)
 -- 共享模式：候选栏、工具栏、键盘及扩展面板由同一底图连续绘制。
 shared_background = true
 shared_background_image = "shared_background.png"
+
+-- 原生菜单。方案切换和方案开关固定显示；keys 仅配置自定义功能按钮。
+menu = {
+    background = keyboard.background or background,
+    column_count = 4,
+    spacing = 4,
+    padding = 10,
+    item_height = 56,
+    icon_size = 24,
+    show_labels = true,
+    key = {
+        background = key.background,
+        text_color = key.text_color,
+        text_size = 12,
+        corner_radius = 6,
+        pressed = { background = key.pressed.background, text_color = key.pressed.text_color },
+    },
+    keys = {
+        { label = "主题", send = "SETTINGS", option = "theme" },
+        { label = "配色", send = "SETTINGS", option = "color" },
+        { label = "剪贴板", send = "Eisu_toggle", select = "clipboard" },
+        { label = "常用语", send = "Eisu_toggle", select = "phrase" },
+        { label = "单手", send = "Mode_switch", toggle = "small_mode" },
+        { label = "悬浮", send = "Mode_switch", toggle = "float_mode" },
+        { label = "符号", send = "Eisu_toggle", select = "symbols" },
+        { label = "设置", send = "SETTINGS" },
+    },
+}

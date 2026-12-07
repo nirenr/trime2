@@ -196,7 +196,7 @@ public class ThemeManager {
         loadStyle(name);
     }
 
-    private static void loadStyle(String name) {
+    public static void loadStyle(String name) {
         mStyle = null;
         mInlineModeType = null;
         clearSound();
