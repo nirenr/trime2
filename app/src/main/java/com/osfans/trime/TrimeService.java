@@ -147,6 +147,7 @@ public class TrimeService extends InputMethodService {
     private final HashSet<Long> mConsumedHardwareKeys = new HashSet<>();
     private int orientation;
     private int uiMode;
+    private Configuration mLastConfiguration;
     private String mLastInputClass;
     private Globals globals;
     private Speech mSpeech;
@@ -167,6 +168,8 @@ public class TrimeService extends InputMethodService {
         super.onCreate();
         CandidatesManager.initStroke(this);
         sInstance = this;
+        mLastConfiguration=new Configuration(getResources().getConfiguration());
+        orientation=mLastConfiguration.orientation;uiMode=mLastConfiguration.uiMode;
         ThemeManager.loadTheme(Config.getTheme());
         mRootInputView = new RootInputView(this);
         mInputManager = (InputManager) getSystemService(INPUT_SERVICE);
@@ -462,7 +465,12 @@ public class TrimeService extends InputMethodService {
     private void attachInputRoot(FrameLayout host, boolean candidatesOnly) {
         if (!isActive() || host == null || mRootInputView == null) return;
         mRootInputView.setCandidatesOnly(candidatesOnly);
-        if (mRootInputView.getParent() == host) return;
+        if (mRootInputView.getParent() == host) {
+            ViewGroup.LayoutParams lp=mRootInputView.getLayoutParams();
+            int height=candidatesOnly?getHeight():ViewGroup.LayoutParams.MATCH_PARENT;
+            if(lp.width!=ViewGroup.LayoutParams.MATCH_PARENT||lp.height!=height){lp.width=ViewGroup.LayoutParams.MATCH_PARENT;lp.height=height;mRootInputView.setLayoutParams(lp);}
+            return;
+        }
         ViewParent old = mRootInputView.getParent();
         if (old instanceof ViewGroup) ((ViewGroup) old).removeView(mRootInputView);
         // 原输入法使用全窗口绘制 Composition；候选模式也需要这块空间。
@@ -559,6 +567,10 @@ public class TrimeService extends InputMethodService {
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         mPhysicalKeyboardKnown = false;
+        Configuration previous=mLastConfiguration;
+        boolean sizeChanged=previous==null||previous.screenWidthDp!=newConfig.screenWidthDp
+                ||previous.screenHeightDp!=newConfig.screenHeightDp||previous.densityDpi!=newConfig.densityDpi;
+        mLastConfiguration=new Configuration(newConfig);
         super.onConfigurationChanged(newConfig);
         boolean orientationChanged = orientation != newConfig.orientation;
         boolean appearanceChanged = orientationChanged || uiMode != newConfig.uiMode;
@@ -568,7 +580,12 @@ public class TrimeService extends InputMethodService {
             orientation = newConfig.orientation;
         }
         uiMode = newConfig.uiMode;
-        if (appearanceChanged) reloadTheme();
+        if (appearanceChanged||sizeChanged) reloadTheme();
+        updateInputHostSize(mSoftInputHost);
+        if(mRootInputView!=null){
+            if(mRootInputView.getParent()==mHardwareCandidatesHost)attachInputRoot(mHardwareCandidatesHost,true);
+            mRootInputView.requestLayout();mRootInputView.requestApplyInsets();
+        }
         ThemeManager.callFunction("onConfigurationChanged", newConfig);
         updateInputViewShown();
     }
@@ -589,11 +606,20 @@ public class TrimeService extends InputMethodService {
         super.setInputView(view);
         FrameLayout mInputFrame = getWindow().findViewById(android.R.id.inputArea);
         FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) view.getLayoutParams();
-        lp.height = getResources().getDisplayMetrics().heightPixels;
-        lp.width = getResources().getDisplayMetrics().widthPixels;
+        lp.height = getHeight();
+        lp.width = ViewGroup.LayoutParams.MATCH_PARENT;
         lp.gravity = Gravity.BOTTOM;
         view.setLayoutParams(lp);
         mInputFrame.updateViewLayout(view, lp);
+    }
+
+    private void updateInputHostSize(View host){
+        if(host==null||host.getLayoutParams()==null)return;
+        ViewGroup.LayoutParams lp=host.getLayoutParams();
+        int height=getHeight();
+        if(lp.width!=ViewGroup.LayoutParams.MATCH_PARENT||lp.height!=height){
+            lp.width=ViewGroup.LayoutParams.MATCH_PARENT;lp.height=height;host.setLayoutParams(lp);
+        }
     }
 
     @Override
@@ -1788,10 +1814,14 @@ public class TrimeService extends InputMethodService {
     }
 
     public int getWidth() {
+        return getWidth(getMaxWidth());
+    }
+
+    public int getWidth(int availableWidth) {
+        int width=Math.max(1,availableWidth);
         if (Config.isSmallMode() || Config.isFloatMode())
-            //if (Rime.getRimeOption("small_mode"))
-            return Math.max(Math.min(Config.getSmallModeWidth(), (getMaxWidth())), (int) (getMaxWidth() * 0.2));
-        return getMaxWidth();
+            return Math.max(Math.min(Config.getSmallModeWidth(width),width),Math.max(1,(int)(width*0.2)));
+        return width;
     }
 
     public int[] getLocationInWindow(View view) {

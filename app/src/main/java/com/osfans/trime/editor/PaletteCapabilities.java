@@ -49,10 +49,10 @@ final class PaletteCapabilities {
         if(path.startsWith("menu.")){
             String field=path.substring(5);
             if(set("background column_count spacing padding item_height icon_size icon_width icon_height show_labels secondary_text_color divider_color").contains(field))return true;
-            for(String part:new String[]{"key","switch","schema","title"})if(field.startsWith(part+".")){
+            for(String part:new String[]{"key","entry","switch","schema","title"})if(field.startsWith(part+".")){
                 String leaf=field.substring(part.length()+1);
                 if(leaf.equals("liquid_glass")||leaf.equals("glass_highlight_only")||GlassFields.MATERIAL.containsKey(leaf)||leaf.equals("press_animation_duration")||leaf.equals("release_animation_duration"))return true;
-                return set("background text_color text_size font corner_radius stroke_color stroke_width elevation shadow_color pressed.background pressed.text_color secondary_text_color secondary_text_size label_text_size icon icon_color icon_background_color config_icon back_icon").contains(leaf)
+                return set("background text_color text_size font corner_radius stroke_color stroke_width elevation shadow_color pressed.background pressed.text_color secondary_text_color secondary_text_size label_text_size icon icon_color icon_background_color config_icon back_icon group_icon schema_icon theme_icon style_icon").contains(leaf)
                         ||leaf.equals("height")&&!part.equals("key");
             }
             return !field.contains(".")&&!field.equals("keys");

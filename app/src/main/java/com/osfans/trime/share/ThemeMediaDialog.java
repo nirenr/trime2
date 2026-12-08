@@ -6,16 +6,26 @@ import android.content.Intent;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.ColorFilter;
+import android.graphics.Paint;
+import android.graphics.PixelFormat;
+import android.graphics.RectF;
+import android.graphics.drawable.Drawable;
 import android.media.MediaMetadataRetriever;
 import android.media.MediaPlayer;
 import android.net.Uri;
 import android.provider.OpenableColumns;
 import android.view.ViewGroup;
+import android.view.View;
+import android.view.LayoutInflater;
 import android.webkit.MimeTypeMap;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
+import android.widget.BaseAdapter;
+import android.widget.CheckedTextView;
 
 import java.io.File;
 import java.io.IOException;
@@ -54,6 +64,122 @@ public final class ThemeMediaDialog {
         this.activity = activity;
         this.tasks = tasks;
     }
+
+    /** Icons are selected in one dialog; null means the function's default icon. */
+    public void showIcons(Scope scope,String current,String defaultImage,String defaultLabel,Callback<String> selection){
+        tasks.run("正在查找主题图标…",()->{
+            java.util.List<Entry> entries=new java.util.ArrayList<>();
+            for(Entry entry:ThemeMediaFiles.list(scope,Kind.IMAGE,false))
+                if(entry.reference.toLowerCase(java.util.Locale.ROOT).endsWith(".png"))entries.add(entry);
+            return entries;
+        },entries->{
+            int checked=current==null||current.isEmpty()?0:-1;
+            for(int i=0;i<entries.size();i++){
+                Entry entry=entries.get(i);
+                if(current!=null&&(current.equals(entry.reference)||(current+".png").equals(entry.reference)))checked=i+1;
+            }
+            IconAdapter icons=new IconAdapter(entries,scope,defaultImage,defaultLabel);
+            AlertDialog dialog=new AlertDialog.Builder(activity).setTitle("选择主题图标 · "+scope.theme+(scope.style==null?"":" / "+scope.style))
+                    .setSingleChoiceItems(icons,checked,(d,index)->{d.dismiss();selection.accept(index==0?null:entries.get(index-1).reference);})
+                    .setNegativeButton("取消",null).create();
+            dialog.setOnDismissListener(d->icons.close());
+            dialog.show();
+        });
+    }
+
+    /** Decode only visible icons off the UI thread; close the loader with its dialog. */
+    private final class IconAdapter extends BaseAdapter {
+        final java.util.List<Entry> entries;
+        final Scope scope;
+        final String defaultImage,defaultLabel,initial;
+        final android.util.LruCache<Integer,Bitmap> images=new android.util.LruCache<Integer,Bitmap>(4*1024*1024){
+            @Override protected int sizeOf(Integer key,Bitmap image){return image.getByteCount();}
+        };
+        final java.util.Set<Integer> loading=new java.util.HashSet<>(),failed=new java.util.HashSet<>();
+        final java.util.concurrent.ExecutorService loader=java.util.concurrent.Executors.newSingleThreadExecutor();
+        final int size=Math.min(dp(44),256);
+        volatile boolean closed;
+        IconAdapter(java.util.List<Entry> entries,Scope scope,String defaultImage,String label){
+            this.entries=entries;this.scope=scope;this.defaultImage=defaultImage;
+            defaultLabel=label==null||label.trim().isEmpty()?"按钮":label.trim();
+            initial=defaultLabel.substring(0,defaultLabel.offsetByCodePoints(0,1));
+        }
+        @Override public int getCount(){return entries.size()+1;}
+        @Override public Object getItem(int position){return position==0?null:entries.get(position-1);}
+        @Override public long getItemId(int position){return position;}
+        @Override public View getView(int position,View recycled,ViewGroup parent){
+            CheckedTextView row=recycled instanceof CheckedTextView?(CheckedTextView)recycled:
+                    (CheckedTextView)LayoutInflater.from(activity).inflate(android.R.layout.simple_list_item_single_choice,parent,false);
+            row.setText(position==0?"默认":entries.get(position-1).label());
+            row.setContentDescription(position==0?"默认图标预览："+defaultLabel:null);
+            row.setTextSize(15);row.setMinHeight(dp(72));row.setMaxLines(2);row.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            row.setPadding(dp(20),dp(8),dp(20),dp(8));row.setCompoundDrawablePadding(dp(12));
+            Bitmap image=images.get(position);
+            IconThumbnail preview=new IconThumbnail(image,position==0?initial:failed.contains(position)?"?":"…");
+            preview.setBounds(0,0,dp(44),dp(44));row.setCompoundDrawables(preview,null,null,null);
+            if(image==null&&!closed&&!failed.contains(position)&&loading.add(position)){
+                loader.execute(()->{
+                    Bitmap decoded=null;
+                    try{
+                        File file=position==0?defaultIconFile():entries.get(position-1).file;
+                        if(file!=null&&!Thread.currentThread().isInterrupted())decoded=thumbnail(file,size);
+                    }
+                    catch(IOException|RuntimeException ignored){}
+                    final Bitmap bitmap=decoded;
+                    activity.runOnUiThread(()->{
+                        loading.remove(position);
+                        if(closed){if(bitmap!=null)bitmap.recycle();return;}
+                        if(bitmap==null)failed.add(position);else images.put(position,bitmap);
+                        notifyDataSetChanged();
+                    });
+                });
+            }
+            return row;
+        }
+        private File defaultIconFile()throws IOException{
+            if(defaultImage==null||defaultImage.isEmpty())return null;
+            String reference=defaultImage.endsWith(".png")?defaultImage:defaultImage+".png";
+            File file=ThemeMediaFiles.resolve(scope,Kind.IMAGE,reference);
+            if(file==null){
+                File shared=ResourceArchive.child(new File(scope.root.getParentFile(),"images"),reference);
+                if(shared.isFile())file=shared;
+            }
+            return file;
+        }
+        void close(){closed=true;loader.shutdownNow();images.evictAll();}
+    }
+
+    /** A neutral checkerboard keeps both light and dark transparent PNGs visible. */
+    private static final class IconThumbnail extends Drawable {
+        final Bitmap image;final String fallback;
+        final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
+        IconThumbnail(Bitmap image,String fallback){this.image=image;this.fallback=fallback;}
+        @Override public void draw(Canvas canvas){
+            RectF box=new RectF(getBounds());float tile=box.width()/4;
+            int saved=canvas.save();
+            android.graphics.Path clip=new android.graphics.Path();clip.addRoundRect(box,tile/2,tile/2,android.graphics.Path.Direction.CW);canvas.clipPath(clip);
+            for(int y=0;y<4;y++)for(int x=0;x<4;x++){
+                paint.setColor((x+y)%2==0?0xffc4cbd5:0xffe0e5ec);
+                canvas.drawRect(box.left+x*tile,box.top+y*tile,box.left+(x+1)*tile,box.top+(y+1)*tile,paint);
+            }
+            if(image!=null){
+                float inset=box.width()/10;RectF target=new RectF(box);target.inset(inset,inset);
+                float scale=Math.min(target.width()/image.getWidth(),target.height()/image.getHeight());
+                float width=image.getWidth()*scale,height=image.getHeight()*scale;
+                paint.setColor(0xffffffff);
+                canvas.drawBitmap(image,null,new RectF(box.centerX()-width/2,box.centerY()-height/2,box.centerX()+width/2,box.centerY()+height/2),paint);
+            }else{
+                paint.setColor(0xff48566b);paint.setTextSize(box.height()*.48f);paint.setTextAlign(Paint.Align.CENTER);
+                canvas.drawText(fallback,box.centerX(),box.centerY()-(paint.ascent()+paint.descent())/2,paint);
+            }
+            canvas.restoreToCount(saved);
+        }
+        @Override public void setAlpha(int alpha){paint.setAlpha(alpha);invalidateSelf();}
+        @Override public void setColorFilter(ColorFilter filter){paint.setColorFilter(filter);invalidateSelf();}
+        @Override public int getOpacity(){return PixelFormat.TRANSLUCENT;}
+    }
+
+    private int dp(int value){return Math.round(value*activity.getResources().getDisplayMetrics().density);}
 
     /** selection 为空表示管理模式，否则将实际可解析的相对路径交回属性输入框。 */
     public void show(Scope scope, Kind kind, Callback<String> selection) {
@@ -180,14 +306,18 @@ public final class ThemeMediaDialog {
     }
 
     private static Bitmap thumbnail(File file) throws IOException {
+        return thumbnail(file,640);
+    }
+
+    private static Bitmap thumbnail(File file,int limit) throws IOException {
         if (SvgBackgroundDrawable.isSvg(file.getName()))
-            return SvgBackgroundDrawable.load(file).thumbnail(640);
+            return SvgBackgroundDrawable.load(file).thumbnail(limit);
         BitmapFactory.Options options = new BitmapFactory.Options();
         options.inJustDecodeBounds = true;
         BitmapFactory.decodeFile(file.getAbsolutePath(), options);
         if (options.outWidth <= 0 || options.outHeight <= 0) return null;
         options.inSampleSize = 1;
-        while (Math.max(options.outWidth, options.outHeight) / options.inSampleSize > 640) options.inSampleSize *= 2;
+        while (Math.max(options.outWidth, options.outHeight) / options.inSampleSize > limit) options.inSampleSize *= 2;
         options.inJustDecodeBounds = false;
         return BitmapFactory.decodeFile(file.getAbsolutePath(), options);
     }

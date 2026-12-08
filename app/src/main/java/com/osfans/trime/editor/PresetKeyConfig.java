@@ -11,6 +11,8 @@ final class PresetKeyConfig {
     static final String[] BOOL={"sticky","repeatable","functional"};
     static final String[] BOOL_TITLES={"粘滞按键","连续触发","功能键"};
     final String name;
+    final String icon;
+    final String[] stateIcons;
     final boolean local, fallback, editable;
     final String[] values=new String[TEXT.length];
     final boolean[] valid=new boolean[TEXT.length];
@@ -19,7 +21,9 @@ final class PresetKeyConfig {
     boolean statesEditable=true;
     String fallbackLiteral;
     private PresetKeyConfig(String name,LuaValue v,boolean local,boolean fallback){
-        this.name=name;this.local=local;this.fallback=fallback;editable=v.istable();
+        this.name=name;this.local=local;this.fallback=fallback;editable=v.istable();icon=editable&&v.get("icon").type()==LuaValue.TSTRING?v.get("icon").tojstring():"";
+        LuaValue icons=editable?v.get("state_icons"):LuaValue.NIL;
+        stateIcons=icons.istable()?new String[]{icons.get(1).optjstring(""),icons.get(2).optjstring("")}:null;
         if(!editable)return;
         for(int i=0;i<TEXT.length;i++){LuaValue x=v.get(TEXT[i]);valid[i]=x.isnil()||x.type()==LuaValue.TSTRING;values[i]=x.isnil()?null:x.tojstring();}
         for(int i=0;i<BOOL.length;i++){LuaValue x=v.get(BOOL[i]);flags[i]=x.isnil()?0:x.isboolean()?(x.toboolean()?2:1):-1;}

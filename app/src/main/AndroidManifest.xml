@@ -68,6 +68,8 @@ SPDX-License-Identifier: GPL-3.0-or-later
             </intent-filter>
         </activity>
         <activity android:name="com.osfans.trime.ToolActivity" />
+        <activity android:name="com.osfans.trime.share.OnlineSchemaActivity" android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
         <activity
             android:name="com.osfans.trime.share.ResourceShareActivity"
             android:exported="false"

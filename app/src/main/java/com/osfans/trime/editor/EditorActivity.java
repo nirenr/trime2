@@ -135,9 +135,9 @@ public class EditorActivity extends Activity {
     private void endWork(){if(delayedProgress!=null){main.removeCallbacks(delayedProgress);delayedProgress=null;}busy=false;if(menuButtonsView!=null)menuButtonsView.setBusy(false);if(progress!=null){progress.dismiss();progress=null;}}
     private void cancelPreview(){previewVersion++;if(pendingPreview!=null)main.removeCallbacks(pendingPreview);previewScheduled=false;latestPreview=null;if(previewTask!=null){previewTask.cancel(false);previews.purge();}}
     @Override protected void onDestroy(){if(mediaDialog!=null)mediaDialog.stopPlayback();if(unregisterBackCallback!=null){unregisterBackCallback.run();unregisterBackCallback=null;}if(codeEditor!=null)codeEditor.cancelSpanning();destroyed=true;cancelPaletteOverview();cancelPaletteList();cancelPreview();main.removeCallbacksAndMessages(null);io.shutdown();previews.shutdownNow();resources.shutdownNow();if(progress!=null)progress.dismiss();super.onDestroy();}
-    private static class Parsed { Globals model,palette; PaletteProperties schema; PaletteGroupSnapshot groups; Exception failure; File styleDir; ThemeServiceConfig[] services; List<PresetKeyConfig> presetKeys; String presetError; String paletteNotice; SchemaDocument scheme; }
+    private static class Parsed { Globals model,palette; PaletteProperties schema; PaletteGroupSnapshot groups; Exception failure; File styleDir; ThemeServiceConfig[] services; List<PresetKeyConfig> presetKeys; String presetError; String paletteNotice; SchemaDocument scheme; boolean appearanceUpdated; }
     private Parsed parse(String input,boolean show){return parse(input,show,baseSource);}
-    private Parsed parse(String input,boolean show,String base){Parsed r=new Parsed();if(!show)return r;try{if(mode==3){r.scheme=new SchemaDocument(input);return r;}r.model=mode==1?paletteEdits.evaluate(base,input):evaluatePatched(base,input);if(mode==0){r.services=new ThemeServiceConfig[]{ThemeServiceConfig.read(r.model,"ai_config"),ThemeServiceConfig.read(r.model,"asr_config")};try{r.presetKeys=PresetKeyConfig.read(r.model,evaluate(readDefaultTheme()));}catch(Exception e){r.presetError=e.getMessage();}}if(mode==1)buildPalette(r);if(mode==2){Globals theme=null;try{theme=evaluateFile(new File(Config.getThemeDir(Config.getTheme()),"main.lua"));r.presetKeys=PresetKeyConfig.read(theme,evaluate(readDefaultTheme()));}catch(Exception e){r.presetError=e.toString();if(theme==null)try{theme=evaluate(readDefaultTheme());r.presetKeys=PresetKeyConfig.read(theme,theme);}catch(Exception ignored){}}loadKeyboardPalette(r,theme);}}catch(Exception e){r.failure=e;}return r;}
+    private Parsed parse(String input,boolean show,String base){Parsed r=new Parsed();r.appearanceUpdated=mode<2&&LuaPatchManager.isBaseUpdated(base,input);if(!show)return r;try{if(mode==3){r.scheme=new SchemaDocument(input);return r;}r.model=mode==1?paletteEdits.evaluate(base,input):evaluatePatched(base,input);if(mode==0){r.services=new ThemeServiceConfig[]{ThemeServiceConfig.read(r.model,"ai_config"),ThemeServiceConfig.read(r.model,"asr_config")};try{r.presetKeys=PresetKeyConfig.read(r.model,evaluate(readDefaultTheme()));}catch(Exception e){r.presetError=e.getMessage();}}if(mode==1)buildPalette(r);if(mode==2){Globals theme=null;try{theme=evaluateFile(new File(Config.getThemeDir(Config.getTheme()),"main.lua"));r.presetKeys=PresetKeyConfig.read(theme,evaluate(readDefaultTheme()));}catch(Exception e){r.presetError=e.toString();if(theme==null)try{theme=evaluate(readDefaultTheme());r.presetKeys=PresetKeyConfig.read(theme,theme);}catch(Exception ignored){}}loadKeyboardPalette(r,theme);}}catch(Exception e){r.failure=e;}return r;}
     private void buildPalette(Parsed r){
         r.palette=r.model;r.schema=new PaletteProperties(r.model,paletteCatalog());r.groups=new PaletteGroupSnapshot(r.model,r.schema);
         String theme=scopedStyleTheme==null?Config.getTheme():scopedStyleTheme.getName();
@@ -149,12 +149,13 @@ public class EditorActivity extends Activity {
         }
         r.presetKeys=palettePresetCache;
     }
-    private void install(Parsed r){model=r.model;palette=r.palette;paletteSchema=r.schema;paletteGroups=r.groups;parseFailure=r.failure;activeStyleDir=r.styleDir;themeServices=r.services;presetKeys=r.presetKeys;presetError=r.presetError;paletteNotice=r.paletteNotice;schemeDocument=r.scheme;}
+    private void install(Parsed r){model=r.model;palette=r.palette;paletteSchema=r.schema;paletteGroups=r.groups;parseFailure=r.failure;activeStyleDir=r.styleDir;themeServices=r.services;presetKeys=r.presetKeys;presetError=r.presetError;paletteNotice=r.paletteNotice;schemeDocument=r.scheme;appearanceUpdated=r.appearanceUpdated;}
+    private boolean appearanceUpdated;
     private String paletteNotice;
     private String readAsset(String path) throws IOException {try(InputStream in=getAssets().open(path);ByteArrayOutputStream out=new ByteArrayOutputStream()){byte[] buf=new byte[8192];int n;while((n=in.read(buf))!=-1)out.write(buf,0,n);return new String(out.toByteArray(),StandardCharsets.UTF_8);}}
     private void loadKeyboardPalette(Parsed r,Globals theme){
         String name=Config.getStyle();File dir=new File(Config.getStyleDir(name));
-        try{File base=new File(dir,"main.lua");String baseText=read(base);r.palette=evaluatePalette(baseText,theme);LuaPatchManager.applyChecked(r.palette,r.palette,baseText,LuaPatchManager.read(base));r.styleDir=dir;r.paletteNotice="当前样式："+name;return;}catch(Exception e){r.paletteNotice="当前样式加载失败，使用内置白昼预览："+e.getMessage();}
+        try{File base=new File(dir,"main.lua");String baseText=read(base),patch=LuaPatchManager.read(base);r.palette=evaluatePalette(baseText,theme);LuaPatchManager.apply(r.palette,r.palette,patch);r.styleDir=dir;r.paletteNotice="当前样式："+name+(LuaPatchManager.isBaseUpdated(baseText,patch)?"\n"+LuaPatchManager.updateMessage("样式"):"");return;}catch(Exception e){r.paletteNotice="当前样式加载失败，使用内置白昼预览："+e.getMessage();}
         try{r.palette=evaluatePalette(readAsset("themes/default/styles/light/main.lua"),theme);r.styleDir=new File(Config.getStyleDir("light"));}catch(Exception e){r.paletteNotice="样式解析失败："+e.getMessage();}
     }
     private Globals evaluatePalette(String input,Globals theme){Globals g=evaluate("");if(theme!=null){org.luaj.LuaTable mt=new org.luaj.LuaTable();mt.set("__index",theme);g.setmetatable(mt);}g.load(input,"palette preview").call();return g;}
@@ -484,14 +485,17 @@ public class EditorActivity extends Activity {
             schemeLocation.clear();
             install(result.parsed);
             render();
+            if(appearanceUpdated)Toast.makeText(this,LuaPatchManager.updateMessage(mode==0?"主题":"样式"),Toast.LENGTH_LONG).show();
         });
     }
-    private Globals evaluatePatched(String base,String patch){Globals g=evaluate(base);LuaPatchManager.applyChecked(g,g,base,patch);return g;}
-    private Globals evaluateFile(File f)throws IOException{return evaluatePatched(read(f),LuaPatchManager.read(f));}
-    private String compact(String previous,String code){Globals g=evaluate(baseSource);LuaPatchManager.Snapshot before=new LuaPatchManager.Snapshot(g);LuaPatchManager.applyChecked(g,g,baseSource,previous);g.load(code,"editor change").call();return LuaPatchManager.bindToBase(baseSource,before.delta());}
+    private void applyEditorPatch(Globals g,String base,String patch){if(mode<2)LuaPatchManager.apply(g,g,patch);else LuaPatchManager.applyChecked(g,g,base,patch);}
+    private Globals evaluatePatched(String base,String patch){Globals g=evaluate(base);applyEditorPatch(g,base,patch);return g;}
+    private Globals evaluateFile(File f)throws IOException{Globals g=evaluate(read(f));LuaPatchManager.applyFile(g,g,f);return g;}
+    private String compact(String previous,String code){Globals g=evaluate(baseSource);LuaPatchManager.Snapshot before=new LuaPatchManager.Snapshot(g);applyEditorPatch(g,baseSource,previous);g.load(code,"editor change").call();return LuaPatchManager.bindToBase(baseSource,before.delta());}
     private Globals newEditorGlobals(){Globals g=JsePlatform.standardGlobals();for(String k:new String[]{"io","os","luajava","debug","package","require","dofile","loadfile","load","loadstring","module"})g.set(k,LuaValue.NIL);return g;}
     private Globals evaluate(String s){Globals g=newEditorGlobals();g.load(s,"editor").call();return g;}
     private void render(){cancelPaletteOverview();cancelPaletteList();paletteOverview=null;paletteDetail=null;paletteList=null;paletteButtonLists=null;paletteButtonGroup=null;paletteDetailGroup=null;if(codePane!=null){if(codeEditor!=null)codeEditor.cancelSpanning();root.removeView(codePane);codePane=null;codeEditor=null;}scroll.setVisibility(View.VISIBLE);panel.removeAllViews();refreshEditorMenu();if(file==null)return;if(mergeDraft!=null){renderMergePreview();return;}if(editingBase||!visual){renderLuaSource();return;}updateEditorSubtitle(false);
+        if(appearanceUpdated)text(panel,LuaPatchManager.updateMessage(mode==0?"主题":"样式")+"可在右上角菜单清除补丁，保存后生效。");
         if(menuButtonsScreen&&parseFailure==null){renderMenuButtons();return;}
         try{if(parseFailure!=null)throw parseFailure;if(mode==0){section(panel,"主题属性","编辑主题基本信息及默认资源。");for(String k:new String[]{"name","author","version","description","style","keyboard"})field(panel,k,k,false);if(themeServices!=null)for(ThemeServiceConfig service:themeServices)renderThemeService(service);renderPresetKeys();}
         if(mode==1){renderPalette();}
@@ -672,7 +676,8 @@ public class EditorActivity extends Activity {
     private String propertyName(String key) {
         String glassTitle=GlassFields.title(key);if(glassTitle!=null)return glassTitle;
         switch(key) {
-            case "menu":return "菜单";case "switch":return "方案开关";case "schema":return "方案选择";case "title":return "菜单标题栏";
+            case "menu":return "菜单";case "entry":return "首行入口";case "switch":return "方案开关";case "schema":return "选择列表";case "title":return "菜单标题栏";
+            case "group_icon":return "方案组图标";case "schema_icon":return "输入方案图标";case "theme_icon":return "主题图标";case "style_icon":return "样式图标";
             case "column_count":return "每行列数";case "spacing":return "按钮间距";case "icon_width":return "图标区域宽度";case "icon_height":return "图标区域高度";case "secondary_text_color":return "次要文字颜色";case "secondary_text_size":return "另一状态字号";case "label_text_size":return "标签字号";case "divider_color":return "分隔线颜色";case "config_icon":return "配置图标";case "back_icon":return "返回图标";case "icon_background_color":return "方案图标背景";case "icon_color":return "方案图标颜色";case "icon":return "图标";case "item_height":return "按钮高度";case "icon_size":return "图标大小";case "show_labels":return "显示按钮名称";
             case "name": return "名称"; case "author": return "作者";
             case "version": return "版本"; case "description": return "说明";
@@ -1017,21 +1022,55 @@ public class EditorActivity extends Activity {
     }
     private LuaValue menuPresets(){
         org.luaj.LuaTable result=new org.luaj.LuaTable();
-        if(presetKeys!=null)for(PresetKeyConfig key:presetKeys){org.luaj.LuaTable entry=new org.luaj.LuaTable();for(int i=0;i<PresetKeyConfig.TEXT.length;i++)if(key.values[i]!=null)entry.set(PresetKeyConfig.TEXT[i],key.values[i]);if(key.states!=null){org.luaj.LuaTable states=new org.luaj.LuaTable();for(int i=0;i<key.states.length;i++)if(key.states[i]!=null)states.set(i+1,key.states[i]);entry.set("states",states);}result.set(key.name,entry);}
+        if(presetKeys!=null)for(PresetKeyConfig key:presetKeys){org.luaj.LuaTable entry=new org.luaj.LuaTable();for(int i=0;i<PresetKeyConfig.TEXT.length;i++)if(key.values[i]!=null)entry.set(PresetKeyConfig.TEXT[i],key.values[i]);if(!key.icon.isEmpty())entry.set("icon",key.icon);if(key.stateIcons!=null){org.luaj.LuaTable icons=new org.luaj.LuaTable();for(int i=0;i<key.stateIcons.length;i++)icons.set(i+1,key.stateIcons[i]);entry.set("state_icons",icons);}if(key.states!=null){org.luaj.LuaTable states=new org.luaj.LuaTable();for(int i=0;i<key.states.length;i++)if(key.states[i]!=null)states.set(i+1,key.states[i]);entry.set("states",states);}result.set(key.name,entry);}
         return result;
     }
     private void renderMenuButtons(){
+        final LuaValue presets=menuPresets();
+        final Map<String,String> targetNames=new HashMap<>();
         menuButtonsView=new MenuButtonEditorView(this,new MenuButtonEditorView.Host(){
             public boolean remove(int index){return changeMenuButtons(list->StyleButtonLists.remove(list,index));}
             public boolean move(int from,int to){return changeMenuButtons(list->StyleButtonLists.swap(list,from,to));}
             public boolean add(String id){return changeMenuButtons(list->MenuButtonConfig.add(list,id));}
-            public boolean apply(int index,boolean adding,String label,String icon,String kind,String payload){return changeMenuButtons(list->MenuButtonConfig.configure(list,index,adding,label,icon,kind,payload),()->menuButtonsView.collapse());}
+            public boolean apply(int index,boolean adding,String label,String icon,String kind,String payload){
+                MenuButtonConfig.Presentation defaults=describeAction(kind,payload);
+                return changeMenuButtons(list->{MenuButtonConfig.configure(list,index,adding,label,icon,kind,payload,presets);if(!kind.equals("keep"))list.get(index).set("default_label",defaults.label);},()->menuButtonsView.collapse());
+            }
             public void chooseEvent(java.util.function.Consumer<String> result){
                 LinearLayout box=column();String[] value={""};addKeyEventSelector(box,"click",value,0);
                 AlertDialog dialog=new AlertDialog.Builder(EditorActivity.this).setTitle("选择按键事件").setView(box).setNegativeButton("取消",null).setPositiveButton("应用",null).create();
                 dialog.setOnShowListener(d->dialog.getButton(-1).setOnClickListener(v->{if(value[0].trim().isEmpty()){Toast.makeText(EditorActivity.this,"请选择或输入事件",Toast.LENGTH_SHORT).show();return;}result.accept(value[0]);dialog.dismiss();}));dialog.show();
             }
-            public void chooseImage(java.util.function.Consumer<String> result){mediaDialog().show(editingMediaScope(),ThemeMediaFiles.Kind.IMAGE,value->{if(!value.toLowerCase(Locale.ROOT).endsWith(".png")){Toast.makeText(EditorActivity.this,"按钮图标请选择 PNG 图片",Toast.LENGTH_SHORT).show();return;}result.accept(value);});}
+            public void chooseImage(String current,int index,String label,String kind,String payload,java.util.function.Consumer<String> result){
+                MenuButtonConfig.Presentation defaults=describeAction(kind,payload);
+                String defaultLabel=label.isEmpty()?defaults.label:label,defaultImage=defaultLabel;
+                // Resolve a copy with the default option, even while a fixed PNG is selected.
+                org.luaj.LuaTable draft=new org.luaj.LuaTable();
+                if(index>0)draft.set(1,styleButtons(StyleButtonLists.MENU).get(index));
+                try{
+                    MenuButtonConfig.configure(draft,1,index<0,label,MenuButtonConfig.DEFAULT_ICON,kind,payload,presets);
+                    if(!kind.equals("keep"))draft.get(1).set("default_label",defaults.label);
+                    com.osfans.trime.keyboard.MenuKeyState.Display display=com.osfans.trime.keyboard.MenuKeyState.resolve(draft.get(1),presets,defaults.label,name->false);
+                    defaultLabel=display.label;defaultImage=display.icon;
+                }catch(IllegalArgumentException ignored){/* Incomplete forms can still choose an icon. */}
+                mediaDialog().showIcons(editingMediaScope(),current.equals(MenuButtonConfig.DEFAULT_ICON)?null:current,defaultImage,defaultLabel,value->result.accept(value==null?MenuButtonConfig.DEFAULT_ICON:value));
+            }
+            public MenuButtonConfig.Presentation describeEvent(String event){return MenuButtonConfig.presentation(event,presets);}
+            public MenuButtonConfig.Presentation describeAction(String kind,String payload){
+                if(MenuButtonConfig.targeted(kind)){String label=targetNames.get(kind+"/"+payload.trim());if(label!=null)return new MenuButtonConfig.Presentation(label,label);}
+                return MenuButtonConfig.presentation(kind,payload,presets);
+            }
+            public void chooseTarget(String kind,java.util.function.Consumer<String> result){
+                File theme=scopedStyleTheme!=null?scopedStyleTheme:new File(Config.getThemeDir(Config.getTheme()));
+                File styleDir=previewStyleDir();if(mode==1&&styleDir!=null&&styleDir.getParentFile()!=null)theme=styleDir.getParentFile().getParentFile();
+                final File targetTheme=theme;final MenuButtonEditorView view=menuButtonsView;
+                background("正在读取"+MenuButtonConfig.targetTitle(kind)+"…",180,()->{TrimeService service=TrimeService.getInstance();return new MenuTargetChoices(kind,targetTheme,service==null?null:service.getRime());},choices->{
+                    if(view!=menuButtonsView||!view.isFormOpen())return;
+                    if(choices.items.isEmpty()){Toast.makeText(EditorActivity.this,"暂无可选"+MenuButtonConfig.targetTitle(kind)+"，可以直接输入 ID",Toast.LENGTH_SHORT).show();return;}
+                    String[] labels=new String[choices.items.size()];for(int i=0;i<labels.length;i++){MenuTargetChoices.Item item=choices.items.get(i);labels[i]=item.title();targetNames.put(kind+"/"+item.id,item.label);}
+                    new AlertDialog.Builder(EditorActivity.this).setTitle("选择"+MenuButtonConfig.targetTitle(kind)).setItems(labels,(dialog,index)->result.accept(choices.items.get(index).id)).setNegativeButton("取消",null).show();
+                });
+            }
             public void bindImage(TextView target,String name,int color,int size){
                 File dir=previewStyleDir();android.content.res.Resources res=getResources();
                 resource(()->previewIcons.span(res,dir,name,color,size),span->{if(span instanceof android.text.Spanned){target.setCompoundDrawables(null,null,null,null);target.setText(span);}});
@@ -1104,14 +1143,23 @@ public class EditorActivity extends Activity {
         text(box,"方案切换和方案开关由菜单固定提供，不受本列表影响。");
         LuaValue click=entry.istable()?entry.get("click"):entry;
         String[] selected={click.type()==LuaValue.TSTRING?click.tojstring():""};
-        text(box,"按键事件 · 预设按键或直接输入");addKeyEventSelector(box,"click",selected,0);
+        text(box,"按键事件 · 预设按键或直接输入");TextView eventSelector=addKeyEventSelector(box,"click",selected,0);
         if(!adding&&selected[0].isEmpty())text(box,"留空保留原有事件；复杂 Lua 事件也可切换源码编辑。");
         text(box,"显示名称（留空使用事件名称）");EditText label=new EditText(this);label.setSingleLine(true);styleInput(label);label.setText(entry.istable()?entry.get("label").optjstring(""):"");box.addView(label);
         text(box,"图标名称（留空按显示名称查找图片）");EditText icon=new EditText(this);icon.setSingleLine(true);styleInput(icon);icon.setHint("例如：菜单 或 menu.png");icon.setText(entry.istable()?entry.get("icon").optjstring(""):"");box.addView(icon);
+        final LuaValue presets=menuPresets();MenuButtonConfig.Presentation initial=MenuButtonConfig.presentation(selected[0],presets);
+        String[] suggested={initial.label,initial.icon};
+        eventSelector.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){
+            if(selected[0].trim().isEmpty())return;
+            MenuButtonConfig.Presentation match=MenuButtonConfig.presentation(selected[0],presets);
+            if(label.getText().toString().trim().isEmpty()||label.getText().toString().equals(suggested[0]))label.setText(match.label);
+            if(icon.getText().toString().trim().isEmpty()||icon.getText().toString().equals(suggested[1]))icon.setText(match.icon);
+            suggested[0]=match.label;suggested[1]=match.icon;
+        }public void afterTextChanged(Editable text){}});
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle(adding?"添加菜单按钮":"编辑菜单按钮").setView(wrap(box)).setNegativeButton("取消",null).setPositiveButton("应用",null).create();
         dialog.setOnShowListener(d->dialog.getButton(-1).setOnClickListener(v->{
             if(adding&&selected[0].trim().isEmpty()){Toast.makeText(this,"请选择或输入按键事件",Toast.LENGTH_SHORT).show();return;}
-            if(changeStyleButtons(StyleButtonLists.MENU,list->StyleButtonLists.configureMenu(list,index,adding,selected[0],label.getText().toString(),icon.getText().toString())))dialog.dismiss();
+            if(changeStyleButtons(StyleButtonLists.MENU,list->{StyleButtonLists.configureMenu(list,index,adding,selected[0],label.getText().toString(),icon.getText().toString());MenuButtonConfig.followEvent(list.get(index),presets);}))dialog.dismiss();
         }));dialog.show();
     }
     private String styleButtonStyle(String path,LuaValue entry){
@@ -1734,7 +1782,7 @@ public class EditorActivity extends Activity {
     }
 
     private void menuSample(LinearLayout parent){
-        text(parent,"菜单面板 · 方案控件固定保留");
+        text(parent,"菜单面板 · 首行入口与方案开关固定保留");
         for(android.view.ViewParent p=parent;p instanceof android.view.ViewGroup&&p!=scroll;p=p.getParent())com.osfans.trime.keyboard.MenuPanelUi.allowShadows((android.view.ViewGroup)p);
         LuaValue menu=com.osfans.trime.keyboard.MenuStyle.resolve(palette);
         com.osfans.trime.keyboard.MenuPanelUi components=new com.osfans.trime.keyboard.MenuPanelUi(this,menu,new com.osfans.trime.keyboard.MenuPanelUi.Media(){
@@ -1747,11 +1795,14 @@ public class EditorActivity extends Activity {
         else if(!hasSharedPreviewParent(parent))sharedPreviewBackground(panel);
         parent.addView(panel);markBackdrop(panel,"menu");
         panel.addView(components.header(false,()->{},()->{}),new LinearLayout.LayoutParams(-1,size("menu.title","height",40,80)));
-        LinearLayout.LayoutParams schemeLp=new LinearLayout.LayoutParams(-1,size("menu.schema","height",48,100));schemeLp.bottomMargin=dp(6);panel.addView(components.schema("示例方案",false,true,()->{}),schemeLp);
-        LinearLayout switches=new LinearLayout(this);com.osfans.trime.keyboard.MenuPanelUi.allowShadows(switches);LinearLayout.LayoutParams switchLp=new LinearLayout.LayoutParams(-1,size("menu.switch","height",44,100));switchLp.bottomMargin=dp(6);panel.addView(switches,switchLp);
-        for(String[] states:new String[][]{{"中文","英文"},{"简体","繁體"},{"半角","全角"},{"中文","西文"}}){LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-1,1);lp.setMargins(dp(3),0,dp(3),0);switches.addView(components.option(states[0],states[1],()->{}),lp);}
+        LinearLayout entries=new LinearLayout(this);com.osfans.trime.keyboard.MenuPanelUi.allowShadows(entries);
+        LinearLayout.LayoutParams entryLp=new LinearLayout.LayoutParams(-1,size("menu.entry","height",64,140));entryLp.bottomMargin=dp(menu.get("spacing").optint(4));panel.addView(entries,entryLp);
+        String[] labels={"方案组","输入方案","主题","样式"},current={"默认方案组","小鹤双拼","默认主题",value(palette,"name").optjstring("当前样式")},icons={"group_icon","schema_icon","theme_icon","style_icon"};
+        for(int i=0;i<labels.length;i++){LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-1,1);if(i>0)lp.leftMargin=dp(menu.get("spacing").optint(4));entries.addView(components.entry(labels[i],current[i],menu.get("entry").get(icons[i]).optjstring(labels[i]),()->{}),lp);}
+        components.options(panel,new String[][]{{"中文","英文"},{"简体","繁體"},{"半角","全角"}},null,size("menu.switch","height",44,100),dp(menu.get("spacing").optint(4)));
         LinearLayout.LayoutParams divider=new LinearLayout.LayoutParams(-1,dp(1));divider.bottomMargin=dp(6);panel.addView(components.divider(),divider);
-        LuaValue keys=styleButtons(StyleButtonLists.MENU);int columns=Math.max(1,Math.min(8,menu.get("column_count").optint(4))),count=Math.min(keys.length(),16),spacing=dp(menu.get("spacing").optint(6));
+        LuaValue keys=styleButtons(StyleButtonLists.MENU);int columns=Math.max(1,Math.min(8,menu.get("column_count").optint(4))),count=Math.min(keys.length(),16),spacing=dp(menu.get("spacing").optint(4));
+        final LuaValue menuPresets=menuPresets();
         LinearLayout line=null;
         for(int i=1;i<=count;i++){
             if((i-1)%columns==0){line=new LinearLayout(this);com.osfans.trime.keyboard.MenuPanelUi.allowShadows(line);LinearLayout.LayoutParams row=new LinearLayout.LayoutParams(-1,size("menu","item_height",56,160));row.bottomMargin=spacing;panel.addView(line,row);}
@@ -1760,18 +1811,17 @@ public class EditorActivity extends Activity {
             if(named.type()==LuaValue.TSTRING&&value(palette,named.tojstring()).istable()){
                 LuaValue source=value(palette,named.tojstring());org.luaj.LuaTable copy=new org.luaj.LuaTable(),meta=new org.luaj.LuaTable();for(LuaValue key:source.checktable().keys())copy.set(key,source.get(key));meta.set("__index",buttonFace);copy.setmetatable(meta);buttonFace=copy;
             }
-            LuaValue modeAction=entry.istable()&&!entry.get("click").isnil()?entry.get("click"):entry;
-            if(modeAction.type()==LuaValue.TSTRING&&presetKeys!=null)for(PresetKeyConfig preset:presetKeys)if(preset.name.equals(modeAction.tojstring())){
-                org.luaj.LuaTable action=new org.luaj.LuaTable();for(int k=0;k<PresetKeyConfig.TEXT.length;k++)if(preset.values[k]!=null)action.set(PresetKeyConfig.TEXT[k],preset.values[k]);modeAction=action;break;
-            }
-            String modeToggle=com.osfans.trime.keyboard.MenuStyle.modeToggle(modeAction,LuaValue.NIL);
+            String modeToggle=com.osfans.trime.keyboard.MenuKeyState.toggle(entry,menuPresets);
             LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-1,1);lp.setMargins(spacing/2,0,spacing/2,0);
-            if(modeToggle.isEmpty())line.addView(components.tile(label,image,buttonFace,()->{}),lp);
+            if(modeToggle.isEmpty()){
+                com.osfans.trime.keyboard.MenuKeyState.Display display=com.osfans.trime.keyboard.MenuKeyState.resolve(entry,menuPresets,label,name->false);
+                line.addView(components.tile(display.label,display.icon,display.fallback,buttonFace,null,()->{}),lp);
+            }
             else{
                 final LuaValue tileFace=buttonFace;
                 class TogglePreview implements Runnable {
                     boolean enabled;View view;
-                    View create(){return components.tile(label,image,tileFace,enabled,this);}
+                    View create(){com.osfans.trime.keyboard.MenuKeyState.Display display=com.osfans.trime.keyboard.MenuKeyState.resolve(entry,menuPresets,label,name->enabled);return components.tile(display.label,display.icon,display.fallback,tileFace,display.enabled,this);}
                     public void run(){enabled=!enabled;android.view.ViewGroup owner=(android.view.ViewGroup)view.getParent();int index=owner.indexOfChild(view);owner.removeViewAt(index);view=create();owner.addView(view,index,lp);}
                 }
                 TogglePreview toggle=new TogglePreview();toggle.view=toggle.create();line.addView(toggle.view,lp);
@@ -2084,7 +2134,7 @@ public class EditorActivity extends Activity {
             .setNegativeButton("取消",null).setPositiveButton("应用",(d,w)->setKeyEvent(target,values,index,input.getText().toString())).create();
         dialog.show();input.requestFocus();dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
     }
-    private void addKeyEventSelector(LinearLayout box,String field,String[] values,int index){
+    private TextView addKeyEventSelector(LinearLayout box,String field,String[] values,int index){
         LinearLayout row=new LinearLayout(this);row.setGravity(android.view.Gravity.CENTER_VERTICAL);
         row.setPadding(dp(14),dp(8),dp(14),dp(8));row.setMinimumHeight(dp(56));ui.clickable(row,ui.surface,12,ui.muted);
         TextView value=ui.label("",15,ui.ink,false);value.setSingleLine(true);value.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -2092,7 +2142,7 @@ public class EditorActivity extends Activity {
         TextView arrow=ui.label("⌄",24,ui.accent,true);arrow.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);row.addView(arrow,new LinearLayout.LayoutParams(dp(28),-2));
         setKeyEvent(value,values,index,values[index]);
         row.setFocusable(true);row.setOnClickListener(v->chooseKeyEvent(value,field,values,index));
-        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.setMargins(0,0,0,dp(8));box.addView(row,lp);
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.setMargins(0,0,0,dp(8));box.addView(row,lp);return value;
     }
     private void insertKey(String path,int index,boolean percent){
         org.luaj.LuaTable key=new org.luaj.LuaTable();key.set("click",LuaValue.valueOf("a"));
@@ -2191,17 +2241,19 @@ public class EditorActivity extends Activity {
         final String input=codeEditor.getText().toString(),previous=baseSource,patch=original;
         final File target=file;
         if(input.equals(previous)){Toast.makeText(this,"原始源码没有修改",Toast.LENGTH_SHORT).show();return;}
-        if(!patch.trim().isEmpty()){
+        if(mode>=2&&!patch.trim().isEmpty()){
             new AlertDialog.Builder(this).setTitle("原始源码与已有补丁").setMessage("原始源码变更可能导致旧补丁中的按键或行索引错位。继续将备份原始源码与旧补丁，并移除生效的旧补丁；不会自动重绑。取消可保留当前编辑内容。")
                 .setNegativeButton("取消",null).setPositiveButton("备份并保存",(d,w)->writeBaseSource(target,input,previous,patch)).show();return;
         }
         writeBaseSource(target,input,previous,patch);
     }
     private void writeBaseSource(File target,String input,String previous,String patch){
+        final boolean keepPatch=mode<2&&!patch.trim().isEmpty();
         background("正在校验并保存原始源码…",()->{
             if(!read(target).equals(previous))throw new IOException("原始文件已被其他程序修改，请重新打开后编辑");
             if(!LuaPatchManager.read(target).equals(patch))throw new IOException("补丁已变化，请重新打开后编辑");
             Parsed parsed=parse("",true,input);if(parsed.failure!=null)throw parsed.failure;
+            if(keepPatch)parsed=parse(patch,true,input);
             File parent=target.getParentFile();File tmp=File.createTempFile("editor-base-", ".tmp",parent);
             File sidecar=LuaPatchManager.file(target),patchBackup=null;
             boolean moved=false,committed=false;
@@ -2210,8 +2262,12 @@ public class EditorActivity extends Activity {
                 try(FileOutputStream out=new FileOutputStream(new File(parent,target.getName()+".editor.bak"))){out.write(previous.getBytes(StandardCharsets.UTF_8));out.getFD().sync();}
                 if(!patch.trim().isEmpty()){
                     patchBackup=File.createTempFile(sidecar.getName()+"-", ".editor.bak",parent);
-                    if(!sidecar.renameTo(patchBackup)){patchBackup.delete();throw new IOException("无法备份旧补丁");}
-                    moved=true;
+                    if(keepPatch){
+                        try(FileOutputStream out=new FileOutputStream(patchBackup)){out.write(patch.getBytes(StandardCharsets.UTF_8));out.getFD().sync();}
+                    }else{
+                        if(!sidecar.renameTo(patchBackup)){patchBackup.delete();throw new IOException("无法备份旧补丁");}
+                        moved=true;
+                    }
                 }
                 if(!tmp.renameTo(target))throw new IOException("无法替换原始文件");
                 committed=true;
@@ -2220,7 +2276,7 @@ public class EditorActivity extends Activity {
                 if(moved&&!committed&&!patchBackup.renameTo(sidecar))throw new IOException("无法恢复旧补丁，备份位于："+patchBackup.getAbsolutePath());
             }
             return parsed;
-        },parsed->{baseSource=input;if(!patch.trim().isEmpty())source=original="";install(parsed);updateEditorSubtitle(true);Toast.makeText(this,(patch.trim().isEmpty()?"原始源码已保存。":"原始源码已保存，旧补丁已备份并移除。")+refreshSavedLua(target),Toast.LENGTH_LONG).show();});
+        },parsed->{baseSource=input;if(!keepPatch&&!patch.trim().isEmpty())source=original="";install(parsed);updateEditorSubtitle(true);Toast.makeText(this,(keepPatch?"原始源码已保存。"+LuaPatchManager.updateMessage(mode==0?"主题":"样式"):patch.trim().isEmpty()?"原始源码已保存。":"原始源码已保存，旧补丁已备份并移除。")+refreshSavedLua(target),Toast.LENGTH_LONG).show();});
     }
     /** Called on the main thread only after the file transaction succeeds.
      * Match the actual base file, not merely its name (many themes use main.lua).

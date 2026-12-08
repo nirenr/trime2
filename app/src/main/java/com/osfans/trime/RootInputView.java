@@ -117,6 +117,18 @@ public class RootInputView extends FrameLayout {
 
     @Override
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+        // Window metrics can still describe the previous rotation while this view is rebuilt.
+        // The host's measure is authoritative, including split-screen and side system insets.
+        if(MeasureSpec.getMode(widthMeasureSpec)!=MeasureSpec.UNSPECIFIED&&mCenterLayout!=null){
+            int available=Math.max(0,MeasureSpec.getSize(widthMeasureSpec)-getPaddingLeft()-getPaddingRight());
+            if(available>0){
+                mMaxWidth=available;
+                int width=mService.getWidth(available);
+                ViewGroup.LayoutParams lp=mCenterLayout.getLayoutParams();
+                if(lp.width!=width){lp.width=width;mCenterLayout.setLayoutParams(lp);}
+                if(Config.isFloatMode())mRoot.setTranslationX(Math.max(0,Math.min(mRoot.getTranslationX(),available-width)));
+            }
+        }
         try {
             super.onMeasure(widthMeasureSpec, heightMeasureSpec);
         } catch (Exception e) {
@@ -128,6 +140,7 @@ public class RootInputView extends FrameLayout {
     @SuppressLint({"ClickableViewAccessibility", "AppCompatCustomView"})
     private void initView(@NonNull Context context) {
         if (!isActive()) return;
+        setSelected(false);
         if(mMenuView!=null)mMenuView.dispose();
         mMenuView=null;
         boolean candidatesOnly = mCandidatesOnly;

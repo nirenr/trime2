@@ -5,6 +5,9 @@ import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Rect;
 import android.graphics.Typeface;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.text.SpannableString;
@@ -23,6 +26,7 @@ import android.widget.TextView;
 import org.luaj.LuaTable;
 import org.luaj.LuaValue;
 import com.osfans.trime.theme.Style;
+import java.io.File;
 
 /** Shared native menu components for the keyboard, file editor preview and UI verification. */
 public final class MenuPanelUi {
@@ -120,8 +124,11 @@ public final class MenuPanelUi {
         return target;
     }
     public TextView icon(String image,int color,int size){
+        return icon(image,image,color,size);
+    }
+    private TextView icon(String image,String fallback,int color,int size){
         TextView view=text("",LuaValue.NIL,size,color);view.setGravity(Gravity.CENTER);view.setContentDescription(null);
-        SpannableString span=new SpannableString(" ");span.setSpan(new ImageSpan(new MenuIconDrawable(image,color,dp(size)),DynamicDrawableSpan.ALIGN_CENTER),0,1,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);view.setText(span);
+        SpannableString span=new SpannableString(" ");span.setSpan(new ImageSpan(new MenuIconDrawable(fallback,color,dp(size)),DynamicDrawableSpan.ALIGN_CENTER),0,1,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);view.setText(span);
         if(media!=null)media.icon(view,image,color,dp(size));return view;
     }
     public View header(boolean choosing,Runnable back,Runnable configure){
@@ -139,7 +146,23 @@ public final class MenuPanelUi {
         View view=schema(name,true,selected,click);
         view.setContentDescription(kind+"："+name+(selected?"，已选择":"，选择此"+kind));return view;
     }
+    public View entry(String label,String current,String image,Runnable click){
+        LuaValue f=face("entry");LinearLayout tile=column();tile.setGravity(Gravity.CENTER);tile.setPadding(dp(3),dp(3),dp(3),dp(3));
+        tile.addView(icon(image,ink(f),22),new LinearLayout.LayoutParams(-1,dp(24)));
+        TextView title=text(label,f,number(f,"text_size",12),ink(f));title.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams tp=new LinearLayout.LayoutParams(-1,-2);tp.topMargin=dp(2);tile.addView(title,tp);
+        TextView value=text(current,f,number(f,"secondary_text_size",11),muted(f));value.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams vp=new LinearLayout.LayoutParams(-1,-2);vp.topMargin=dp(1);tile.addView(value,vp);
+        View target=activate(tile,f,click);target.setContentDescription(label+"，当前："+current+"，点击选择");return target;
+    }
     public View schema(String name,boolean choice,boolean selected,Runnable click){
+        return schema(name,choice,selected,null,click);
+    }
+    public View resource(String name,String kind,File image,Runnable click){
+        View view=schema(name,true,false,image,click);
+        view.setContentDescription(kind+"："+name+(kind.equals("工具")?"，打开工具":"，运行脚本"));return view;
+    }
+    private View schema(String name,boolean choice,boolean selected,File image,Runnable click){
         LuaValue f=face("schema");LinearLayout row=line();row.setPadding(dp(12),dp(6),dp(10),dp(6));
         TextView mark;
         if(choice){
@@ -148,6 +171,15 @@ public final class MenuPanelUi {
             mark=text(initial,f,20,color(f,"icon_color",ink(f)));mark.setGravity(Gravity.CENTER);
             mark.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
         }else mark=icon(string(f,"icon","方案切换"),color(f,"icon_color",ink(f)),20);
+        if(image!=null){
+            Bitmap bitmap=resourceIcon(image,dp(34));
+            if(bitmap!=null){
+                BitmapDrawable drawable=new BitmapDrawable(context.getResources(),bitmap);
+                float scale=Math.min(dp(34)/(float)bitmap.getWidth(),dp(34)/(float)bitmap.getHeight());
+                drawable.setBounds(0,0,Math.max(1,Math.round(bitmap.getWidth()*scale)),Math.max(1,Math.round(bitmap.getHeight()*scale)));
+                SpannableString span=new SpannableString(" ");span.setSpan(new ImageSpan(drawable,DynamicDrawableSpan.ALIGN_CENTER),0,1,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);mark.setText(span);
+            }
+        }
         mark.setBackground(shape(new LuaTable(),color(f,"icon_background_color",0)));row.addView(mark,new LinearLayout.LayoutParams(dp(34),dp(34)));
         LinearLayout copy=column();copy.setDuplicateParentStateEnabled(true);copy.setGravity(Gravity.CENTER_VERTICAL);LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(0,-1,1);cp.leftMargin=dp(10);cp.rightMargin=dp(6);row.addView(copy,cp);
         if(!choice)copy.addView(text("输入方案",f,number(f,"label_text_size",11),muted(f)),new LinearLayout.LayoutParams(-1,-2));
@@ -157,6 +189,27 @@ public final class MenuPanelUi {
         View target=activate(row,f,click);target.setContentDescription(choice?name+(selected?"，已选择":"，选择此方案"):"切换输入方案，当前："+name);
         if(target instanceof LiquidGlassFrameLayout&&f.get("glass_highlight_only").optboolean(false))target.setSelected(choice&&selected);
         return target;
+    }
+    private static Bitmap resourceIcon(File file,int pixels){
+        try{
+            BitmapFactory.Options bounds=new BitmapFactory.Options();bounds.inJustDecodeBounds=true;
+            BitmapFactory.decodeFile(file.getAbsolutePath(),bounds);
+            if(bounds.outWidth<=0||bounds.outHeight<=0)return null;
+            BitmapFactory.Options options=new BitmapFactory.Options();options.inSampleSize=1;
+            while(Math.max(bounds.outWidth,bounds.outHeight)/options.inSampleSize>pixels*2)options.inSampleSize*=2;
+            return BitmapFactory.decodeFile(file.getAbsolutePath(),options);
+        }catch(RuntimeException error){return null;}
+    }
+    public void options(LinearLayout parent,String[][] states,Runnable[] clicks,int height,int spacing){
+        int index=0;
+        for(int count:MenuStyle.switchRowSizes(states.length)){
+            LinearLayout row=line();
+            LinearLayout.LayoutParams rowLp=new LinearLayout.LayoutParams(-1,height);rowLp.bottomMargin=spacing;parent.addView(row,rowLp);
+            for(int i=0;i<count;i++,index++){
+                LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-1,1);lp.setMargins(dp(3),0,dp(3),0);
+                row.addView(option(states[index][0],states[index][1],clicks==null?null:clicks[index]),lp);
+            }
+        }
     }
     public View option(String current,String next,Runnable click){
         LuaValue f=face("switch");LinearLayout tile=column();tile.setGravity(Gravity.CENTER);tile.setPadding(dp(2),dp(3),dp(2),dp(3));
@@ -170,15 +223,18 @@ public final class MenuPanelUi {
         return tile(label,image,buttonFace,null,click);
     }
     public View tile(String label,String image,LuaValue buttonFace,Boolean enabled,Runnable click){
+        return tile(label,image,image,buttonFace,enabled,click);
+    }
+    public View tile(String label,String image,String fallback,LuaValue buttonFace,Boolean enabled,Runnable click){
         LuaValue f=buttonFace.istable()?buttonFace:face("key");LinearLayout tile=new LinearLayout(context){
             @Override protected void onMeasure(int widthSpec,int heightSpec){
                 if(getChildCount()>0){android.view.ViewGroup.LayoutParams lp=getChildAt(0).getLayoutParams();int requested=dp(Math.max(12,Math.min(80,menu.get("icon_width").optint(48))));lp.width=View.MeasureSpec.getMode(widthSpec)==View.MeasureSpec.UNSPECIFIED?requested:Math.min(requested,Math.max(0,View.MeasureSpec.getSize(widthSpec)-getPaddingLeft()-getPaddingRight()));}
                 super.onMeasure(widthSpec,heightSpec);
             }
-        };allowShadows(tile);tile.setOrientation(LinearLayout.VERTICAL);tile.setGravity(Gravity.CENTER);tile.setPadding(dp(4),dp(4),dp(4),dp(4));
+        };allowShadows(tile);tile.setOrientation(LinearLayout.VERTICAL);tile.setGravity(Gravity.CENTER);tile.setPadding(dp(3),dp(3),dp(3),dp(3));
         int iconSize=Math.max(12,Math.min(64,menu.get("icon_size").optint(24)));
-        int iconHeight=Math.max(iconSize,Math.min(80,menu.get("icon_height").optint(28)));
-        TextView picture=icon(image,ink(f),iconSize);picture.setDuplicateParentStateEnabled(true);
+        int iconHeight=Math.max(iconSize,Math.min(80,menu.get("icon_height").optint(24)));
+        TextView picture=icon(image,fallback,ink(f),iconSize);picture.setDuplicateParentStateEnabled(true);
         int plateWidth=Math.max(iconSize+12,Math.min(80,menu.get("icon_width").optint(48)));
         if(enabled==null)tile.addView(picture,new LinearLayout.LayoutParams(dp(plateWidth),dp(iconHeight)));
         else{

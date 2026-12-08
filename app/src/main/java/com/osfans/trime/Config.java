@@ -399,7 +399,11 @@ public class Config {
 
 
     public static int getSmallModeWidth() {
-        return Function.getPref(LuaApplication.getInstance()).getInt(getKey("small_mode_width"), Function.getPref(LuaApplication.getInstance()).getInt("small_mode_width", (int) (TrimeService.getInstance().getMaxWidth() * 0.8)));
+        return getSmallModeWidth(TrimeService.getInstance().getMaxWidth());
+    }
+
+    public static int getSmallModeWidth(int availableWidth) {
+        return Function.getPref(LuaApplication.getInstance()).getInt(getKey("small_mode_width"), Function.getPref(LuaApplication.getInstance()).getInt("small_mode_width", (int) (availableWidth * 0.8)));
     }
 
     public static void setSmallModeWidth(int w) {

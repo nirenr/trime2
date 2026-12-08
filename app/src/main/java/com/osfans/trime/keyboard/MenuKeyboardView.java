@@ -20,12 +20,17 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import com.osfans.trime.Config;
+import com.osfans.trime.Key;
 import com.osfans.trime.Event;
 import com.osfans.trime.TrimeService;
 import com.osfans.trime.core.MenuSnapshot;
 import com.osfans.trime.core.Rime;
 import com.osfans.trime.core.SchemaItem;
 import com.osfans.trime.dialog.MenuAppearanceChoices;
+import com.osfans.trime.dialog.MenuGroupChoices;
+import com.osfans.trime.dialog.MenuResourceChoices;
+import com.androlua.LuaActivity;
+import android.net.Uri;
 import com.osfans.trime.editor.EditorActivity;
 import com.osfans.trime.theme.KeyStyle;
 import com.osfans.trime.theme.Style;
@@ -44,9 +49,13 @@ public final class MenuKeyboardView extends LinearLayout {
     private final MenuPanelUi panelUi;
     private final LinearLayout header,body;
     private final ScrollView scroll;
-    private enum Page { MENU,SCHEMES,THEMES,COLORS }
+    private final java.util.Set<String> menuOptions;
+    private enum Page { MENU,GROUPS,SCHEMES,THEMES,STYLES,SCRIPTS,TOOLS }
     private Page page=Page.MENU;
     private MenuAppearanceChoices appearance;
+    private MenuGroupChoices groups;
+    private MenuResourceChoices resources;
+    private String appearanceKey="",themeName="",styleName="";
     private boolean disposed;
     private String fingerprint="";
     private final Runnable refreshTask=()->{if(!disposed&&isAttachedToWindow())refresh();};
@@ -57,6 +66,7 @@ public final class MenuKeyboardView extends LinearLayout {
         MenuPanelUi.allowShadows(this);
         setContentDescription("输入法菜单");
         style=new Style(MenuStyle.resolve(ThemeManager.getStyle().getTable()));
+        menuOptions=MenuKeyState.toggles(style.get("keys"),Key.presetKeys);
         panelUi=new MenuPanelUi(context,style.getTable(),new MenuPanelUi.Media(){
             public void icon(TextView target,String name,int color,int pixels){LuaTable table=new LuaTable();table.set("text_color",color);table.set("text_size",pixels/getResources().getDisplayMetrics().density);CharSequence span=new KeyStyle(table).getSpan(name);if(span instanceof Spanned)target.setText(span);}
             public void background(View target,String name){File file=Config.findStyleMedia(name,"images");if(file!=null)target.setBackground(new com.androlua.LuaBitmapDrawable(file.getAbsolutePath()));}
@@ -95,25 +105,30 @@ public final class MenuKeyboardView extends LinearLayout {
         view.setMinHeight(dp(40));clickable(view,style.getStyle(name),run);return view;
     }
     private void heading(){
-        String title=page==Page.SCHEMES?"切换方案":page==Page.THEMES?"选择主题":page==Page.COLORS?"选择配色":"菜单";
+        String title=page==Page.GROUPS?"选择方案组":page==Page.SCHEMES?"选择输入方案":page==Page.THEMES?"选择主题":page==Page.STYLES?"选择样式":page==Page.SCRIPTS?"脚本":page==Page.TOOLS?"工具":"菜单";
         header.removeAllViews();header.addView(panelUi.header(title,page!=Page.MENU,this::back,()->edit(true)),new LayoutParams(-1,-1));
     }
     private void showPage(Page target){page=target;fingerprint="";refresh();scroll.scrollTo(0,0);}
     public void showSchemes(){showPage(Page.SCHEMES);}
-    private void showAppearance(boolean themes){appearance=new MenuAppearanceChoices(themes);showPage(themes?Page.THEMES:Page.COLORS);}
-    public void back(){if(page!=Page.MENU){appearance=null;showPage(Page.MENU);}else close.run();}
-    private boolean modeEvent(Event event){
+    private void showGroups(){groups=new MenuGroupChoices();showPage(Page.GROUPS);}
+    private void showAppearance(boolean themes){appearance=new MenuAppearanceChoices(themes);showPage(themes?Page.THEMES:Page.STYLES);}
+    private void showResources(boolean tools){resources=new MenuResourceChoices(tools);showPage(tools?Page.TOOLS:Page.SCRIPTS);}
+    public void back(){if(page!=Page.MENU){appearance=null;groups=null;resources=null;showPage(Page.MENU);}else close.run();}
+    private boolean toggleEvent(Event event){
         return event.getCode()==KeyEvent.KEYCODE_SWITCH_CHARSET
-                &&TextUtils.isEmpty(event.getCommit())&&TextUtils.isEmpty(event.getText())
-                &&("small_mode".equals(event.getToggle())||"float_mode".equals(event.getToggle()));
+                &&TextUtils.isEmpty(event.getCommit())&&TextUtils.isEmpty(event.getText());
     }
     private void activate(Event event){
         if(disposed)return;
-        if(modeEvent(event)){service.onEvent(event);requestRefresh();return;}
+        if(toggleEvent(event)){service.onEvent(event);requestRefresh();return;}
         if(TextUtils.isEmpty(event.getCommit())&&TextUtils.isEmpty(event.getText())&&TextUtils.isEmpty(event.getSelect())){
             if(event.getCode()==KeyEvent.KEYCODE_SETTINGS){
                 if("theme".equals(event.getOption())){showAppearance(true);return;}
                 if("color".equals(event.getOption())){showAppearance(false);return;}
+                if("group".equals(event.getOption())){showGroups();return;}
+                if("schema".equals(event.getOption())){showSchemes();return;}
+                if("scripts".equals(event.getOption())){showResources(false);return;}
+                if("tools".equals(event.getOption())){showResources(true);return;}
             }else if(event.getCode()==KeyEvent.KEYCODE_PROG_RED){showAppearance(false);return;}
         }
         close.run();service.onEvent(event);
@@ -132,63 +147,111 @@ public final class MenuKeyboardView extends LinearLayout {
     }
     public void refresh(){
         if(disposed)return;
-        Rime rime=service.getRime();MenuSnapshot snapshot=rime!=null&&rime.isReady()?rime.menuSnapshot():null;
+        Rime rime=service.getRime();MenuSnapshot snapshot=rime!=null&&rime.isReady()?rime.menuSnapshot(menuOptions):null;
         StringBuilder stamp=new StringBuilder(page.name());
-        if(snapshot!=null){stamp.append(snapshot.schemaId).append(snapshot.smallMode).append(snapshot.floatMode);for(SchemaItem item:snapshot.schemes)stamp.append(item.getId()).append(item.getName());for(MenuSnapshot.Option opt:snapshot.switches)stamp.append(opt.index).append(opt.label).append(opt.nextLabel);}
+        String selectedAppearance=Config.getKeyboardState().name()+"/"+Config.getTheme()+"/"+Config.getStyle();
+        if(!selectedAppearance.equals(appearanceKey)){
+            appearanceKey=selectedAppearance;themeName=MenuAppearanceChoices.currentName(true);styleName=MenuAppearanceChoices.currentName(false);
+        }
+        stamp.append('|').append(Config.getGroup()).append('|').append(selectedAppearance);
+        if(snapshot!=null){stamp.append(snapshot.schemaId).append(snapshot.options);for(SchemaItem item:snapshot.schemes)stamp.append(item.getId()).append(item.getName());for(MenuSnapshot.Option opt:snapshot.switches)stamp.append(opt.index).append(opt.label).append(opt.nextLabel);}
         if(stamp.toString().equals(fingerprint))return;fingerprint=stamp.toString();
         heading();body.removeAllViews();refreshBody(rime,snapshot);MenuPanelUi.insetShadows(scroll,body);
     }
     private void refreshBody(Rime rime,MenuSnapshot snapshot){
-        if(page==Page.THEMES||page==Page.COLORS){
-            if(appearance.items.isEmpty()){row(text("暂无主题，请先导入或部署主题",face("schema")),dp(48));return;}
+        if(page==Page.SCRIPTS||page==Page.TOOLS){
+            final MenuResourceChoices choices=resources;
+            if(choices.items.isEmpty()){row(text(choices.tools?"暂无工具，请在工具文件夹中添加工具":"暂无脚本，请在脚本文件夹中添加脚本",face("schema")),dp(48));return;}
+            for(MenuResourceChoices.Item item:choices.items){
+                row(panelUi.resource(item.label,choices.tools?"工具":"脚本",item.icon,()->{
+                    if(disposed||resources!=choices||page!=(choices.tools?Page.TOOLS:Page.SCRIPTS))return;
+                    if(!choices.isCurrent(item)){
+                        Toast.makeText(getContext(),"文件已变化，请重新选择",Toast.LENGTH_SHORT).show();showResources(choices.tools);return;
+                    }
+                    if(choices.tools){
+                        Intent intent=new Intent(service,LuaActivity.class).setData(Uri.parse(item.file.getAbsolutePath()))
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_NEW_DOCUMENT|Intent.FLAG_ACTIVITY_MULTIPLE_TASK);
+                        try{service.startActivity(intent);close.run();}
+                        catch(android.content.ActivityNotFoundException|SecurityException error){Toast.makeText(getContext(),"工具打开失败",Toast.LENGTH_SHORT).show();}
+                    }else{
+                        LuaTable action=new LuaTable();action.set("command",item.name);action.set("label",item.label);
+                        close.run();service.onEvent(new Event(action));
+                    }
+                }),dimension(style.getStyle("schema"),"height",48,40,100));
+            }return;
+        }
+        if(page==Page.GROUPS){
+            if(groups.items.isEmpty()){row(text("暂无方案组，请先在资源管理中添加",face("schema")),dp(48));return;}
+            for(MenuGroupChoices.Item item:groups.items)row(panelUi.choice(item.label,"方案组",item.selected,()->{
+                if(disposed||page!=Page.GROUPS)return;
+                if(groups.apply(item,service)){if(!disposed)back();}
+                else{Toast.makeText(getContext(),"方案组已变化或引擎尚未就绪，请重新选择",Toast.LENGTH_SHORT).show();back();}
+            }),dimension(style.getStyle("schema"),"height",48,40,100));
+            return;
+        }
+        if(page==Page.THEMES||page==Page.STYLES){
+            if(appearance.items.isEmpty()){row(text(appearance.themes?"暂无主题，请先导入或部署主题":"暂无样式，请先在资源管理中添加",face("schema")),dp(48));return;}
             for(MenuAppearanceChoices.Item item:appearance.items){
-                row(panelUi.choice(item.label,appearance.themes?"主题":"配色",item.selected,()->{
-                    if(disposed)return;
+                row(panelUi.choice(item.label,appearance.themes?"主题":"样式",item.selected,()->{
+                    if(disposed||page!=Page.THEMES&&page!=Page.STYLES)return;
                     if(appearance.apply(item)){if(!disposed)back();}
                     else{Toast.makeText(getContext(),"配置已变化，请重新选择",Toast.LENGTH_SHORT).show();back();}
                 }),dimension(style.getStyle("schema"),"height",48,40,100));
             }return;
         }
-        if(snapshot==null){body.addView(text("输入引擎尚未就绪",face("key")));return;}
         if(page==Page.SCHEMES){
+            if(snapshot==null){row(text("输入引擎尚未就绪",face("key")),dp(48));return;}
             if(snapshot.schemes.isEmpty()){
                 body.addView(action("暂无启用方案 · 前往管理","schema",()->{close.run();service.showSchemaDialog();}));return;
             }
             for(SchemaItem item:snapshot.schemes){
+                final String group=Config.getGroup();
                 View view=panelUi.schema(item.getName().trim().isEmpty()?item.getId():item.getName(),true,snapshot.schemaId.equals(item.getId()),()->{
+                    if(disposed||page!=Page.SCHEMES||!group.equals(Config.getGroup()))return;
                     if(!item.getId().equals(snapshot.schemaId)&&!rime.selectSchema(item.getId())){Toast.makeText(getContext(),"方案切换失败",Toast.LENGTH_SHORT).show();return;}
                     Function.saveString(getContext(),"select_schema_id",item.getId());showPage(Page.MENU);
                 });row(view,dimension(style.getStyle("schema"),"height",48,40,100));
             }return;
         }
-        View scheme=panelUi.schema(snapshot.schemaName.isEmpty()?snapshot.schemaId:snapshot.schemaName,false,true,this::showSchemes);
-        row(scheme,dimension(style.getStyle("schema"),"height",48,40,100));
+        LinearLayout entries=new LinearLayout(getContext());MenuPanelUi.allowShadows(entries);
+        int gap=dimension(style,"spacing",4,0,32);
+        String schemaName=snapshot==null?"加载中":snapshot.schemaName.isEmpty()?snapshot.schemaId:snapshot.schemaName;
+        String[] labels={"方案组","输入方案","主题","样式"};
+        String[] values={MenuGroupChoices.displayName(Config.getGroup()),schemaName,themeName,styleName};
+        String[] icons={"group_icon","schema_icon","theme_icon","style_icon"};
+        Runnable[] actions={this::showGroups,this::showSchemes,()->showAppearance(true),()->showAppearance(false)};
+        for(int i=0;i<labels.length;i++){
+            View entry=panelUi.entry(labels[i],values[i],style.getStyle("entry").getString(icons[i],labels[i]),actions[i]);
+            LayoutParams lp=new LayoutParams(0,-1,1);if(i>0)lp.leftMargin=gap;entries.addView(entry,lp);
+        }
+        row(entries,dimension(style.getStyle("entry"),"height",64,64,140));
+        if(snapshot==null){row(text("输入引擎尚未就绪",face("key")),dp(40));return;}
         if(snapshot.switches.isEmpty())row(text("当前方案没有可显示的开关",face("switch")),dp(40));
         else{
-            int count=0;LinearLayout line=null;
+            String[][] states=new String[snapshot.switches.size()][2];Runnable[] switchActions=new Runnable[states.length];int index=0;
             for(MenuSnapshot.Option option:snapshot.switches){
-                if(count++%4==0){line=new LinearLayout(getContext());MenuPanelUi.allowShadows(line);row(line,dimension(style.getStyle("switch"),"height",44,36,100));}
-                View toggle=panelUi.option(option.label,option.nextLabel,()->{rime.toggleMenuSwitch(snapshot.schemaId,option.index);fingerprint="";refresh();});
-                LayoutParams lp=new LayoutParams(0,-1,1);lp.setMargins(dp(3),0,dp(3),0);line.addView(toggle,lp);
+                states[index]=new String[]{option.label,option.nextLabel};
+                switchActions[index++]=()->{rime.toggleMenuSwitch(snapshot.schemaId,option.index);fingerprint="";refresh();};
             }
+            panelUi.options(body,states,switchActions,dimension(style.getStyle("switch"),"height",44,36,100),dimension(style,"spacing",8,0,32));
         }
         LayoutParams divider=new LayoutParams(-1,dp(1));divider.bottomMargin=dp(6);body.addView(panelUi.divider(),divider);
         LuaValue keys=style.get("keys").opttable(new LuaTable());int columns=Math.max(1,Math.min(8,style.getInt("column_count",4)));
         int spacing=dimension(style,"spacing",8,0,32),height=dimension(style,"item_height",64,44,160);
-        LinearLayout line=null;
+        LinearLayout line=null;int count=0;
         for(int i=1;i<=keys.length();i++){
-            if((i-1)%columns==0){line=new LinearLayout(getContext());MenuPanelUi.allowShadows(line);row(line,height);}
             final LuaValue entry=keys.get(i);Event event;
             try{LuaValue click=entry.istable()?entry.get("click"):LuaValue.NIL;event=click.isnil()?(entry.istable()?new Event(entry):new Event(entry.tojstring())):click.istable()?new Event(click):new Event(click.tojstring());}catch(Exception e){continue;}
-            String label=entry.istable()?entry.get("label").optjstring(event.getLabel()):event.getLabel();
-            if(label==null||label.isEmpty())label="按钮 "+i;
+            if(count++%columns==0){line=new LinearLayout(getContext());MenuPanelUi.allowShadows(line);row(line,height);}
+            String fallback=toggleEvent(event)?"按钮 "+i:event.getLabel();
+            if(fallback==null||fallback.isEmpty())fallback="按钮 "+i;
+            MenuKeyState.Display display=MenuKeyState.resolve(entry,Key.presetKeys,fallback,snapshot::option);
             KeyStyle key=face("key");LuaValue named=entry.istable()?entry.get("style"):LuaValue.NIL;
             if(named.type()==LuaValue.TSTRING)key=ThemeManager.getStyle().getKeyStyle(named.tojstring(),key);
-            String image=entry.istable()?entry.get("icon").optjstring(label):label;
-            View tile=panelUi.tile(label,image,key.getTable(),modeEvent(event)?snapshot.mode(event.getToggle()):null,()->activate(event));
+            View tile=panelUi.tile(display.label,display.icon,display.fallback,key.getTable(),display.enabled,()->activate(event));
             LayoutParams lp=new LayoutParams(0,-1,1);lp.setMargins(spacing/2,0,spacing/2,0);line.addView(tile,lp);
         }
-        if(line!=null){int remainder=keys.length()%columns;for(int n=remainder;n>0&&n<columns;n++)line.addView(new View(getContext()),new LayoutParams(0,-1,1));}
+        if(line!=null){int remainder=count%columns;for(int n=remainder;n>0&&n<columns;n++)line.addView(new View(getContext()),new LayoutParams(0,-1,1));}
     }
     private void row(View view,int height){LayoutParams lp=new LayoutParams(-1,height);lp.bottomMargin=dimension(style,"spacing",8,0,32);body.addView(view,lp);}
 }

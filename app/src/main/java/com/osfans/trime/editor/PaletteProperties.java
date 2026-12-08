@@ -79,7 +79,7 @@ final class PaletteProperties {
         for(LuaValue builtin:defaults)collectGlobals(builtin);
         collect("menu",MenuStyle.defaults(new LuaTable()),new IdentityHashMap<LuaValue,Boolean>(),0);
         glassPerformance("menu");
-        for(String part:new String[]{"key","schema","switch","title"}){
+        for(String part:new String[]{"key","entry","schema","switch","title"}){
             String p="menu."+part;bool(p,"liquid_glass glass_highlight_only",false);glassMaterial(p,false);
             num(p,"press_animation_duration",120);num(p,"release_animation_duration",340);
         }

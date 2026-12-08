@@ -158,7 +158,8 @@ public class ThemeManager {
             LuaValue func = mGlobals.loadfilex(base.isFile() ? base.getAbsolutePath() : "main.lua");
             if (func.isfunction()) {
                 func.call();
-                try { LuaPatchManager.applyFile(mGlobals, mGlobals, base); }
+                try { LuaPatchManager.applyFile(mGlobals, mGlobals, base,
+                        () -> sendMsg(LuaPatchManager.updateMessage("主题"))); }
                 catch (Exception e) { sendMsg("主题补丁: " + e); }
             } else {
                 sendMsg("setTheme " + func.tojstring());
@@ -211,7 +212,8 @@ public class ThemeManager {
             LuaValue func = mGlobals.loadfilex(base.isFile() ? base.getAbsolutePath() : path, mColor);
             if (func.isfunction()) {
                 func.call();
-                try { LuaPatchManager.applyFile(mGlobals, mColor, base); }
+                try { LuaPatchManager.applyFile(mGlobals, mColor, base,
+                        () -> sendMsg(LuaPatchManager.updateMessage("样式"))); }
                 catch (Exception e) { sendMsg("配色补丁: " + e); }
                 return;
             } else {

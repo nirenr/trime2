@@ -35,18 +35,35 @@ public final class LuaPatchManager {
         try {byte[] bytes=MessageDigest.getInstance("SHA-256").digest(base.getBytes(StandardCharsets.UTF_8));StringBuilder out=new StringBuilder();for(byte b:bytes)out.append(String.format(Locale.ROOT,"%02x",b&255));return out.toString();}
         catch(NoSuchAlgorithmException e){throw new IllegalStateException(e);}
     }
-    /** A generated array delta is tied to the exact original file. Do not apply it to a changed base. */
+    /** Remember the original source so updates can be reported before replaying appearance patches. */
     public static String bindToBase(String base,String delta){return delta.trim().isEmpty()?"":BASE_HEADER+fingerprint(base)+"\n"+delta;}
-    public static void verifyBase(String base,String patch){
+    public static boolean isBaseUpdated(String base,String patch){
         if(patch.startsWith(BASE_HEADER)){
             int end=patch.indexOf('\n');String expected=patch.substring(BASE_HEADER.length(),end<0?patch.length():end).trim();
-            if(!expected.equals(fingerprint(base)))throw new IllegalArgumentException("原始 Lua 文件已变化，补丁未应用；请核对补丁或清除后重新编辑");
+            return !expected.equals(fingerprint(base));
         }
+        return false;
+    }
+    public static String updateMessage(String kind){return kind+"已更新，如果显示异常请清理补丁。";}
+    /** Source merging and keyboard array edits still require the exact original file. */
+    public static void verifyBase(String base,String patch){
+        if(isBaseUpdated(base,patch))throw new IllegalArgumentException("原始 Lua 文件已变化，请核对补丁或清除后重新编辑");
     }
     public static void applyChecked(Globals globals,LuaTable env,String base,String patch){verifyBase(base,patch);apply(globals,env,patch);}
     public static void applyFile(Globals globals,LuaTable env,File base) throws IOException {
+        applyFile(globals,env,base,null);
+    }
+    /** Theme/style main.lua updates are advisory; keep trying the saved customization. */
+    public static void applyFile(Globals globals,LuaTable env,File base,Runnable onUpdated) throws IOException {
         if(!base.isFile()||isPatch(base.getName()))return;
-        String patch=read(base);if(patch.startsWith(BASE_HEADER))verifyBase(readText(base),patch);apply(globals,env,patch);
+        String patch=read(base);
+        if(patch.startsWith(BASE_HEADER)){
+            String source=readText(base);
+            if(base.getName().equals("main.lua")){
+                if(isBaseUpdated(source,patch)&&onUpdated!=null)onUpdated.run();
+            }else verifyBase(source,patch);
+        }
+        apply(globals,env,patch);
     }
     private static LuaValue nil(LuaValue v){return v==null?LuaValue.NIL:v;}
     private static boolean same(LuaValue a,LuaValue b){return nil(a).raweq(nil(b));}

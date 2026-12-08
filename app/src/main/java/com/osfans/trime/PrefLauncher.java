@@ -440,6 +440,9 @@ public class PrefLauncher extends Activity {
                         v -> openResourcePage(ResourceShareActivity.MODE_HISTORY)),
                 createCard(R.drawable.home_folder, appearance.accent, "资源管理", false, null,
                         v -> openResourcePage(ResourceShareActivity.MODE_MANAGE)));
+        addCardRow(createCard(R.drawable.home_download, appearance.accent, "在线下载", false, "Rime 输入方案与词库",
+                v -> startActivity(new Intent(this, com.osfans.trime.share.OnlineSchemaActivity.class)
+                        .putExtra(ResourceShareActivity.EXTRA_DYNAMIC_COLOR, isDynamicColorEnabled()))));
     }
 
     private void openResourcePage(String mode) {

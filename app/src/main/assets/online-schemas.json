@@ -1,0 +1,1213 @@
+{
+  "version": 3,
+  "packages": [
+    {
+      "id": "rime-ice",
+      "name": "雾凇拼音",
+      "category": "拼音",
+      "author": "iDvel",
+      "description": "简体全拼和多种双拼，共享中英词库、拆字及 Lua 扩展。",
+      "requirements": "需要 librime-lua；语法模型可另行安装",
+      "sources": [
+        {
+          "repo": "iDvel/rime-ice"
+        }
+      ],
+      "defaults": [
+        "rime_ice"
+      ]
+    },
+    {
+      "id": "wanxiang-base",
+      "name": "万象拼音 · 标准版",
+      "category": "拼音",
+      "author": "amzxyz",
+      "description": "Base 完整标准版，支持全拼、双拼、整句和声调辅助筛选。 自动下载官方完整发布包和简体语法模型。",
+      "requirements": "需要 librime-lua；必需简体语法模型约 378 MiB，会一并下载；首次部署需编译词库。",
+      "sources": [
+        {
+          "repo": "amzxyz/rime-wanxiang",
+          "release": "latest",
+          "asset": "rime-wanxiang-base.zip"
+        },
+        {
+          "repo": "amzxyz/rime-wanxiang-data",
+          "release": "LTS",
+          "asset": "wanxiang-lts-zh-hans.gram",
+          "path": "wanxiang-lts-zh-hans.gram"
+        }
+      ],
+      "defaults": [
+        "wanxiang"
+      ]
+    },
+    {
+      "id": "wanxiang-lite",
+      "name": "万象拼音 · 轻量版",
+      "category": "拼音",
+      "author": "amzxyz",
+      "description": "Lite 轻量版，保留常用功能，包含全拼、双拼及九宫格方案。 自动下载官方完整发布包和简体语法模型。",
+      "requirements": "需要 librime-lua；必需简体语法模型约 378 MiB，会一并下载；首次部署需编译词库。",
+      "sources": [
+        {
+          "repo": "amzxyz/rime-wanxiang",
+          "release": "latest",
+          "asset": "rime-wanxiang-lite.zip"
+        },
+        {
+          "repo": "amzxyz/rime-wanxiang-data",
+          "release": "LTS",
+          "asset": "wanxiang-lts-zh-hans.gram",
+          "path": "wanxiang-lts-zh-hans.gram"
+        }
+      ],
+      "defaults": [
+        "wanxiang_lite"
+      ]
+    },
+    {
+      "id": "wanxiang-pure",
+      "name": "万象拼音 · 纯净版",
+      "category": "拼音",
+      "author": "amzxyz",
+      "description": "Pure 原生兼容版，适合不使用 Lua 扩展的环境。 自动下载官方完整发布包和简体语法模型。",
+      "requirements": "必需语法模型约 378 MiB，会一并下载；首次部署需编译词库。",
+      "sources": [
+        {
+          "repo": "amzxyz/rime-wanxiang",
+          "release": "latest",
+          "asset": "rime-wanxiang-pure.zip"
+        },
+        {
+          "repo": "amzxyz/rime-wanxiang-data",
+          "release": "LTS",
+          "asset": "wanxiang-lts-zh-hans.gram",
+          "path": "wanxiang-lts-zh-hans.gram"
+        }
+      ],
+      "defaults": [
+        "wanxiang_pure"
+      ]
+    },
+    {
+      "id": "wanxiang-flypy-fuzhu",
+      "name": "万象 Pro · 小鹤辅助",
+      "category": "双拼",
+      "author": "amzxyz",
+      "description": "Pro 增强版，使用小鹤字形辅助码；辅助码类型与双拼布局可分别设置。 自动下载官方完整发布包和简体语法模型。",
+      "requirements": "需要 librime-lua；必需简体语法模型约 378 MiB，会一并下载；首次部署需编译词库。",
+      "sources": [
+        {
+          "repo": "amzxyz/rime-wanxiang",
+          "release": "latest",
+          "asset": "rime-wanxiang-flypy-fuzhu.zip"
+        },
+        {
+          "repo": "amzxyz/rime-wanxiang-data",
+          "release": "LTS",
+          "asset": "wanxiang-lts-zh-hans.gram",
+          "path": "wanxiang-lts-zh-hans.gram"
+        }
+      ],
+      "defaults": [
+        "wanxiang_pro"
+      ]
+    },
+    {
+      "id": "wanxiang-zrm-fuzhu",
+      "name": "万象 Pro · 自然码辅助",
+      "category": "双拼",
+      "author": "amzxyz",
+      "description": "Pro 增强版，使用自然码字形辅助码；辅助码类型与双拼布局可分别设置。 自动下载官方完整发布包和简体语法模型。",
+      "requirements": "需要 librime-lua；必需简体语法模型约 378 MiB，会一并下载；首次部署需编译词库。",
+      "sources": [
+        {
+          "repo": "amzxyz/rime-wanxiang",
+          "release": "latest",
+          "asset": "rime-wanxiang-zrm-fuzhu.zip"
+        },
+        {
+          "repo": "amzxyz/rime-wanxiang-data",
+          "release": "LTS",
+          "asset": "wanxiang-lts-zh-hans.gram",
+          "path": "wanxiang-lts-zh-hans.gram"
+        }
+      ],
+      "defaults": [
+        "wanxiang_pro"
+      ]
+    },
+    {
+      "id": "rime-frost",
+      "name": "白霜拼音",
+      "category": "拼音",
+      "author": "gaboolic",
+      "description": "白霜全拼、双拼及辅助码方案，下载官方正式方案包，补齐仓颉等反查依赖。",
+      "requirements": "需要 librime-lua；九键、十四键等专用布局需客户端适配",
+      "sources": [
+        {
+          "repo": "gaboolic/rime-frost",
+          "release": "latest",
+          "asset": "rime-frost-schemas.zip"
+        },
+        {
+          "repo": "rime/rime-prelude",
+          "supplement": true
+        },
+        {
+          "repo": "rime/rime-essay",
+          "supplement": true
+        },
+        {
+          "repo": "rime/rime-stroke",
+          "supplement": true
+        },
+        {
+          "repo": "rime/rime-luna-pinyin",
+          "supplement": true
+        }
+      ],
+      "defaults": [
+        "rime_frost"
+      ]
+    },
+    {
+      "id": "rime-mint",
+      "name": "薄荷拼音",
+      "category": "拼音",
+      "author": "Mintimate",
+      "description": "薄荷综合配置，包含全拼、双拼、地球拼音及五笔方案，补齐笔画反查依赖。",
+      "requirements": "需要 librime-lua；九键、十四键等专用布局需客户端适配",
+      "sources": [
+        {
+          "repo": "Mintimate/oh-my-rime"
+        },
+        {
+          "repo": "rime/rime-prelude",
+          "supplement": true
+        },
+        {
+          "repo": "rime/rime-essay",
+          "supplement": true
+        },
+        {
+          "repo": "rime/rime-stroke",
+          "supplement": true
+        },
+        {
+          "repo": "rime/rime-luna-pinyin",
+          "supplement": true
+        }
+      ],
+      "defaults": [
+        "rime_mint"
+      ]
+    },
+    {
+      "id": "clover",
+      "name": "四叶草拼音",
+      "category": "拼音",
+      "author": "fkxxyz",
+      "description": "简体全拼方案，使用官方完整方案发布包，保留大型词库与常用输入习惯。 保留绘文字与符号转换，清理上游已失效的 emoji 方案依赖声明。",
+      "requirements": "首次部署需要编译较大词库",
+      "sources": [
+        {
+          "repo": "fkxxyz/rime-cloverpinyin",
+          "release": "1.1.4",
+          "asset": "clover.schema-1.1.4.zip"
+        },
+        {
+          "repo": "rime/rime-prelude",
+          "supplement": true
+        },
+        {
+          "repo": "rime/rime-essay",
+          "supplement": true
+        },
+        {
+          "repo": "rime/rime-stroke",
+          "supplement": true
+        },
+        {
+          "repo": "rime/rime-luna-pinyin",
+          "supplement": true
+        }
+      ],
+      "defaults": [
+        "clover"
+      ],
+      "schema_dependencies": {
+        "clover": []
+      }
+    },
+    {
+      "id": "melt-pinyin",
+      "name": "融合拼音",
+      "category": "拼音",
+      "author": "tumuyan",
+      "description": "拼音与英文混合输入，包含两分反查、网络词库和 Lua 扩展，自动补齐自定义词库入口。",
+      "requirements": "需要 librime-lua",
+      "sources": [
+        {
+          "repo": "tumuyan/rime-melt"
+        },
+        {
+          "repo": "rime/rime-prelude",
+          "supplement": true
+        },
+        {
+          "repo": "rime/rime-essay",
+          "supplement": true
+        },
+        {
+          "repo": "rime/rime-stroke",
+          "supplement": true
+        },
+        {
+          "repo": "rime/rime-luna-pinyin",
+          "supplement": true
+        }
+      ],
+      "defaults": [
+        "melt_pinyin"
+      ],
+      "copies": {
+        "custom/pinyin_simp_custom.dict.yaml": "pinyin_simp_custom.dict.yaml"
+      },
+      "empty_dictionaries": [
+        "melt_eng_custom"
+      ]
+    },
+    {
+      "id": "luna-extended",
+      "name": "朙月拼音增强版",
+      "category": "拼音",
+      "author": "zkqiang",
+      "description": "官方朙月拼音搭配扩展词库，自动给简化字方案挂接扩展词库和原有功能。",
+      "requirements": "上游整合词库约 700 万条，首次部署可能较慢；扩展功能需要 librime-lua",
+      "sources": [
+        {
+          "repo": "zkqiang/rime-dict"
+        },
+        {
+          "repo": "rime/rime-prelude",
+          "supplement": true
+        },
+        {
+          "repo": "rime/rime-essay",
+          "supplement": true
+        },
+        {
+          "repo": "rime/rime-stroke",
+          "supplement": true
+        },
+        {
+          "repo": "rime/rime-luna-pinyin",
+          "supplement": true
+        }
+      ],
+      "defaults": [
+        "luna_pinyin_simp"
+      ],
+      "copies": {
+        "luna_pinyin.custom.yaml": "luna_pinyin_simp.custom.yaml"
+      }
+    },
+    {
+      "id": "moqi",
+      "name": "墨奇音形",
+      "category": "双拼",
+      "author": "gaboolic",
+      "description": "双拼与多种字形辅助码组合，使用官方完整方案包，默认启用墨奇辅助码小鹤双拼。",
+      "requirements": "需要 librime-lua；九键、十四键等专用布局需客户端适配",
+      "sources": [
+        {
+          "repo": "gaboolic/rime-shuangpin-fuzhuma",
+          "release": "latest",
+          "asset": "rime-moqi-schemas.zip"
+        },
+        {
+          "repo": "rime/rime-prelude",
+          "supplement": true
+        },
+        {
+          "repo": "rime/rime-essay",
+          "supplement": true
+        },
+        {
+          "repo": "rime/rime-stroke",
+          "supplement": true
+        },
+        {
+          "repo": "rime/rime-luna-pinyin",
+          "supplement": true
+        },
+        {
+          "repo": "rime/rime-cangjie",
+          "supplement": true
+        }
+      ],
+      "defaults": [
+        "moqi_wan_flypymo"
+      ]
+    },
+    {
+      "id": "luna-pinyin",
+      "name": "朙月拼音",
+      "category": "拼音",
+      "author": "Rime",
+      "description": "官方拼音方案，包含简化字、传统字及相关变体。",
+      "sources": [
+        {
+          "repo": "rime/rime-prelude"
+        },
+        {
+          "repo": "rime/rime-essay"
+        },
+        {
+          "repo": "rime/rime-stroke"
+        },
+        {
+          "repo": "rime/rime-luna-pinyin"
+        }
+      ],
+      "defaults": [
+        "luna_pinyin_simp"
+      ]
+    },
+    {
+      "id": "double-pinyin",
+      "name": "官方双拼",
+      "category": "双拼",
+      "author": "Rime",
+      "description": "小鹤、自然码、微软等双拼布局，自动补齐朙月词库和笔画反查。",
+      "sources": [
+        {
+          "repo": "rime/rime-prelude"
+        },
+        {
+          "repo": "rime/rime-essay"
+        },
+        {
+          "repo": "rime/rime-stroke"
+        },
+        {
+          "repo": "rime/rime-luna-pinyin"
+        },
+        {
+          "repo": "rime/rime-double-pinyin"
+        }
+      ],
+      "defaults": [
+        "double_pinyin_flypy"
+      ]
+    },
+    {
+      "id": "wubi",
+      "name": "五笔字型",
+      "category": "形码",
+      "author": "Rime",
+      "description": "官方五笔方案，同时安装拼音、笔画反查及词库依赖。",
+      "sources": [
+        {
+          "repo": "rime/rime-prelude"
+        },
+        {
+          "repo": "rime/rime-essay"
+        },
+        {
+          "repo": "rime/rime-stroke"
+        },
+        {
+          "repo": "rime/rime-luna-pinyin"
+        },
+        {
+          "repo": "rime/rime-pinyin-simp"
+        },
+        {
+          "repo": "rime/rime-wubi"
+        }
+      ],
+      "defaults": [
+        "wubi86"
+      ]
+    },
+    {
+      "id": "cangjie",
+      "name": "仓颉五代",
+      "category": "形码",
+      "author": "Rime",
+      "description": "官方仓颉五代方案，包含基础配置、词库和反查依赖。",
+      "sources": [
+        {
+          "repo": "rime/rime-prelude"
+        },
+        {
+          "repo": "rime/rime-essay"
+        },
+        {
+          "repo": "rime/rime-stroke"
+        },
+        {
+          "repo": "rime/rime-luna-pinyin"
+        },
+        {
+          "repo": "rime/rime-cangjie"
+        }
+      ],
+      "defaults": [
+        "cangjie5"
+      ]
+    },
+    {
+      "id": "cantonese",
+      "name": "粤语拼音",
+      "category": "方言",
+      "author": "Rime",
+      "description": "Rime 粤语拼音方案，包含拼音、笔画、仓颉及粤语两分反查。",
+      "sources": [
+        {
+          "repo": "rime/rime-prelude"
+        },
+        {
+          "repo": "rime/rime-essay"
+        },
+        {
+          "repo": "rime/rime-stroke"
+        },
+        {
+          "repo": "rime/rime-luna-pinyin"
+        },
+        {
+          "repo": "rime/rime-cangjie"
+        },
+        {
+          "repo": "CanCLID/rime-loengfan"
+        },
+        {
+          "repo": "rime/rime-cantonese"
+        }
+      ],
+      "defaults": [
+        "jyut6ping3"
+      ]
+    },
+    {
+      "id": "pinyin-simp",
+      "name": "袖珍简化字拼音",
+      "category": "拼音",
+      "author": "Rime",
+      "description": "官方轻量简体拼音，包含笔画反查及基础词库。",
+      "sources": [
+        {
+          "repo": "rime/rime-prelude"
+        },
+        {
+          "repo": "rime/rime-essay"
+        },
+        {
+          "repo": "rime/rime-stroke"
+        },
+        {
+          "repo": "rime/rime-luna-pinyin"
+        },
+        {
+          "repo": "rime/rime-pinyin-simp"
+        }
+      ],
+      "defaults": [
+        "pinyin_simp"
+      ]
+    },
+    {
+      "id": "terra-pinyin",
+      "name": "地球拼音",
+      "category": "拼音",
+      "author": "Rime",
+      "description": "官方带声调拼音方案，可按声调区分同音字。",
+      "sources": [
+        {
+          "repo": "rime/rime-prelude"
+        },
+        {
+          "repo": "rime/rime-essay"
+        },
+        {
+          "repo": "rime/rime-stroke"
+        },
+        {
+          "repo": "rime/rime-luna-pinyin"
+        },
+        {
+          "repo": "rime/rime-terra-pinyin"
+        }
+      ],
+      "defaults": [
+        "terra_pinyin"
+      ]
+    },
+    {
+      "id": "bopomofo",
+      "name": "注音",
+      "category": "注音",
+      "author": "Rime",
+      "description": "官方注音输入，包含地球拼音词库及反查依赖。",
+      "sources": [
+        {
+          "repo": "rime/rime-prelude"
+        },
+        {
+          "repo": "rime/rime-essay"
+        },
+        {
+          "repo": "rime/rime-stroke"
+        },
+        {
+          "repo": "rime/rime-luna-pinyin"
+        },
+        {
+          "repo": "rime/rime-terra-pinyin"
+        },
+        {
+          "repo": "rime/rime-bopomofo"
+        }
+      ],
+      "defaults": [
+        "bopomofo"
+      ]
+    },
+    {
+      "id": "quick",
+      "name": "速成",
+      "category": "形码",
+      "author": "Rime",
+      "description": "官方速成方案，使用仓颉首尾码输入。",
+      "sources": [
+        {
+          "repo": "rime/rime-prelude"
+        },
+        {
+          "repo": "rime/rime-essay"
+        },
+        {
+          "repo": "rime/rime-stroke"
+        },
+        {
+          "repo": "rime/rime-luna-pinyin"
+        },
+        {
+          "repo": "rime/rime-cangjie"
+        },
+        {
+          "repo": "rime/rime-quick"
+        }
+      ],
+      "defaults": [
+        "quick5"
+      ]
+    },
+    {
+      "id": "stroke",
+      "name": "五笔画",
+      "category": "形码",
+      "author": "Rime",
+      "description": "用横、竖、撇、捺、折输入汉字，包含拼音反查。",
+      "sources": [
+        {
+          "repo": "rime/rime-prelude"
+        },
+        {
+          "repo": "rime/rime-essay"
+        },
+        {
+          "repo": "rime/rime-stroke"
+        },
+        {
+          "repo": "rime/rime-luna-pinyin"
+        }
+      ],
+      "defaults": [
+        "stroke"
+      ]
+    },
+    {
+      "id": "array",
+      "name": "行列三十",
+      "category": "形码",
+      "author": "Rime",
+      "description": "官方行列三十输入方案，按字根的位置和形状编码。",
+      "sources": [
+        {
+          "repo": "rime/rime-prelude"
+        },
+        {
+          "repo": "rime/rime-essay"
+        },
+        {
+          "repo": "rime/rime-stroke"
+        },
+        {
+          "repo": "rime/rime-luna-pinyin"
+        },
+        {
+          "repo": "rime/rime-array"
+        }
+      ],
+      "defaults": [
+        "array30"
+      ]
+    },
+    {
+      "id": "scj",
+      "name": "快速仓颉",
+      "category": "形码",
+      "author": "Rime",
+      "description": "官方快速仓颉方案，包含基础词库及反查依赖。",
+      "sources": [
+        {
+          "repo": "rime/rime-prelude"
+        },
+        {
+          "repo": "rime/rime-essay"
+        },
+        {
+          "repo": "rime/rime-stroke"
+        },
+        {
+          "repo": "rime/rime-luna-pinyin"
+        },
+        {
+          "repo": "rime/rime-cangjie"
+        },
+        {
+          "repo": "rime/rime-scj"
+        }
+      ],
+      "defaults": [
+        "scj6"
+      ]
+    },
+    {
+      "id": "jyutping",
+      "name": "粤拼无声调",
+      "category": "方言",
+      "author": "Rime",
+      "description": "官方无声调粤拼，适合不输入声调的粤语拼音习惯。",
+      "sources": [
+        {
+          "repo": "rime/rime-prelude"
+        },
+        {
+          "repo": "rime/rime-essay"
+        },
+        {
+          "repo": "rime/rime-stroke"
+        },
+        {
+          "repo": "rime/rime-luna-pinyin"
+        },
+        {
+          "repo": "rime/rime-cangjie"
+        },
+        {
+          "repo": "rime/rime-jyutping"
+        }
+      ],
+      "defaults": [
+        "jyutping"
+      ]
+    },
+    {
+      "id": "wugniu",
+      "name": "上海吴语",
+      "category": "方言",
+      "author": "Rime",
+      "description": "上海话吴语拼音输入方案。",
+      "sources": [
+        {
+          "repo": "rime/rime-prelude"
+        },
+        {
+          "repo": "rime/rime-essay"
+        },
+        {
+          "repo": "rime/rime-stroke"
+        },
+        {
+          "repo": "rime/rime-luna-pinyin"
+        },
+        {
+          "repo": "rime/rime-wugniu"
+        }
+      ],
+      "defaults": [
+        "wugniu"
+      ]
+    },
+    {
+      "id": "soutzoe",
+      "name": "苏州吴语",
+      "category": "方言",
+      "author": "Rime",
+      "description": "苏州话吴语拼音输入方案。",
+      "sources": [
+        {
+          "repo": "rime/rime-prelude"
+        },
+        {
+          "repo": "rime/rime-essay"
+        },
+        {
+          "repo": "rime/rime-stroke"
+        },
+        {
+          "repo": "rime/rime-luna-pinyin"
+        },
+        {
+          "repo": "rime/rime-soutzoe"
+        }
+      ],
+      "defaults": [
+        "soutzoe"
+      ]
+    },
+    {
+      "id": "middle-chinese",
+      "name": "中古汉语拼音",
+      "category": "方言",
+      "author": "Rime",
+      "description": "官方中古汉语拼音方案，面向音韵学习和研究。",
+      "sources": [
+        {
+          "repo": "rime/rime-prelude"
+        },
+        {
+          "repo": "rime/rime-essay"
+        },
+        {
+          "repo": "rime/rime-stroke"
+        },
+        {
+          "repo": "rime/rime-luna-pinyin"
+        },
+        {
+          "repo": "rime/rime-middle-chinese"
+        }
+      ],
+      "defaults": [
+        "zyenpheng"
+      ]
+    },
+    {
+      "id": "loengfan",
+      "name": "粤语两分",
+      "category": "形码",
+      "author": "CanCLID",
+      "description": "以粤语读音描述汉字部件的两分输入方案。",
+      "sources": [
+        {
+          "repo": "rime/rime-prelude"
+        },
+        {
+          "repo": "rime/rime-essay"
+        },
+        {
+          "repo": "rime/rime-stroke"
+        },
+        {
+          "repo": "rime/rime-luna-pinyin"
+        },
+        {
+          "repo": "rime/rime-cangjie"
+        },
+        {
+          "repo": "rime/rime-cantonese"
+        },
+        {
+          "repo": "CanCLID/rime-loengfan"
+        }
+      ],
+      "defaults": [
+        "loengfan"
+      ]
+    },
+    {
+      "id": "combo-pinyin",
+      "name": "宫保拼音",
+      "category": "拼音",
+      "author": "Rime",
+      "description": "官方并击拼音，用多个按键组合输入音节。",
+      "sources": [
+        {
+          "repo": "rime/rime-prelude"
+        },
+        {
+          "repo": "rime/rime-essay"
+        },
+        {
+          "repo": "rime/rime-stroke"
+        },
+        {
+          "repo": "rime/rime-luna-pinyin"
+        },
+        {
+          "repo": "rime/rime-terra-pinyin"
+        },
+        {
+          "repo": "rime/rime-combo-pinyin"
+        }
+      ],
+      "defaults": [
+        "combo_pinyin"
+      ],
+      "requirements": "主要面向支持多键同时按下的实体键盘"
+    },
+    {
+      "id": "stenotype",
+      "name": "打字速记",
+      "category": "拼音",
+      "author": "Rime",
+      "description": "官方打字速记方案，以速记规则组合声韵编码。",
+      "sources": [
+        {
+          "repo": "rime/rime-prelude"
+        },
+        {
+          "repo": "rime/rime-essay"
+        },
+        {
+          "repo": "rime/rime-stroke"
+        },
+        {
+          "repo": "rime/rime-luna-pinyin"
+        },
+        {
+          "repo": "rime/rime-stenotype"
+        }
+      ],
+      "defaults": [
+        "stenotype"
+      ],
+      "requirements": "需要学习方案的速记规则与键盘操作"
+    },
+    {
+      "id": "ipa",
+      "name": "国际音标",
+      "category": "其他",
+      "author": "Rime",
+      "description": "使用 ASCII 编码输入国际音标，适合语音标注。",
+      "sources": [
+        {
+          "repo": "rime/rime-prelude"
+        },
+        {
+          "repo": "rime/rime-essay"
+        },
+        {
+          "repo": "rime/rime-stroke"
+        },
+        {
+          "repo": "rime/rime-luna-pinyin"
+        },
+        {
+          "repo": "rime/rime-ipa"
+        }
+      ],
+      "defaults": [
+        "ipa_xsampa"
+      ]
+    },
+    {
+      "id": "easy-en",
+      "name": "Easy English",
+      "category": "其他语言",
+      "author": "BlindingDark",
+      "description": "英文单词输入和补全，可独立使用或与中文方案组合。",
+      "sources": [
+        {
+          "repo": "rime/rime-prelude"
+        },
+        {
+          "repo": "rime/rime-essay"
+        },
+        {
+          "repo": "rime/rime-stroke"
+        },
+        {
+          "repo": "rime/rime-luna-pinyin"
+        },
+        {
+          "repo": "BlindingDark/rime-easy-en"
+        }
+      ],
+      "defaults": [
+        "easy_en"
+      ]
+    },
+    {
+      "id": "zhengma",
+      "name": "郑码",
+      "category": "形码",
+      "author": "acevery",
+      "description": "郑码字形编码，包含官方基础配置及反查依赖。",
+      "sources": [
+        {
+          "repo": "rime/rime-prelude"
+        },
+        {
+          "repo": "rime/rime-essay"
+        },
+        {
+          "repo": "rime/rime-stroke"
+        },
+        {
+          "repo": "rime/rime-luna-pinyin"
+        },
+        {
+          "repo": "rime/rime-pinyin-simp"
+        },
+        {
+          "repo": "acevery/rime-zhengma"
+        }
+      ],
+      "defaults": [
+        "zhengma"
+      ]
+    },
+    {
+      "id": "zhung",
+      "name": "中原官话",
+      "category": "方言",
+      "author": "lotem",
+      "description": "以郑州老派口音为基础的中原官话方案，提供多种键盘拼写方式。",
+      "sources": [
+        {
+          "repo": "rime/rime-prelude"
+        },
+        {
+          "repo": "rime/rime-essay"
+        },
+        {
+          "repo": "rime/rime-stroke"
+        },
+        {
+          "repo": "rime/rime-luna-pinyin"
+        },
+        {
+          "repo": "lotem/rime-zhung"
+        }
+      ],
+      "defaults": [
+        "zhung"
+      ]
+    },
+    {
+      "id": "aoyu",
+      "name": "乐清话",
+      "category": "方言",
+      "author": "lotem",
+      "description": "乐清话拼音方案，面向乐清吴语输入。",
+      "sources": [
+        {
+          "repo": "rime/rime-prelude"
+        },
+        {
+          "repo": "rime/rime-essay"
+        },
+        {
+          "repo": "rime/rime-stroke"
+        },
+        {
+          "repo": "rime/rime-luna-pinyin"
+        },
+        {
+          "repo": "lotem/rime-aoyu"
+        }
+      ],
+      "defaults": [
+        "ay_ncld"
+      ]
+    },
+    {
+      "id": "japanese-jaroomaji",
+      "name": "日语 · 罗马字",
+      "category": "其他语言",
+      "author": "lazyfoxchan",
+      "description": "用罗马字输入日语，支持平假名、片假名及汉字转换，包含 Mozc、JMdict 等词典。",
+      "requirements": "上游默认先进入英数模式；首次使用请关闭方案开关中的 ASCII 模式。Shift 可输入片假名；大词库首次部署较慢，不包含日语专用软键盘布局。",
+      "sources": [
+        {
+          "repo": "lazyfoxchan/rime-jaroomaji"
+        },
+        {
+          "repo": "rime/rime-prelude",
+          "supplement": true
+        }
+      ],
+      "defaults": [
+        "jaroomaji"
+      ]
+    },
+    {
+      "id": "korean-hangugeo",
+      "name": "韩语 · 罗马字与标准键位",
+      "category": "其他语言",
+      "author": "LiGhauNgyan",
+      "description": "韩语谚文输入，包含罗马字、快速罗马字和标准 두벌식 键位三个方案，补齐拼音反查依赖。",
+      "requirements": "罗马字编码为上游自定义规则，ㅇ 写作 f；标准方案使用韩语 두벌식 键位，需要熟悉映射。本包只安装输入方案，不新增软键盘布局。",
+      "sources": [
+        {
+          "repo": "LiGhauNgyan/rime-korean"
+        },
+        {
+          "repo": "rime/rime-prelude",
+          "supplement": true
+        },
+        {
+          "repo": "rime/rime-essay",
+          "supplement": true
+        },
+        {
+          "repo": "rime/rime-stroke",
+          "supplement": true
+        },
+        {
+          "repo": "rime/rime-luna-pinyin",
+          "supplement": true
+        }
+      ],
+      "defaults": [
+        "hangugeo_roma"
+      ],
+      "schema_dependencies": {
+        "hangugeo_roma": [
+          "luna_pinyin"
+        ]
+      }
+    },
+    {
+      "id": "cyrillic-international",
+      "name": "俄语等 · 西里尔字母",
+      "category": "其他语言",
+      "author": "biopolyhedron",
+      "description": "使用 QWERTY 键盘输入西里尔字母，针对俄文和蒙古文优化，并支持部分扩展字母。",
+      "requirements": "属于字母映射输入，不提供俄语词语预测或语法检查。组合符以分号引导，附带拉丁字母方案资源。",
+      "sources": [
+        {
+          "repo": "biopolyhedron/rime-kyril-international"
+        },
+        {
+          "repo": "rime/rime-prelude",
+          "supplement": true
+        },
+        {
+          "repo": "biopolyhedron/rime-latin-international",
+          "supplement": true
+        }
+      ],
+      "defaults": [
+        "kyril_international"
+      ]
+    },
+    {
+      "id": "thai-naphukhau",
+      "name": "泰语 · 拉丁转写",
+      "category": "其他语言",
+      "author": "saeziae",
+      "description": "以接近泰语皇家转写的拉丁编码输入泰文，包含泰语音节词典和泰文数字、标点。",
+      "requirements": "转写规则经过上游调整，例如 ออ=oa、-ว=-u、จ=c；使用字母键盘输入，不是泰语 Kedmanee 直排键盘。",
+      "sources": [
+        {
+          "repo": "saeziae/rime_thai_naphukhau"
+        },
+        {
+          "repo": "rime/rime-prelude",
+          "supplement": true
+        }
+      ],
+      "defaults": [
+        "thai_naphukhau"
+      ]
+    },
+    {
+      "id": "esperanto-eo",
+      "name": "世界语 · X-system",
+      "category": "其他语言",
+      "author": "liyb-gz",
+      "description": "输入世界语戴帽字母，支持 X-system 与双写：cx 或 cc 得到 ĉ，gx 或 gg 得到 ĝ。",
+      "requirements": "用于特殊字母输入，不包含整词联想词库。上游默认隐藏候选栏、唯一候选自动上屏；输入普通 cc、gg 等双字母时需按上游规则处理。",
+      "sources": [
+        {
+          "repo": "liyb-gz/rime-eo"
+        },
+        {
+          "repo": "rime/rime-prelude",
+          "supplement": true
+        }
+      ],
+      "defaults": [
+        "eo"
+      ]
+    },
+    {
+      "id": "sanskrit-devanagari",
+      "name": "梵文 · 天城体转写",
+      "category": "其他语言",
+      "author": "biopolyhedron",
+      "description": "按拉丁转写输入天城体梵文，使用点号、分号等附加编码，长音采用重复字母。",
+      "requirements": "属于天城体字符转写方案，不是印地语词语预测输入。部分字符需要系统或自定义字体支持。",
+      "sources": [
+        {
+          "repo": "biopolyhedron/rime-devanagari"
+        },
+        {
+          "repo": "rime/rime-prelude",
+          "supplement": true
+        }
+      ],
+      "defaults": [
+        "devanagari"
+      ]
+    },
+    {
+      "id": "arabic-international",
+      "name": "阿拉伯语 · 国际字母",
+      "category": "其他语言",
+      "author": "biopolyhedron",
+      "description": "使用 QWERTY 编码输入阿拉伯字母、附加符和阿拉伯数字，默认启用普通 Unicode 阿拉伯字母方案。",
+      "requirements": "字母编码输入，不包含阿拉伯语整词预测；例如 a→ا、b→ب、E→ع。编码与阿拉伯语标准键盘不同，需按项目说明输入。",
+      "sources": [
+        {
+          "repo": "biopolyhedron/rime-arabic"
+        },
+        {
+          "repo": "rime/rime-prelude",
+          "supplement": true
+        }
+      ],
+      "defaults": [
+        "arabic"
+      ]
+    },
+    {
+      "id": "french-spanish",
+      "name": "法语／西班牙语 · 重音字母",
+      "category": "其他语言",
+      "author": "gkovacs",
+      "description": "法语、西班牙语共用的拉丁字母方案，也支持德语、葡萄牙语和匈牙利语常用附加字母。包含 QWERTY 与 Colemak 版本。",
+      "requirements": "字母输入，不含法语、西班牙语整词预测。QWERTY 示例：;e→é、;fa→à、;c→ç、;go→œ、;n→ñ；;; 输入分号。默认选择 spanish，名称沿用上游；倒叹号 ¡ 等未覆盖字符可用符号面板输入。",
+      "sources": [
+        {
+          "repo": "gkovacs/rime-spanish"
+        },
+        {
+          "repo": "rime/rime-prelude",
+          "supplement": true
+        }
+      ],
+      "defaults": [
+        "spanish"
+      ]
+    }
+  ]
+}

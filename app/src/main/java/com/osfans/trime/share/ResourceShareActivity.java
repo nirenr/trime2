@@ -72,6 +72,7 @@ import java.util.concurrent.Future;
 public final class ResourceShareActivity extends Activity {
     public static final String EXTRA_DYNAMIC_COLOR = "dynamic_color";
     public static final String EXTRA_MODE = "resource_mode";
+    public static final String EXTRA_ONLINE_ARCHIVE = "online_archive";
     public static final String EXTRA_MANAGED_FILE = "managed_file";
     public static final String EXTRA_MANAGED_CATEGORY = "managed_category";
     public static final String EXTRA_MANAGED_STYLE_THEME = "managed_style_theme";
@@ -167,7 +168,10 @@ public final class ResourceShareActivity extends Activity {
         } else if (state == null) {
             // 从首页入口直接进入对应流程，取消选择后仍可在本页重新操作。
             if (MODE_EXPORT.equals(mode)) chooseExportType();
-            else if (MODE_IMPORT.equals(mode)) pickImport();
+            else if (MODE_IMPORT.equals(mode)) {
+                String online=getIntent().getStringExtra(EXTRA_ONLINE_ARCHIVE);
+                if(online!=null)readOnlineImport(online);else pickImport();
+            }
         }
     }
 
@@ -677,6 +681,20 @@ public final class ResourceShareActivity extends Activity {
         });
     }
 
+    /** Only accepts packages staged inside this app's online cache. */
+    private void readOnlineImport(String path){
+        runTask("正在检查下载的方案包…",()->{
+            closePendingImport();File root=new File(getCacheDir(),"online-schemas").getCanonicalFile(),archive=new File(path).getCanonicalFile();
+            if(!root.equals(archive.getParentFile())||!archive.getName().matches("schema-.*\\.zip")||!archive.isFile())throw new IOException("下载的方案包已失效，请重新准备导入");
+            pendingImport=ResourceArchive.inspect(archive,cacheDirectory,"在线方案");
+            if(pendingImport.type!=Type.GROUP){closePendingImport();throw new IOException("下载内容不是方案组");}
+            return pendingImport;
+        },data->confirmImport(data,Type.GROUP,uniqueOnlineGroup(data.name)));
+    }
+    private String uniqueOnlineGroup(String name){
+        File root=resourceRoot(Type.GROUP);String candidate=name;for(int i=2;new File(root,candidate).exists();i++)candidate=name+" ("+i+")";return candidate;
+    }
+
     private String suggestedName(Uri uri) {
         String name = "导入资源";
         try (Cursor cursor = getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
@@ -707,7 +725,7 @@ public final class ResourceShareActivity extends Activity {
                 + "\n\n" + TRUST_NOTICE, 14, appearance.ink, false);
         content.addView(info);
         // 预览来自 ZIP 内的源码及补丁，与用户选择的目标目录无关。
-        if ((type == Type.THEME || type == Type.SCHEMA || type == Type.GROUP) && !data.metadata.isEmpty()) {
+        if (!getIntent().hasExtra(EXTRA_ONLINE_ARCHIVE) && (type == Type.THEME || type == Type.SCHEMA || type == Type.GROUP) && !data.metadata.isEmpty()) {
             TextView metadataTitle = appearance.text("资源信息", 15, appearance.ink, true);
             metadataTitle.setPadding(0, appearance.dp(12), 0, appearance.dp(4));
             content.addView(metadataTitle);
@@ -716,7 +734,7 @@ public final class ResourceShareActivity extends Activity {
             metadata.setTextIsSelectable(true);
             content.addView(metadata);
         }
-        TextView label = appearance.text(type == Type.SCHEMA ? "目标方案组（已有或新名称）" : "导入后的目录名称", 14, appearance.muted, true);
+        TextView label = appearance.text(getIntent().hasExtra(EXTRA_ONLINE_ARCHIVE)?"目标方案组名称":type == Type.SCHEMA ? "目标方案组（已有或新名称）" : "导入后的目录名称", 14, appearance.muted, true);
         label.setPadding(0, appearance.dp(12), 0, 0);
         content.addView(label);
         EditText name = new EditText(this);
@@ -724,7 +742,7 @@ public final class ResourceShareActivity extends Activity {
         name.setText(suggested);
         name.setSelectAllOnFocus(true);
         content.addView(name, new LinearLayout.LayoutParams(-1, -2));
-        TextView note = appearance.text(type == Type.SCHEMA
+        TextView note = appearance.text(getIntent().hasExtra(EXTRA_ONLINE_ARCHIVE)?"将创建独立方案组并完整导入所需文件，安装后可选择启用并部署。":type == Type.SCHEMA
                 ? "可选择已有组或新建组。下一步检查目标和共享目录中的同名文件，再选择导入内容。"
                 : "可以新建目录，也可以向同名资源目录添加缺少的文件，已有文件不会覆盖。", 12, appearance.muted, false);
         content.addView(note);
@@ -742,6 +760,9 @@ public final class ResourceShareActivity extends Activity {
                 String destination;
                 try { destination = ResourceArchive.validateName(name.getText().toString()); }
                 catch (IOException e) { name.setError(e.getMessage()); return; }
+                if(getIntent().hasExtra(EXTRA_ONLINE_ARCHIVE)&&new File(resourceRoot(Type.GROUP),destination).exists()){
+                    name.setError("请选择未使用的方案组名称");return;
+                }
                 confirmation.dismiss();
                 reviewImport(data, type, destination, null);
             });
@@ -792,7 +813,7 @@ public final class ResourceShareActivity extends Activity {
         for (ImportFile file : plan.files) {
             Integer count = counts.get(file.status);
             counts.put(file.status, count == null ? 1 : count + 1);
-            boolean checked = previousSelection == null ? file.status.selectedByDefault()
+            boolean checked = previousSelection == null ? (getIntent().hasExtra(EXTRA_ONLINE_ARCHIVE)?file.status.selectable():file.status.selectedByDefault())
                     : previousSelection.contains(file.path);
             if (file.status.selectable() && checked) selected.add(file.path);
         }
@@ -883,7 +904,7 @@ public final class ResourceShareActivity extends Activity {
         selectAll.setOnClickListener(v -> {
             // 不自动选择会遮盖共享文件的项目，已手动勾选的项目仍保留。
             for (ImportFile file : plan.files) {
-                if (file.status.selectedByDefault()) selected.add(file.path);
+                if (getIntent().hasExtra(EXTRA_ONLINE_ARCHIVE)?file.status.selectable():file.status.selectedByDefault()) selected.add(file.path);
             }
             adapter.notifyDataSetChanged();
             updateSelection.run();
@@ -907,6 +928,10 @@ public final class ResourceShareActivity extends Activity {
 
     private void confirmSelectedFiles(ResourceArchive.PackageData data, Type type, String destination,
                                       ImportPlan plan, Set<String> selected) {
+        if(getIntent().hasExtra(EXTRA_ONLINE_ARCHIVE)&&selected.size()!=plan.files.size()){
+            dialog().setTitle("请完整导入方案包").setMessage("启用方案已在下载页面选择。词库、反查和脚本可能互相依赖，请保留方案包中的全部文件。")
+                    .setPositiveButton("返回文件列表",(d,w)->showImportFiles(data,type,destination,plan,selected)).show();return;
+        }
         int sharedConflicts = 0;
         for (ImportFile file : plan.files) {
             if (file.status == ImportStatus.SHARED_CONFLICT && selected.contains(file.path)) sharedConflicts++;
@@ -930,6 +955,12 @@ public final class ResourceShareActivity extends Activity {
             return result;
         }, result -> {
             statusView.setText("导入成功：" + destination);
+            if(getIntent().hasExtra(EXTRA_ONLINE_ARCHIVE)){
+                setResult(RESULT_OK,new Intent().putExtra("installed_group",destination));
+                dialog().setTitle("导入成功").setMessage("方案组："+destination+"\n已安装 "+result.added+" 个文件。可在导入记录中查看或撤销本次导入。")
+                        .setPositiveButton("完成",(d,w)->finish()).setOnCancelListener(d->finish()).show();
+                return;
+            }
             String next;
             switch (type) {
                 case THEME: next = "返回首页，在键盘主题中选择主题。"; break;
@@ -1153,6 +1184,10 @@ public final class ResourceShareActivity extends Activity {
         });
         toolbar.getMenu().add("刷新列表").setOnMenuItemClickListener(item -> {
             if (!busy) loadManagedResources();
+            return true;
+        });
+        toolbar.getMenu().add("在线下载").setOnMenuItemClickListener(item -> {
+            if(!busy)startActivity(new Intent(this,OnlineSchemaActivity.class).putExtra(EXTRA_DYNAMIC_COLOR,getIntent().getBooleanExtra(EXTRA_DYNAMIC_COLOR,false)));
             return true;
         });
         toolbar.getMenu().add("上次导出的 ZIP").setOnMenuItemClickListener(item -> {

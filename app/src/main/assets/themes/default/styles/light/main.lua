@@ -448,8 +448,8 @@ menu = {
     background = keyboard.background or background,
     column_count = 4,
     spacing = 4,
-    padding = 10,
-    item_height = 56,
+    padding = 6,
+    item_height = 48,
     icon_size = 24,
     show_labels = true,
     key = {
@@ -460,13 +460,13 @@ menu = {
         pressed = { background = key.pressed.background, text_color = key.pressed.text_color },
     },
     keys = {
-        { label = "主题", send = "SETTINGS", option = "theme" },
-        { label = "配色", send = "SETTINGS", option = "color" },
         { label = "剪贴板", send = "Eisu_toggle", select = "clipboard" },
         { label = "常用语", send = "Eisu_toggle", select = "phrase" },
+        { label = "符号", send = "Eisu_toggle", select = "symbols" },
         { label = "单手", send = "Mode_switch", toggle = "small_mode" },
         { label = "悬浮", send = "Mode_switch", toggle = "float_mode" },
-        { label = "符号", send = "Eisu_toggle", select = "symbols" },
+        { label = "脚本", send = "SETTINGS", option = "scripts" },
+        { label = "工具", send = "SETTINGS", option = "tools" },
         { label = "设置", send = "SETTINGS" },
     },
 }

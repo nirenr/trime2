@@ -4,6 +4,7 @@ package com.osfans.trime.share;
 import com.androlua.LuaLexer;
 import com.androlua.LuaTokenTypes;
 import com.osfans.trime.editor.SchemaDocument;
+import com.osfans.trime.editor.LuaPatchManager;
 import com.osfans.trime.share.ResourceArchive.Type;
 
 import java.io.ByteArrayOutputStream;
@@ -11,8 +12,6 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -23,7 +22,6 @@ import java.util.Map;
 final class ResourceMetadata {
     private static final int MAX_LUA_BYTES = 1024 * 1024;
     private static final int MAX_TOKENS = 100_000;
-    private static final String PATCH_HASH = "-- Trime editor base-sha256: ";
     private static final String MANAGED_PATCH = "-- Trime editor: managed sidecar; final differences from base";
     private static final String[] FIELDS = {"name", "author", "version", "description", "comment", "desc"};
 
@@ -70,7 +68,7 @@ final class ResourceMetadata {
         List<String> details = new ArrayList<>();
         if (type != Type.SCHEMA && type != Type.THEME && type != Type.STYLE) return details;
         Map<String, String> values = new LinkedHashMap<>();
-        boolean patchIgnored = false;
+        boolean baseUpdated = false;
         try {
             if (type == Type.SCHEMA) {
                 File patch = ResourceArchive.child(location.getParentFile(), name + ".custom.yaml");
@@ -80,8 +78,8 @@ final class ResourceMetadata {
                 readLuaFields(base, false, values);
                 String patch = readLua(ResourceArchive.child(location, "main.custom.lua"));
                 if (!patch.isEmpty()) {
-                    if (matchesBase(base, patch)) readLuaFields(patch, true, values);
-                    else patchIgnored = true;
+                    baseUpdated = LuaPatchManager.isBaseUpdated(base, patch);
+                    readLuaFields(patch, true, values);
                 }
             }
         } catch (IOException | RuntimeException ignored) {
@@ -98,8 +96,8 @@ final class ResourceMetadata {
         details.add("版本：" + valueOr(values, "version", "未声明或无法静态识别"));
         String description = valueOr(values, "description", valueOr(values, "desc", valueOr(values, "comment", "未声明或无法静态识别")));
         details.add("说明：\n" + description);
-        details.add(patchIgnored ? "原始 Lua 文件已变化，未读取不匹配的补丁。"
-                : "以上为源码及可静态识别的补丁声明；动态计算、继承或部署后的值可能不同。");
+        if (baseUpdated) details.add(LuaPatchManager.updateMessage(type == Type.STYLE ? "样式" : "主题"));
+        details.add("以上为源码及可静态识别的补丁声明；动态计算、继承或部署后的值可能不同。");
         return details;
     }
 
@@ -120,21 +118,6 @@ final class ResourceMetadata {
                 output.write(buffer, 0, n);
             }
             return new String(output.toByteArray(), StandardCharsets.UTF_8);
-        }
-    }
-
-    /** 与 LuaPatchManager 的原文件校验一致；只检查摘要，不执行补丁。 */
-    private static boolean matchesBase(String base, String patch) {
-        if (!patch.startsWith(PATCH_HASH)) return true;
-        int end = patch.indexOf('\n');
-        String expected = patch.substring(PATCH_HASH.length(), end < 0 ? patch.length() : end).trim();
-        try {
-            byte[] digest = MessageDigest.getInstance("SHA-256").digest(base.getBytes(StandardCharsets.UTF_8));
-            StringBuilder hex = new StringBuilder(64);
-            for (byte b : digest) hex.append(Character.forDigit((b & 255) >>> 4, 16)).append(Character.forDigit(b & 15, 16));
-            return expected.equals(hex.toString());
-        } catch (NoSuchAlgorithmException e) {
-            return false;
         }
     }
 

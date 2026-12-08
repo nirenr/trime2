@@ -447,11 +447,15 @@ public class Rime implements RimeApi, RimeLifecycleOwner {
     }
 
     public MenuSnapshot menuSnapshot() {
+        return menuSnapshot(java.util.Collections.emptySet());
+    }
+    public MenuSnapshot menuSnapshot(java.util.Set<String> requested) {
+        final java.util.Set<String> names=new java.util.LinkedHashSet<>(requested);
         return withRimeContext(() -> {
             String id=getCurrentRimeSchema();
             RimeSchema schema=schemaCached;
             if(schema==null||!id.equals(schema.getSchemaId()))schema=new RimeSchema(id);
-            return new MenuSnapshot(id,getRimeSchemaList(),schema.getSwitches(),Rime::getRimeOption);
+            return new MenuSnapshot(id,getRimeSchemaList(),schema.getSwitches(),names,Rime::getRimeOption);
         });
     }
 

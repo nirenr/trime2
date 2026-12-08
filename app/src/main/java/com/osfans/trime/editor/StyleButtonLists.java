@@ -16,7 +16,7 @@ final class StyleButtonLists {
     static boolean contains(String path){for(String p:PATHS)if(path.equals(p)||path.startsWith(p+"."))return true;return false;}
     static boolean supports(String path){for(String p:PATHS)if(p.equals(path))return true;return false;}
     static String[] defaults(String path){
-        if(MENU.equals(path))return new String[]{"Theme_settings","Color_settings","Keyboard_clipboard","Keyboard_phrase","Mode_small","Mode_float","Keyboard_symbols","Settings"};
+        if(MENU.equals(path))return new String[]{"Keyboard_clipboard","Keyboard_phrase","Keyboard_symbols","Mode_small","Mode_float","Settings"};
         if(TOOLBAR.equals(path))return new String[0];
         if(CANDIDATE.equals(path))return new String[]{"hide","page_up","page_down","char_filter"};
         if(SYMBOL.equals(path))return new String[]{"hide","page_up","page_down","BackSpace"};

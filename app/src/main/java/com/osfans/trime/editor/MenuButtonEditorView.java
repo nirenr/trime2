@@ -5,6 +5,8 @@ import android.content.res.ColorStateList;
 import android.graphics.*;
 import android.graphics.drawable.Drawable;
 import android.text.TextUtils;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -21,7 +23,10 @@ final class MenuButtonEditorView extends LinearLayout {
         boolean add(String catalogId);
         boolean apply(int index,boolean adding,String label,String icon,String kind,String payload);
         void chooseEvent(Consumer<String> result);
-        void chooseImage(Consumer<String> result);
+        MenuButtonConfig.Presentation describeEvent(String event);
+        MenuButtonConfig.Presentation describeAction(String kind,String payload);
+        void chooseTarget(String kind,Consumer<String> result);
+        void chooseImage(String current,int index,String label,String kind,String payload,Consumer<String> result);
         void bindImage(TextView target,String name,int color,int size);
     }
     private final EditorAppearance ui;
@@ -30,23 +35,27 @@ final class MenuButtonEditorView extends LinearLayout {
     private final TextView count,selectedName,formHeading;
     private final Button previous,next,edit,submit;
     private final Button formToggle;
-    private final EditText name,content,customIcon;
-    private final Spinner icon,kind;
+    private final EditText name,content;
+    private final Spinner kind;
+    private final Button icon;
     private final TextView contentLabel;
-    private final Button eventPicker,imagePicker;
+    private final Button eventPicker;
     private List<MenuButtonConfig.Item> items=Collections.emptyList();
     private int selected=1,editingIndex=-1;
     private boolean filling,busy;
-    private final String[] iconNames={"常用语","日期","收藏","快捷键",""};
-    private final String[] actionKinds={"text","key","script","preset","keep"};
+    private String iconName=MenuButtonConfig.DEFAULT_ICON;
+    private final String[] actionKinds=MenuButtonConfig.KINDS;
     private String initialForm="";
+    private String suggestedName="",suggestedIcon=MenuButtonConfig.DEFAULT_ICON;
+    private int formSession;
 
     MenuButtonEditorView(Context context,Host host){
         super(context);this.host=host;ui=new EditorAppearance(context);setOrientation(VERTICAL);
         setPadding(0,0,0,ui.dp(12));
         section("固定功能",null);
         LinearLayout fixed=column();fixed.setBackground(ui.shape(ui.surface,14,0));addView(fixed,new LayoutParams(-1,-2));
-        fixedRow(fixed,"方案切换","languages");fixedRow(fixed,"方案开关","toggle");
+        fixedRow(fixed,"方案组","方案组");fixedRow(fixed,"输入方案","languages");
+        fixedRow(fixed,"主题","主题");fixedRow(fixed,"样式","样式");fixedRow(fixed,"方案开关","toggle");
         LinearLayout heading=row();heading.setPadding(ui.dp(2),ui.dp(20),ui.dp(2),ui.dp(10));addView(heading);
         count=ui.label("已添加 0",14,ui.ink,true);heading.addView(count,new LayoutParams(0,-2,1));heading.addView(ui.label("选择按钮可调整顺序",11,ui.muted,false));
         grid=column();addView(grid,new LayoutParams(-1,-2));
@@ -60,21 +69,23 @@ final class MenuButtonEditorView extends LinearLayout {
         formHeading.setMinHeight(ui.dp(44));formHeading.setGravity(Gravity.CENTER_VERTICAL);formBar.addView(formHeading,new LayoutParams(0,-2,1));
         formToggle=small("展开",this::toggleForm);formToggle.setContentDescription("展开或收起自定义按钮表单");formBar.addView(formToggle);
         form=column();form.setPadding(ui.dp(12),0,ui.dp(12),ui.dp(14));formBox.addView(form);form.setVisibility(GONE);
-        label(form,"按钮名称");name=input("例如：问候语",false);form.addView(name);
+        label(form,"按钮名称");name=input("留空使用功能默认名称",false);form.addView(name);
         LinearLayout pair=row();LayoutParams pairLp=new LayoutParams(-1,-2);pairLp.topMargin=ui.dp(12);form.addView(pair,pairLp);
         LinearLayout iconColumn=column(),actionColumn=column();LayoutParams left=new LayoutParams(0,-2,1);left.rightMargin=ui.dp(10);pair.addView(iconColumn,left);pair.addView(actionColumn,new LayoutParams(0,-2,1));
-        label(iconColumn,"图标");icon=spinner(new String[]{"对话","日期","星标","快捷键","主题图片"});iconColumn.addView(icon,new LayoutParams(-1,ui.dp(44)));
-        label(actionColumn,"执行动作");kind=spinner(new String[]{"输入文本","发送快捷键","运行脚本","按键事件","保留原有动作"});actionColumn.addView(kind,new LayoutParams(-1,ui.dp(44)));
-        customIcon=input("图片名称，例如 menu.png",false);form.addView(customIcon);customIcon.setVisibility(GONE);
-        imagePicker=small("选择主题图片",()->host.chooseImage(value->{filling=true;icon.setSelection(4);customIcon.setText(value);filling=false;}));form.addView(imagePicker);imagePicker.setVisibility(GONE);
+        label(iconColumn,"图标");icon=small("默认",this::chooseIcon);icon.setContentDescription("选择主题图标");icon.setSingleLine(true);icon.setEllipsize(TextUtils.TruncateAt.END);ui.clickable(icon,ui.page,8,ui.outline);iconColumn.addView(icon,new LayoutParams(-1,ui.dp(44)));
+        label(actionColumn,"功能");kind=spinner(new String[]{"输入文本","发送快捷键","运行脚本","按键事件","保留原有动作","切换到方案组","切换到方案","切换到主题","切换到样式","切换到键盘"});actionColumn.addView(kind,new LayoutParams(-1,ui.dp(44)));
         contentLabel=ui.label("文本内容",12,ui.muted,false);contentLabel.setPadding(0,ui.dp(12),0,ui.dp(5));form.addView(contentLabel);
         content=input("例如：周末愉快！",true);form.addView(content);
-        eventPicker=small("选择预设按键",()->host.chooseEvent(content::setText));form.addView(eventPicker);eventPicker.setVisibility(GONE);
+        eventPicker=small("选择预设按键",()->{
+            final int session=formSession;final String action=actionKinds[kind.getSelectedItemPosition()];
+            Consumer<String> result=value->{if(session==formSession&&!busy&&isFormOpen()&&action.equals(actionKinds[kind.getSelectedItemPosition()]))content.setText(value);};
+            if(MenuButtonConfig.targeted(action))host.chooseTarget(action,result);else host.chooseEvent(result);
+        });form.addView(eventPicker);eventPicker.setVisibility(GONE);
         actions=row();LayoutParams actionsLp=new LayoutParams(-1,-2);actionsLp.topMargin=ui.dp(12);form.addView(actions,actionsLp);
         Button cancel=small("取消",this::collapse);actions.addView(cancel,new LayoutParams(0,ui.dp(44),1));
         submit=small("添加到菜单",this::applyForm);submit.setTextColor(ui.onAccent);ui.clickable(submit,ui.accent,10,0);LayoutParams submitLp=new LayoutParams(0,ui.dp(44),2);submitLp.leftMargin=ui.dp(8);actions.addView(submit,submitLp);
-        icon.setOnItemSelectedListener(new Selection(){public void selected(int position){boolean custom=position==4;customIcon.setVisibility(custom?VISIBLE:GONE);imagePicker.setVisibility(custom?VISIBLE:GONE);}});
-        kind.setOnItemSelectedListener(new Selection(){public void selected(int position){updateAction(position);}});
+        kind.setOnItemSelectedListener(new Selection(){public void selected(int position){updateAction(kind.getSelectedItemPosition());if(!filling)matchEvent();}});
+        content.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){matchEvent();}public void afterTextChanged(Editable text){}});
     }
     private abstract static class Selection implements AdapterView.OnItemSelectedListener {public void onItemSelected(AdapterView<?> a,View v,int position,long id){selected(position);}public void onNothingSelected(AdapterView<?> a){}abstract void selected(int position);}
     private LinearLayout column(){LinearLayout v=new LinearLayout(getContext());v.setOrientation(VERTICAL);return v;}
@@ -96,7 +107,7 @@ final class MenuButtonEditorView extends LinearLayout {
                 MenuButtonConfig.Item item=items.get(index-1);FrameLayout cell=new FrameLayout(getContext());line.addView(cell,cellLp);
                 LinearLayout face=column();face.setGravity(Gravity.CENTER);face.setPadding(ui.dp(2),ui.dp(10),ui.dp(2),ui.dp(5));ui.clickable(face,index==selected?ui.soft:ui.surface,12,index==selected?ui.accent:0);
                 face.setContentDescription("选择菜单按钮："+item.label);face.setFocusable(true);face.setOnClickListener(v->{if(!busy){if(index!=selected&&!allowStructureEdit())return;selected=index;renderChoices();}});
-                TextView picture=mark(item.icon,22);host.bindImage(picture,item.icon,ui.accent,ui.dp(22));face.addView(picture,new LayoutParams(-1,ui.dp(26)));
+                TextView picture=mark(item.defaultIcon?"initial:"+item.label:item.icon,22);host.bindImage(picture,item.icon,ui.accent,ui.dp(22));face.addView(picture,new LayoutParams(-1,ui.dp(26)));
                 TextView caption=ui.label(item.label,11,ui.ink,false);caption.setSingleLine(true);caption.setEllipsize(TextUtils.TruncateAt.END);caption.setGravity(Gravity.CENTER);LayoutParams cap=new LayoutParams(-1,-2);cap.topMargin=ui.dp(5);face.addView(caption,cap);
                 FrameLayout.LayoutParams faceLp=new FrameLayout.LayoutParams(-1,-1);faceLp.topMargin=ui.dp(5);faceLp.rightMargin=ui.dp(3);cell.addView(face,faceLp);
                 Button remove=small("−",()->{if(!allowStructureEdit())return;if(host.remove(index)){selected=index<selected?selected-1:Math.min(selected,items.size()-1);}});remove.setTextSize(20);remove.setContentDescription("移除"+item.label);ui.clickable(remove,ui.surface,18,ui.outline);FrameLayout.LayoutParams deleteLp=new FrameLayout.LayoutParams(ui.dp(32),ui.dp(32),Gravity.TOP|Gravity.RIGHT);cell.addView(remove,deleteLp);
@@ -114,23 +125,55 @@ final class MenuButtonEditorView extends LinearLayout {
     private boolean allowStructureEdit(){if(hasDraft()){Toast.makeText(getContext(),"请先保存或取消正在编辑的按钮",Toast.LENGTH_SHORT).show();return false;}if(isFormOpen())collapse();return true;}
     private void move(int step){if(!allowStructureEdit())return;int to=selected+step;if(to<1||to>items.size())return;if(host.move(selected,to))selected=to;}
     private void toggleForm(){if(isFormOpen()){if(hasDraft()){Toast.makeText(getContext(),"请先保存或取消正在编辑的按钮",Toast.LENGTH_SHORT).show();return;}collapse();}else beginNew();}
-    private void updateAction(int position){String[] labels={"文本内容","快捷键","脚本名称","按键事件","原有动作"};contentLabel.setText(labels[position]);content.setHint(position==1?"例如：Control+z":position==2?"例如：date.lua":position==3?"选择预设或直接输入事件":"例如：周末愉快！");content.setVisibility(position==4?GONE:VISIBLE);eventPicker.setVisibility(position==3?VISIBLE:GONE);contentLabel.setVisibility(position==4?GONE:VISIBLE);}
-    private void beginNew(){filling=true;editingIndex=-1;formHeading.setText("自定义按钮");name.setText("");icon.setSelection(0);customIcon.setText("");kind.setSelection(0);content.setText("");submit.setText("添加到菜单");form.setVisibility(VISIBLE);formToggle.setText("收起");updateAction(0);filling=false;initialForm=formValue();form.post(()->form.requestRectangleOnScreen(new Rect(0,0,form.getWidth(),form.getHeight()),false));}
-    private void editSelected(){if(selected<1||!allowStructureEdit())return;MenuButtonConfig.Item item=items.get(selected-1);filling=true;editingIndex=selected;formHeading.setText("编辑按钮");name.setText(item.label);int iconIndex=4;for(int i=0;i<4;i++)if(iconNames[i].equals(item.icon))iconIndex=i;icon.setSelection(iconIndex);customIcon.setText(item.icon);int action=Arrays.asList(actionKinds).indexOf(item.kind);kind.setSelection(action<0?4:action);content.setText(item.payload);submit.setText("保存按钮");form.setVisibility(VISIBLE);formToggle.setText("收起");updateAction(action<0?4:action);filling=false;initialForm=formValue();form.post(()->form.requestRectangleOnScreen(new Rect(0,0,form.getWidth(),form.getHeight()),false));}
-    private void applyForm(){String label=name.getText().toString().trim(),payload=content.getText().toString();String image=icon.getSelectedItemPosition()==4?customIcon.getText().toString():iconNames[icon.getSelectedItemPosition()];String action=actionKinds[kind.getSelectedItemPosition()];
-        if(label.isEmpty()){name.setError("请输入按钮名称");return;}
+    private void updateAction(int position){
+        String action=actionKinds[position];boolean target=MenuButtonConfig.targeted(action);
+        String[] labels={"文本内容","快捷键","脚本名称","按键事件","原有动作"};
+        contentLabel.setText(target?"目标"+MenuButtonConfig.targetTitle(action):labels[position]);
+        content.setHint(target?"输入或选择"+MenuButtonConfig.targetTitle(action)+" ID":position==1?"例如：Control+z":position==2?"例如：date.lua":position==3?"选择预设或直接输入事件":"例如：周末愉快！");
+        content.setSingleLine(position!=0);content.setVisibility(position==4?GONE:VISIBLE);eventPicker.setVisibility(position==3||target?VISIBLE:GONE);contentLabel.setVisibility(position==4?GONE:VISIBLE);
+        eventPicker.setText(target?"选择"+MenuButtonConfig.targetTitle(action):"选择预设按键");
+    }
+    private String selectedIcon(){return iconName;}
+    private void chooseIcon(){
+        final int session=formSession;
+        host.chooseImage(iconName,editingIndex,name.getText().toString().trim(),actionKinds[kind.getSelectedItemPosition()],content.getText().toString(),value->{if(session==formSession&&!busy&&isFormOpen())setIcon(value);});
+    }
+    private void matchEvent(){
+        if(filling||busy||!isFormOpen())return;
+        int action=kind.getSelectedItemPosition();updateAction(action);
+        if(action==4||content.getText().toString().trim().isEmpty())return;
+        MenuButtonConfig.Presentation match=host.describeAction(actionKinds[action],content.getText().toString());
+        boolean fillName=name.getText().toString().trim().isEmpty()||name.getText().toString().equals(suggestedName);
+        String image=selectedIcon();boolean fillIcon=!image.equals(MenuButtonConfig.DEFAULT_ICON)&&(image.trim().isEmpty()||image.equals(suggestedIcon));
+        filling=true;
+        if(fillName){name.setText(match.label);name.setError(null);}
+        if(fillIcon)setIcon(match.icon);
+        suggestedName=match.label;suggestedIcon=match.icon;filling=false;
+    }
+    private void setIcon(String image){iconName=image==null||image.isEmpty()?MenuButtonConfig.DEFAULT_ICON:image;icon.setText(iconName.equals(MenuButtonConfig.DEFAULT_ICON)?"默认":iconName);}
+    private void beginNew(){filling=true;formSession++;suggestedName="";suggestedIcon=MenuButtonConfig.DEFAULT_ICON;editingIndex=-1;formHeading.setText("自定义按钮");name.setText("");setIcon(MenuButtonConfig.DEFAULT_ICON);kind.setSelection(3);content.setText("");submit.setText("添加到菜单");form.setVisibility(VISIBLE);formToggle.setText("收起");updateAction(3);filling=false;initialForm=formValue();form.post(()->form.requestRectangleOnScreen(new Rect(0,0,form.getWidth(),form.getHeight()),false));}
+    private void editSelected(){if(selected<1||!allowStructureEdit())return;MenuButtonConfig.Item item=items.get(selected-1);filling=true;formSession++;MenuButtonConfig.Presentation match=host.describeAction(item.kind,item.payload);suggestedName=match.label;suggestedIcon=match.icon;editingIndex=selected;formHeading.setText("编辑按钮");name.setText(item.configuredLabel);setIcon(item.defaultIcon||item.configuredIcon.isEmpty()?MenuButtonConfig.DEFAULT_ICON:item.configuredIcon);int action=Arrays.asList(actionKinds).indexOf(item.kind);kind.setSelection(action<0?4:action);content.setText(item.payload);submit.setText("保存按钮");form.setVisibility(VISIBLE);formToggle.setText("收起");updateAction(action<0?4:action);filling=false;initialForm=formValue();form.post(()->form.requestRectangleOnScreen(new Rect(0,0,form.getWidth(),form.getHeight()),false));}
+    private void applyForm(){String label=name.getText().toString().trim(),payload=content.getText().toString();String image=selectedIcon();String action=actionKinds[kind.getSelectedItemPosition()];
         if(!action.equals("keep")&&payload.trim().isEmpty()){content.setError("请输入执行内容");return;}
         if(action.equals("script")&&!payload.trim().endsWith(".lua")){content.setError("脚本名称必须以 .lua 结尾");return;}
         int index=editingIndex<0?items.size()+1:editingIndex;
         if(editingIndex>0){MenuButtonConfig.Item old=items.get(editingIndex-1);if(old.kind.equals(action)&&old.payload.equals(payload))action="keep";}
         if(host.apply(index,editingIndex<0,label,image,action,payload))selected=index;
     }
-    private String formValue(){return name.getText()+"\u0000"+icon.getSelectedItemPosition()+"\u0000"+customIcon.getText()+"\u0000"+kind.getSelectedItemPosition()+"\u0000"+content.getText();}
+    private String formValue(){return name.getText()+"\u0000"+iconName+"\u0000"+kind.getSelectedItemPosition()+"\u0000"+content.getText();}
     boolean hasDraft(){return form.getVisibility()==VISIBLE&&!formValue().equals(initialForm);}
     boolean isFormOpen(){return form.getVisibility()==VISIBLE;}
-    void collapse(){formToggle.setText("展开");form.setVisibility(GONE);formHeading.setText("自定义按钮");editingIndex=-1;clearFocus();InputMethodManager imm=(InputMethodManager)getContext().getSystemService(Context.INPUT_METHOD_SERVICE);if(imm!=null)imm.hideSoftInputFromWindow(getWindowToken(),0);}
+    void collapse(){formSession++;formToggle.setText("展开");form.setVisibility(GONE);formHeading.setText("自定义按钮");editingIndex=-1;clearFocus();InputMethodManager imm=(InputMethodManager)getContext().getSystemService(Context.INPUT_METHOD_SERVICE);if(imm!=null)imm.hideSoftInputFromWindow(getWindowToken(),0);}
     void setBusy(boolean value){busy=value;setAlpha(value?.65f:1f);}
-    android.os.Bundle saveUiState(){android.os.Bundle b=new android.os.Bundle();b.putInt("selected",selected);b.putInt("index",editingIndex);b.putBoolean("form",isFormOpen());b.putString("name",name.getText().toString());b.putString("content",content.getText().toString());b.putString("iconName",customIcon.getText().toString());b.putInt("icon",icon.getSelectedItemPosition());b.putInt("kind",kind.getSelectedItemPosition());b.putString("initial",initialForm);return b;}
-    void restoreUiState(android.os.Bundle b){if(b==null)return;selected=Math.max(1,Math.min(items.size(),b.getInt("selected",1)));renderChoices();if(!b.getBoolean("form"))return;editingIndex=b.getInt("index",-1);name.setText(b.getString("name",""));content.setText(b.getString("content",""));customIcon.setText(b.getString("iconName",""));icon.setSelection(Math.max(0,Math.min(4,b.getInt("icon"))));int action=Math.max(0,Math.min(4,b.getInt("kind")));kind.setSelection(action);updateAction(action);initialForm=b.getString("initial","");formHeading.setText(editingIndex<0?"自定义按钮":"编辑按钮");submit.setText(editingIndex<0?"添加到菜单":"保存按钮");form.setVisibility(VISIBLE);formToggle.setText("收起");}
+    android.os.Bundle saveUiState(){android.os.Bundle b=new android.os.Bundle();b.putInt("version",3);b.putInt("selected",selected);b.putInt("index",editingIndex);b.putBoolean("form",isFormOpen());b.putString("name",name.getText().toString());b.putString("content",content.getText().toString());b.putString("iconName",iconName);b.putInt("kind",kind.getSelectedItemPosition());b.putString("initial",initialForm);b.putString("suggestedName",suggestedName);b.putString("suggestedIcon",suggestedIcon);return b;}
+    void restoreUiState(android.os.Bundle b){
+        if(b==null)return;selected=Math.max(1,Math.min(items.size(),b.getInt("selected",1)));renderChoices();if(!b.getBoolean("form"))return;
+        filling=true;formSession++;editingIndex=b.getInt("index",-1);suggestedName=b.getString("suggestedName","");suggestedIcon=b.getString("suggestedIcon","");name.setText(b.getString("name",""));content.setText(b.getString("content",""));
+        int version=b.getInt("version",1);String image=b.getString("iconName",MenuButtonConfig.DEFAULT_ICON);
+        if(version<3){String[] legacy={MenuButtonConfig.DEFAULT_ICON,"常用语","日期","收藏","快捷键"};int position=b.getInt("icon")+(version==1?1:0);if(position<legacy.length)image=legacy[Math.max(0,position)];}
+        setIcon(image);int action=Math.max(0,Math.min(actionKinds.length-1,b.getInt("kind")));kind.setSelection(action);updateAction(action);
+        initialForm=version<3?(b.getString("initial","").equals(name.getText()+"\u0000"+b.getInt("icon")+"\u0000"+b.getString("iconName","")+"\u0000"+b.getInt("kind")+"\u0000"+content.getText())?formValue():""):b.getString("initial","");
+        formHeading.setText(editingIndex<0?"自定义按钮":"编辑按钮");submit.setText(editingIndex<0?"添加到菜单":"保存按钮");form.setVisibility(VISIBLE);formToggle.setText("收起");filling=false;
+    }
 
 }

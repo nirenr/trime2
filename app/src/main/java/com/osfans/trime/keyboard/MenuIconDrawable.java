@@ -10,7 +10,17 @@ public final class MenuIconDrawable extends Drawable {
     private final int size;
     public MenuIconDrawable(String name,int color,int size){this.name=name;this.size=size;paint.setColor(color);paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(1.6f);paint.setStrokeCap(Paint.Cap.ROUND);paint.setStrokeJoin(Paint.Join.ROUND);setBounds(0,0,size,size);}
     @Override public void draw(Canvas c){c.save();c.translate(getBounds().left,getBounds().top);c.scale(getBounds().width()/24f,getBounds().height()/24f);
+        if(name.startsWith("initial:")){
+            String label=name.substring(8).trim(),initial=label.isEmpty()?"?":label.substring(0,label.offsetByCodePoints(0,1));
+            paint.setStyle(Paint.Style.FILL);paint.setTextAlign(Paint.Align.CENTER);paint.setTextSize(18);paint.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
+            Paint.FontMetrics fm=paint.getFontMetrics();c.drawText(initial,12,12-(fm.ascent+fm.descent)/2,paint);paint.setStyle(Paint.Style.STROKE);c.restore();return;
+        }
         switch(name){
+            case "state-off":case "state-on":c.drawRoundRect(2,6,22,18,6,6,paint);if(name.equals("state-on"))paint.setStyle(Paint.Style.FILL);c.drawCircle(name.equals("state-on")?16:8,12,3,paint);paint.setStyle(Paint.Style.STROKE);break;
+            case "脚本":c.drawRoundRect(3,3,21,21,3,3,paint);c.drawLine(9,8,6,12,paint);c.drawLine(6,12,9,16,paint);c.drawLine(15,8,18,12,paint);c.drawLine(18,12,15,16,paint);break;
+            case "工具":c.drawRoundRect(3,7,21,21,2,2,paint);c.drawRoundRect(8,3,16,7,1,1,paint);c.drawLine(3,12,21,12,paint);c.drawLine(10,11,10,15,paint);c.drawLine(14,11,14,15,paint);c.drawLine(10,15,14,15,paint);break;
+            case "方案组":case "folder":Path folder=new Path();folder.moveTo(3,7);folder.lineTo(3,5);folder.quadTo(3,3,5,3);folder.lineTo(10,3);folder.lineTo(13,6);folder.lineTo(20,6);folder.quadTo(22,6,22,8);folder.lineTo(19,20);folder.lineTo(3,20);folder.close();c.drawPath(folder,paint);c.drawLine(3,10,21,10,paint);break;
+            case "输入方案":c.drawLine(3,6,15,6,paint);c.drawLine(9,3,9,6,paint);c.drawLine(5,9,13,17,paint);c.drawLine(13,6,5,17,paint);c.drawLine(15,21,19,11,paint);c.drawLine(19,11,23,21,paint);c.drawLine(17,17,21,17,paint);break;
             case "lock":c.drawRoundRect(6,10,18,21,2,2,paint);c.drawArc(8,3,16,15,180,180,false,paint);c.drawLine(12,14,12,17,paint);break;
             case "toggle":c.drawRoundRect(2,6,22,18,6,6,paint);c.drawCircle(8,12,3,paint);break;
             case "plus":c.drawRoundRect(3,3,21,21,3,3,paint);c.drawLine(7,12,17,12,paint);c.drawLine(12,7,12,17,paint);break;

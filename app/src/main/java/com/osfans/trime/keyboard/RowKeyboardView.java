@@ -7,24 +7,19 @@ package com.osfans.trime.keyboard;
 
 import android.content.Context;
 import android.util.Log;
-import android.view.Gravity;
 import android.view.View;
-import android.widget.FrameLayout;
 
 import androidx.annotation.NonNull;
 
 import com.osfans.trime.Key;
-import com.osfans.trime.TrimeService;
 import com.osfans.trime.theme.ThemeManager;
 
 import org.luaj.Globals;
 import org.luaj.LuaTable;
 
-public class RowKeyboardView extends KeyboardView implements View.OnClickListener, View.OnLongClickListener {
+public class RowKeyboardView extends PercentKeyboardView implements View.OnClickListener, View.OnLongClickListener {
 
     private final Globals globals;
-    private double mHeight;
-    private double mWidth;
     private LuaTable mRows;
     private double mRowHeight;
     private double mTop;
@@ -44,10 +39,6 @@ public class RowKeyboardView extends KeyboardView implements View.OnClickListene
     }
 
     private void loadRows() {
-        TrimeService mTrime= TrimeService.getInstance();
-        mHeight = ThemeManager.getKeyboardHeight();
-        mWidth = mTrime.getWidth();
-
         mLayout = globals.get("layout").opttable(null);
         mRows = globals.get("rows").checktable();
         int len = mRows.length();
@@ -71,28 +62,23 @@ public class RowKeyboardView extends KeyboardView implements View.OnClickListene
         if (row.get("style").type() == org.luaj.LuaValue.TSTRING) {
             View background = new View(getContext());
             background.setBackground(ThemeManager.getStyle().getStyle(row.get("style").tojstring()).getBackground(0));
-            FrameLayout.LayoutParams params = new FrameLayout.LayoutParams((int)mWidth, Math.max(0,(int)(mHeight*height/100)), Gravity.TOP|Gravity.LEFT);
-            params.topMargin = (int)mTop;
             background.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            addView(background, 0, params);
+            addPercentView(background,0,mTop,100,height,true);
         }
         for (int i = 0; i < len; i++) {
             loadKey(keys.get(i+1).checktable(),width,height);
         }
-        mTop+=mHeight*height/100;
+        mTop+=height;
     }
 
     private void loadKey(LuaTable key, double width, double height) {
         //LuaTable layout=key.get("layout").opttable(mLayout);
-        width = (mWidth*key.get("width").optdouble(width)/100);
-        height = (mHeight*key.get("height").optdouble(height)/100);
+        width = key.get("width").optdouble(width);
+        height = key.get("height").optdouble(height);
         KeyView keyView = new KeyView(getContext(),new Key(key));
 
-        FrameLayout.LayoutParams layoutParams = new FrameLayout.LayoutParams((int) width, (int) height, Gravity.TOP| Gravity.LEFT);
-        layoutParams.leftMargin= (int) mLeft;
-        layoutParams.topMargin= (int) mTop;
-           mLeft+=width;
-        addView(keyView,layoutParams);
+        addPercentView(keyView,mLeft,mTop,width,height,false);
+        mLeft+=width;
     }
 
     @Override
