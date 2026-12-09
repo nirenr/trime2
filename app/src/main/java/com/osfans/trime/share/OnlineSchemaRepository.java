@@ -33,6 +33,7 @@ public final class OnlineSchemaRepository {
         public final Map<String,String> revisions;
         public List<String> defaults;
         final Map<String,File> files;
+        Properties cachedOrigin;
         private boolean closed;
         Prepared(OnlineSchemaCatalog.Item item,File directory,Map<String,File> files,Map<String,String> revisions)throws IOException{
             this.item=item;this.directory=directory;this.files=files;this.revisions=revisions;
@@ -49,7 +50,15 @@ public final class OnlineSchemaRepository {
             try{patched=OnlineSchemaSelection.apply(before,selected);}catch(IllegalArgumentException e){throw new IOException("无法合并仓库的启用列表："+e.getMessage(),e);}
             File selection=new File(directory,"selected-default.yaml");writeText(selection,patched);
             Map<String,File> payload=new TreeMap<>(files);payload.put("default.custom.yaml",selection);
-            File meta=new File(directory,"online-source.properties");Properties origin=new Properties();origin.setProperty("catalog.id",item.id);origin.setProperty("catalog.name",item.name);origin.setProperty("download.time",Long.toString(System.currentTimeMillis()));
+            File meta=new File(directory,"online-source.properties");Properties origin=origin();
+            try(OutputStream output=new FileOutputStream(meta)){origin.store(output,"Online Rime schema sources");}payload.put("online-source.properties",meta);
+            File output=File.createTempFile("schema-",".zip",cache);if(!output.delete())throw new IOException("无法准备安装包");
+            try{ResourceArchive.writeZip(ResourceArchive.Type.GROUP,item.name,payload,output);return output;}catch(IOException e){output.delete();throw e;}
+        }
+        Properties origin(){
+            Properties origin=new Properties();
+            if(cachedOrigin!=null){origin.putAll(cachedOrigin);return origin;}
+            origin.setProperty("catalog.id",item.id);origin.setProperty("catalog.name",item.name);origin.setProperty("download.time",Long.toString(System.currentTimeMillis()));
             origin.setProperty("catalog.author",item.author);origin.setProperty("catalog.repository",item.repositoryUrl());
             for(Map.Entry<String,String> copy:item.copies.entrySet())origin.setProperty("install.copy."+copy.getKey(),copy.getValue());
             for(Map.Entry<String,List<String>> dependency:item.schemaDependencies.entrySet())origin.setProperty("install.dependencies."+dependency.getKey(),String.join(",",dependency.getValue()));
@@ -57,9 +66,7 @@ public final class OnlineSchemaRepository {
             if(item.discovered){origin.setProperty("github.discovery","true");for(OnlineSchemaCatalog.Source source:item.sources)if(!source.supplement)origin.setProperty("github.directory",source.directory);}
             if(item.plum!=null)origin.setProperty("plum.recipe",item.plum.description());
             for(Map.Entry<String,String> revision:revisions.entrySet())origin.setProperty("revision."+revision.getKey(),revision.getValue());
-            try(OutputStream output=new FileOutputStream(meta)){origin.store(output,"Online Rime schema sources");}payload.put("online-source.properties",meta);
-            File output=File.createTempFile("schema-",".zip",cache);if(!output.delete())throw new IOException("无法准备安装包");
-            try{ResourceArchive.writeZip(ResourceArchive.Type.GROUP,item.name,payload,output);return output;}catch(IOException e){output.delete();throw e;}
+            return origin;
         }
         @Override public synchronized void close(){closed=true;ResourceArchive.deleteTree(directory);}
     }
@@ -72,7 +79,7 @@ public final class OnlineSchemaRepository {
             if(item.plum!=null){Prepared prepared=PlumRecipes.prepare(item,stage,new PlumRecipes.Provider(){
                 public PlumRecipes.Checkout get(OnlineSchemaCatalog.Source source)throws IOException{return checkout(source,cancel,progress);}
                 public void download(String url,File target)throws IOException{OnlineSchemaRepository.download(url,target,cancel,progress,MAX_DOWNLOAD);}
-            },cancel,progress);success=true;return prepared;}
+            },cancel,progress);OnlineSchemaLocal.remember(prepared);success=true;return prepared;}
             Map<String,File> files=new TreeMap<>();Map<String,String> revisions=new LinkedHashMap<>();int index=0;
             for(OnlineSchemaCatalog.Source source:item.sources){
                 cancel.check();String message="正在下载 "+(++index)+"/"+item.sources.size()+" · "+source.repo;
@@ -90,7 +97,7 @@ public final class OnlineSchemaRepository {
                 try{extractSource(archive,new File(directory,"payload"),source.repo,incoming,cancel,source.directory);}catch(IOException e){archive.delete();throw e;}
                 mergeSupplement(files,incoming);
             }
-            cancel.check();if(item.discovered)completeSearchDependencies(files,stage,revisions,cancel,progress);applyCopies(item.copies,files);createEmptyDictionaries(item.emptyDictionaries,files,stage);applySchemaDependencies(item.schemaDependencies,files,stage);mergeSupplement(files,files);PlumRecipes.validatePaths(files.keySet());validateDependencies(files);Prepared prepared=new Prepared(item,stage,files,revisions);success=true;return prepared;
+            cancel.check();if(item.discovered)completeSearchDependencies(files,stage,revisions,cancel,progress);applyCopies(item.copies,files);createEmptyDictionaries(item.emptyDictionaries,files,stage);applySchemaDependencies(item.schemaDependencies,files,stage);mergeSupplement(files,files);PlumRecipes.validatePaths(files.keySet());validateDependencies(files);Prepared prepared=new Prepared(item,stage,files,revisions);OnlineSchemaLocal.remember(prepared);success=true;return prepared;
         }finally{if(!success)ResourceArchive.deleteTree(stage);}
     }
     private static void mergeSupplement(Map<String,File> files,Map<String,File> incoming)throws IOException{

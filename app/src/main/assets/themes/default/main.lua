@@ -166,7 +166,7 @@ preset_keys = {
     Search = { label = "搜索", command = "search", option = "%1$s" }, --搜索短信、字典等
     Share = { label = "分享", command = "send", option = "%s" }, --分享指定文本= %s或者%1$s爲當前字符
     Deploy = { label = "部署", command = "deploy" },
-    Sync = { label = "同步", command = "broadcast", option = "com.osfans.trime.action.SYNC_USER_DATA" },
+    Sync = { label = "同步", command = "sync" },
     RepeatCommit = { label = "重复", command = "commit", option = "%1$s" }, --重复输入刚上屏的内容
     AddPhrase = { label = "添加", command = "add_phrase", option = "%1$s" }, --将输入的内容添加到短语
 

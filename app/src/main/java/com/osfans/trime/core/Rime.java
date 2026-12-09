@@ -5,17 +5,13 @@
 package com.osfans.trime.core;
 
 import android.annotation.SuppressLint;
-import android.app.Notification;
-import android.app.NotificationManager;
-import android.content.Context;
-import android.os.SystemClock;
 import android.text.TextUtils;
 import android.util.Log;
 
-import androidx.core.app.NotificationCompat;
 
 import com.androlua.LuaApplication;
 import com.osfans.trime.BuildConfig;
+import com.osfans.trime.Config;
 import com.osfans.trime.R;
 import com.osfans.trime.TrimeApplication;
 //import com.osfans.trime.core.isStorageAvailable;
@@ -52,6 +48,7 @@ public class Rime implements RimeApi, RimeLifecycleOwner {
     private static volatile boolean isComposing = false;
     private static volatile boolean hasMenu = false;
     private static volatile boolean paging = false;
+    private static volatile RimeOperationNotifications operationNotifications;
 
     public static boolean isComposing() {
         return isComposing;
@@ -126,7 +123,7 @@ public class Rime implements RimeApi, RimeLifecycleOwner {
 
     @Override
     public boolean isReady() {
-        return !closing && !reloading && lifecycleImpl.getCurrentState() == RimeLifecycle.State.READY;
+        return !closing && !reloading && !syncing && lifecycleImpl.getCurrentState() == RimeLifecycle.State.READY;
     }
 
     @Override
@@ -170,6 +167,8 @@ public class Rime implements RimeApi, RimeLifecycleOwner {
     private final Object lifecycleLock = new Object();
     private volatile boolean closing;
     private volatile boolean reloading;
+    private volatile boolean syncing;
+    public boolean isSyncingUserData(){return syncing;}
     // 仅由 rime-main 读写，记录是否需要执行 Native 销毁。
     private boolean nativeStarted;
 
@@ -257,17 +256,39 @@ public class Rime implements RimeApi, RimeLifecycleOwner {
         return reload(true);
     }
 
+    public boolean requestDeploy(java.util.function.Consumer<RimeOperationNotifications> started) {
+        return reload(true, started);
+    }
+
+    public RimeOperationNotifications currentOperation() {
+        RimeOperationNotifications current = operationNotifications;
+        return current != null && current.isActive() ? current : null;
+    }
+
     public void restart() {
         reload(false);
     }
 
     private boolean reload(boolean fullCheck) {
+        return reload(fullCheck, null);
+    }
+
+    private boolean reload(boolean fullCheck, java.util.function.Consumer<RimeOperationNotifications> started) {
         synchronized (lifecycleLock) {
             if (!isReady()) return false;
             reloading = true;
             // 部署和重启本来就是耗时操作，明确异步执行，不再靠 submit 超时返回。
             boolean accepted = dispatcher.tryDispatch(() -> {
                 synchronized (Rime.class) {
+                    if (closing) return;
+                    RimeOperationNotifications deployment = null;
+                    if (fullCheck) {
+                        deployment = RimeOperationNotifications.deployment(appContext, Config.getGroup());
+                        operationNotifications = deployment;
+                        deployment.started();
+                        if (started != null) started.accept(deployment);
+                        deployment.stage("关闭旧输入会话，准备部署");
+                    }
                     RimeProto.Status status;
                     try {
                         if (closing) return;
@@ -277,6 +298,10 @@ public class Rime implements RimeApi, RimeLifecycleOwner {
                         nativeStarted = true;
                         status = readCurrentStatus();
                         cacheInitialStatus(status);
+                    } catch (RuntimeException | LinkageError e) {
+                        if (deployment != null) deployment.finished(false, "部署无法完成，请检查引擎日志");
+                        if (operationNotifications == deployment) operationNotifications = null;
+                        throw e;
                     } finally {
                         reloading = false;
                     }
@@ -290,7 +315,42 @@ public class Rime implements RimeApi, RimeLifecycleOwner {
 
     @Override
     public boolean syncUserData() {
-        return Boolean.TRUE.equals(withRimeContext(Rime::syncRimeUserData));
+        return requestUserDataSync(null);
+    }
+
+    /** UI callers enqueue synchronization without blocking the main thread or racing restart/deploy. */
+    public boolean requestUserDataSync(java.util.function.Consumer<UserDataSync.Result> done){
+        return requestUserDataSync(done, null);
+    }
+
+    public boolean requestUserDataSync(java.util.function.Consumer<UserDataSync.Result> done,
+            java.util.function.Consumer<RimeOperationNotifications> started){
+        synchronized(lifecycleLock){
+            if(!isReady()||isComposing())return false;final String syncGroup=Config.getGroup();syncing=true;
+            boolean accepted=dispatcher.tryDispatch(()->{
+                RimeOperationNotifications notifications=RimeOperationNotifications.synchronization(appContext,syncGroup);
+                operationNotifications=notifications;
+                notifications.started();
+                if(started!=null)started.accept(notifications);
+                UserDataSync.Result result;
+                try{result=UserDataSync.execute(new UserDataSync.Backend(){
+                    Rime.Consumer<RimeMessage<?>> listener;
+                    String schema;boolean ascii;
+                    public void listen(java.util.function.Consumer<Boolean> terminal){listener=event->{if(event instanceof RimeMessage.DeployMessage){RimeMessage.DeployMessage.State state=((RimeMessage.DeployMessage)event).getData();if(state!=RimeMessage.DeployMessage.State.Start)terminal.accept(state==RimeMessage.DeployMessage.State.Success);}};registerRimeMessageHandler(listener);}
+                    public void unlisten(){if(listener!=null)unregisterRimeMessageHandler(listener);}
+                    public boolean start(){synchronized(Rime.class){if(closing)return false;notifications.stage("保存当前输入会话，准备同步");schema=getCurrentRimeSchema();ascii=getRimeOption("ascii_mode");return syncRimeUserData();}}
+                    // No Rime.class lock while joining: native notifications arrive on another thread.
+                    public void await(){joinRimeMaintenance();}
+                    public String directory(){return getRimeSyncDirectory();}
+                    public void restore(){synchronized(Rime.class){if(!closing){notifications.stage("恢复输入方案与输入会话");if(schema!=null&&!schema.startsWith("."))selectRimeSchema(schema);setRimeOption("ascii_mode",ascii);RimeProto.Status status=readCurrentStatus();cacheInitialStatus(status);publishCurrentStatus(status);emitResponse();}}}
+                });}catch(RuntimeException e){Log.e("UserDataSync","Dictionary sync failed",e);result=new UserDataSync.Result(false,"","用户词库同步失败，请检查日志");}finally{syncing=false;}
+                notifications.finished(result.success,result.message+(result.directory.isEmpty()?"":"\n本机同步目录："+result.directory));
+                if(operationNotifications==notifications)operationNotifications=null;
+                if(!closing&&!syncGroup.equals(Config.getGroup()))restart();
+                if(done!=null)done.accept(result);
+            });
+            if(!accepted)syncing=false;return accepted;
+        }
     }
 
     @Override
@@ -586,6 +646,8 @@ public class Rime implements RimeApi, RimeLifecycleOwner {
     }
 
     public static void handleRimeMessage(int type, Object[] params) {
+        // JNI forwards task stages and native errors; preserve severity for unrecognized errors.
+        if(type==10){RimeOperationNotifications current=operationNotifications;if(current!=null&&params!=null&&params.length>0)current.onEngineLog(String.valueOf(params[0]),params.length>1&&"error".equals(params[1]));return;}
         // 1. 调用静态工厂方法创建消息
         RimeMessage<?> message = RimeMessage.nativeCreate(type, params);
 
@@ -621,51 +683,26 @@ public class Rime implements RimeApi, RimeLifecycleOwner {
             }
 
         } else if (message instanceof RimeMessage.DeployMessage) {
+            // Native sync emits deployment events too; its own task reports the final sync result.
+            if (syncing) return;
             RimeMessage.DeployMessage msg = (RimeMessage.DeployMessage) message;
-            Context context = LuaApplication.getInstance();
-            NotificationManager notificationManager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
-            int notificationId = 1001; // 固定 ID 以便更新同一条通知
-            long startTime = SystemClock.elapsedRealtime(); // 记录起始点
-
             if (msg.getData() == RimeMessage.DeployMessage.State.Start) {
+                RimeOperationNotifications notifications=operationNotifications;
+                if(notifications==null||!notifications.isActive()||notifications.isSynchronization()){
+                    notifications=RimeOperationNotifications.deployment(LuaApplication.getInstance(),Config.getGroup());
+                    operationNotifications=notifications;
+                    notifications.started();
+                }
+                notifications.stage("生成 OpenCC 转换词典");
                 OpenCCDictManager.buildOpenCCDict();
-
-                // 发送通知，并实时显示耗时
-                Notification notification = new NotificationCompat.Builder(context, "rime_deploy_channel")
-                        .setContentTitle("正在部署")
-                        .setContentText("请稍候...")
-                        .setSmallIcon(R.mipmap.ic_launcher) // 替换为你的图标
-                        .setOngoing(true) // 设置为正在进行，防止被划掉
-                        .setUsesChronometer(true) // 核心：开启计时器
-                        .setWhen(System.currentTimeMillis())
-                        .build();
-                notificationManager.notify(notificationId, notification);
-
             } else if (msg.getData() == RimeMessage.DeployMessage.State.Success) {
-                // 计算总耗时（秒）
-                long duration = (SystemClock.elapsedRealtime() - startTime) / 1000;
-
-                // 显示完成通知，并显示总耗时
-                Notification notification = new NotificationCompat.Builder(context, "rime_deploy_channel")
-                        .setContentTitle("部署成功")
-                        .setContentText("部署已完成，总耗时：" + duration + "秒")
-                        .setSmallIcon(R.mipmap.ic_launcher) // 替换为你的图标
-                        .setOngoing(false) // 允许划掉
-                        .setUsesChronometer(false) // 停止计时
-                        .setTimeoutAfter(duration<5?1000:30000)
-                        .build();
-                notificationManager.notify(notificationId, notification);
+                RimeOperationNotifications notifications=operationNotifications;
+                if(notifications!=null&&!notifications.isSynchronization())notifications.finished(true,"部署任务全部完成");
+                if(operationNotifications==notifications)operationNotifications=null;
             } else if (msg.getData() == RimeMessage.DeployMessage.State.Failure) {
-                long duration = (SystemClock.elapsedRealtime() - startTime) / 1000;
-
-                // 显示失败通知，并显示总耗时
-                Notification notification = new NotificationCompat.Builder(context, "rime_deploy_channel")
-                        .setContentTitle("部署失败")
-                        .setContentText("部署过程中出现错误，已停止。耗时：" + duration + "秒")
-                        .setSmallIcon(R.mipmap.ic_launcher) // 替换为你的图标
-                        .setOngoing(false)
-                        .build();
-                notificationManager.notify(notificationId, notification);
+                RimeOperationNotifications notifications=operationNotifications;
+                if(notifications!=null&&!notifications.isSynchronization())notifications.finished(false,"部署过程中发生错误，请检查引擎日志");
+                if(operationNotifications==notifications)operationNotifications=null;
             }
 
         } else if (message instanceof RimeMessage.CompositionMessage) {
@@ -734,6 +771,8 @@ public class Rime implements RimeApi, RimeLifecycleOwner {
 
     private void onRimeMessage(RimeMessage<?> message) {
         if (closing) return;
+        // Native synchronization uses deploy notifications internally; its UI reports sync results.
+        if(syncing&&message instanceof RimeMessage.DeployMessage)return;
         if (message instanceof RimeMessage.SchemaMessage || message instanceof RimeMessage.OptionMessage) {
             if (isReady()) dispatcher.tryDispatch(() -> {
                 synchronized (Rime.class) {
@@ -835,6 +874,8 @@ public class Rime implements RimeApi, RimeLifecycleOwner {
     );
 
     public static synchronized native boolean syncRimeUserData();
+    private static native void joinRimeMaintenance();
+    private static native String getRimeSyncDirectory();
 
     // input
     public static synchronized native boolean processRimeKey(

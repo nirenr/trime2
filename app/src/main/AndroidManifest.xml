@@ -68,6 +68,10 @@ SPDX-License-Identifier: GPL-3.0-or-later
             </intent-filter>
         </activity>
         <activity android:name="com.osfans.trime.ToolActivity" />
+        <activity android:name="com.osfans.trime.dialog.RimeOperationActivity"
+            android:exported="false" android:excludeFromRecents="true"
+            android:launchMode="singleTask" android:taskAffinity="${applicationId}.rime_progress"
+            android:theme="@android:style/Theme.Material.Dialog.NoActionBar" />
         <activity android:name="com.osfans.trime.share.OnlineSchemaActivity" android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden" />
         <activity

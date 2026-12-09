@@ -4,6 +4,7 @@
 package com.osfans.trime.dialog;
 
 import android.app.AlertDialog;
+import android.app.Dialog;
 import android.os.IBinder;
 import android.view.Window;
 import android.view.WindowManager;
@@ -86,7 +87,7 @@ final class AppearanceDialogSupport {
         };
     }
 
-    static void show(AlertDialog dialog, IBinder token) {
+    static void show(Dialog dialog, IBinder token) {
         Window window = dialog.getWindow();
         if (token != null && window != null) {
             WindowManager.LayoutParams params = window.getAttributes();

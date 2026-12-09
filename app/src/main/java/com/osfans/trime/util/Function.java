@@ -47,6 +47,7 @@ import com.osfans.trime.PrefLauncher;
 import com.osfans.trime.TrimeService;
 import com.osfans.trime.VivoGpt;
 import com.osfans.trime.core.DataManager;
+import com.osfans.trime.core.Rime;
 import com.osfans.trime.dialog.DeployDialog;
 import com.osfans.trime.theme.ThemeManager;
 
@@ -564,8 +565,13 @@ public class Function {
             case "deploy":
                 new DeployDialog(context).show(context.getToken());
                 break;
+            case "sync":
+                com.osfans.trime.dialog.UserDataSyncDialog.show(context);
+                break;
             case "broadcast":
-                if (option.equals("com.osfans.trime.action.DEPLOY"))
+                if(option.equals("com.osfans.trime.action.SYNC_USER_DATA")){
+                    com.osfans.trime.dialog.UserDataSyncDialog.show(context);
+                } else if (option.equals("com.osfans.trime.action.DEPLOY"))
                     new DeployDialog(context).show(context.getToken());
                 else
                     context.sendBroadcast(new Intent(option)); //廣播

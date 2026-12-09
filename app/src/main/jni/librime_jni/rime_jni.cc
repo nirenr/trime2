@@ -3,8 +3,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <rime_api.h>
+#include <glog/logging.h>
 
+#include <atomic>
+#include <mutex>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "jni-utils.h"
@@ -13,6 +17,71 @@
 #include "session.h"
 
 #define MAX_BUFFER_LENGTH 2048
+
+namespace {
+bool isEngineProgressLog(const char *message, size_t length) {
+  const std::string_view text(message, length);
+  constexpr std::string_view markers[] = {
+      "updating rime installation info", "creating installation info",
+      "changes detected; starting maintenance", "running deployment tasks",
+      "starting work thread for ", "updating workspace.", "updating schemas.",
+      "schema: ", "preparing dictionary '", " is ready.",
+      "compiling dictionary for ", "building table: ", "building prism",
+      "collecting entries from ", "loading preset vocabulary: ",
+      "Pass 1: total ", "Pass 2: total ", "Pass 3: total ",
+      "num of entries to encode: ", "rebuilding pack '",
+      "finished updating schemas:", "upgrading user dict '",
+      "backing up config files.", "backed up ", "synchronizing ",
+      "skip backing up config files because it's disabled.",
+      "backing up userdb '", "backing up db '", "restoring userdb '",
+      "synchronize user dict '", "merging snapshot file:", "merging '",
+      "failed synchronizing ", "clean up trash.", "moved ", "tasks ran:",
+      "Error deploying:", "error backing up user dict",
+  };
+  for (const auto marker : markers) {
+    if (text.find(marker) != std::string_view::npos) return true;
+  }
+  return false;
+}
+
+class RimeProgressLogSink final : public google::LogSink {
+ public:
+  void send(google::LogSeverity severity, const char * /* full_filename */,
+            const char * /* base_filename */, int /* line */,
+            const google::LogMessageTime & /* time */, const char *message,
+            size_t message_len) override {
+    if (severity < google::GLOG_INFO || message == nullptr ||
+        (severity < google::GLOG_ERROR && !isEngineProgressLog(message, message_len))) {
+      return;
+    }
+    // glog holds its internal lock here: the Java receiver only queues UI work,
+    // and must not query the engine or log through glog in this callback.
+    auto env = GlobalRef->AttachEnv();
+    if (env->ExceptionCheck()) return;
+    try {
+      JRef<jobjectArray> args(
+          env, env->NewObjectArray(2, GlobalRef->Object, nullptr));
+      JString text(env, std::string(message, message_len));
+      JString error(env, severity >= google::GLOG_ERROR ? "error" : "stage");
+      if (*args && *text && *error) {
+        env->SetObjectArrayElement(*args, 0, *text);
+        env->SetObjectArrayElement(*args, 1, *error);
+        env->CallStaticVoidMethod(GlobalRef->Rime, GlobalRef->HandleRimeMessage,
+                                  10, *args);
+      }
+    } catch (const std::exception &) {
+      // A malformed diagnostic must not interrupt deployment or synchronization.
+    }
+    if (env->ExceptionCheck()) env->ExceptionClear();
+  }
+};
+
+void installRimeProgressLogSink() {
+  static RimeProgressLogSink sink;
+  static std::once_flag installed;
+  std::call_once(installed, [] { google::AddLogSink(&sink); });
+}
+}  // namespace
 
 extern void rime_require_module_lua();
 extern void rime_require_module_octagram();
@@ -52,6 +121,7 @@ class Rime {
     trime_traits.distribution_version = versionName;
 
     rime->setup(&trime_traits);
+    installRimeProgressLogSink();
     rime->initialize(&trime_traits);
     rime->set_notification_handler(notificationHandler, GlobalRef->jvm);
     rime->start_maintenance(fullCheck);
@@ -177,15 +247,27 @@ class Rime {
   }
 
   bool sync() {
+    if (rime->is_maintenance_mode() || synchronizing_.exchange(true)) return false;
     session_.reset();
-    return rime->sync_user_data();
+    bool started = rime->sync_user_data();
+    if (!started) synchronizing_ = false;
+    return started;
+  }
+
+  void joinMaintenance() {
+    rime->join_maintenance_thread();
+    synchronizing_ = false;
   }
 
  private:
   RimeApi *rime;
   std::shared_ptr<SessionHolder> session_;
+  std::atomic<bool> synchronizing_{false};
 
   RimeSessionId session(bool requestNewSession = true) {
+    // Window focus callbacks can query JNI directly while sync owns the user databases.
+    // Keep sessions closed until the worker has joined, then let Java restore the session.
+    if (synchronizing_) return 0;
     if (!session_ && requestNewSession) {
       try {
         auto newSession = std::make_shared<SessionHolder>();
@@ -266,6 +348,19 @@ extern "C" JNIEXPORT jboolean JNICALL
 Java_com_osfans_trime_core_Rime_syncRimeUserData(JNIEnv *env,
                                                  jclass /* thiz */) {
   return Rime::Instance().sync();
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_osfans_trime_core_Rime_joinRimeMaintenance(JNIEnv *, jclass) {
+  Rime::Instance().joinMaintenance();
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_osfans_trime_core_Rime_getRimeSyncDirectory(JNIEnv *env, jclass) {
+  char directory[4096] = {};
+  rime_get_api()->get_user_data_sync_dir(directory, sizeof(directory));
+  auto utf16 = utf8::utf8to16(directory);
+  return env->NewString(reinterpret_cast<const jchar *>(utf16.data()), utf16.size());
 }
 
 // input

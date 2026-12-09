@@ -88,6 +88,8 @@ public final class ResourceArchive {
             this.metadata = ResourceMetadata.importDetails(type, name, files);
         }
 
+        Map<String, File> sourceFiles() throws IOException { return collect(payload); }
+
         @Override public void close() { deleteTree(temporaryDir); }
     }
 

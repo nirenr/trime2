@@ -22,6 +22,7 @@ import com.osfans.trime.util.Function;
 
 import java.io.File;
 import java.io.FilenameFilter;
+import java.io.IOException;
 
 public class Config {
 
@@ -38,6 +39,15 @@ public class Config {
         File dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS), "rime");
         if (!dir.exists()) {
             dir.mkdirs();
+        }
+        File noMedia = new File(dir, ".nomedia");
+        if (dir.isDirectory() && !noMedia.exists()) {
+            try {
+                noMedia.createNewFile();
+            } catch (IOException | SecurityException e) {
+                // Retry on the next access, for example after storage permission is granted.
+                Log.w("Config", "Unable to create Rime .nomedia file", e);
+            }
         }
         return dir.getAbsolutePath();
     }

@@ -48,6 +48,7 @@ import com.osfans.trime.dialog.SchemaDialog;
 import com.osfans.trime.dialog.SchemaGroupDialog;
 import com.osfans.trime.dialog.StyleDialog;
 import com.osfans.trime.dialog.ThemeDialog;
+import com.osfans.trime.dialog.UserDataSyncDialog;
 import com.osfans.trime.dialog.VoiceInputDialog;
 import com.osfans.trime.editor.EditorActivity;
 import com.osfans.trime.editor.SchemaDocument;
@@ -75,6 +76,7 @@ public class PrefLauncher extends Activity {
     private static final int MENU_DYNAMIC_COLOR = 4;
     private static final int MENU_HARDWARE_KEYBOARD = 5;
     private static final int MENU_CHECK_UPDATE = 6;
+    private static final int MENU_SYNC_USER_DATA = 7;
 
     private static IBinder mToken;
     private static final String RELEASES = ReleaseChecker.RELEASES;
@@ -807,6 +809,7 @@ public class PrefLauncher extends Activity {
     private void showMoreMenu(View anchor) {
         PopupMenu menu = new PopupMenu(this, anchor);
         menu.getMenu().add(0, MENU_TOOLS, 0, "工具管理");
+        menu.getMenu().add(0, MENU_SYNC_USER_DATA, 1, "同步用户词库");
         menu.getMenu().add(0, MENU_CHECK_UPDATE, 2, "检查更新");
         menu.getMenu().add(0, MENU_RELEASES, 3, "下载更多版本");
         menu.getMenu().add(0, MENU_VERSION, 4, "版本信息");
@@ -823,6 +826,10 @@ public class PrefLauncher extends Activity {
             switch (item.getItemId()) {
                 case MENU_TOOLS:
                     startActivity(new Intent(this, ToolActivity.class));
+                    return true;
+
+                case MENU_SYNC_USER_DATA:
+                    UserDataSyncDialog.show(this);
                     return true;
 
                 case MENU_RELEASES:

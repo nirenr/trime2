@@ -21,7 +21,7 @@ public final class MenuStyle {
     private static LuaTable face(LuaValue root,int size) {
         LuaTable out=new LuaTable();
         for(String name:new String[]{"background","text_color","font","corner_radius","stroke_color","stroke_width","elevation","shadow_color",
-                "liquid_glass","glass_highlight_only","glass_refraction","glass_bevel","glass_thickness","glass_ior","glass_tint","glass_highlight","glass_inner_shadow","glass_softness","glass_corner_power","glass_press_depth","glass_rest_inset","press_animation_duration","release_animation_duration"}){
+                "liquid_glass","glass_highlight_only","glass_refraction","glass_bevel","glass_edge_smoothness","glass_thickness","glass_ior","glass_tint","glass_highlight","glass_inner_shadow","glass_softness","glass_corner_power","glass_press_depth","glass_rest_inset","press_animation_duration","release_animation_duration"}){
             LuaValue value=field(root,"key",name,LuaValue.NIL);if(!value.isnil())out.set(name,value);
         }
         if(out.get("background").isnil())out.set("background",0xfffafcffL);

@@ -22,6 +22,7 @@ final class GlassFields {
         ANIMATION.put("animation_duration",new Field("预览弹出动画时长（ms）",100,0,2000,1));
         MATERIAL.put("glass_refraction",new Field("折射强度（dp）",12,0,64,.5));
         MATERIAL.put("glass_bevel",new Field("曲面宽度（dp）",6,1,24,.5));
+        MATERIAL.put("glass_edge_smoothness",new Field("边缘圆滑度（0 折边，1 透镜）",0,0,1,.01));
         MATERIAL.put("glass_thickness",new Field("玻璃厚度（dp）",8,0,32,.5));
         MATERIAL.put("glass_ior",new Field("光学折射率",1.46,1,2.5,.01));
         MATERIAL.put("glass_tint",new Field("玻璃基调",.12,0,1,.005));
