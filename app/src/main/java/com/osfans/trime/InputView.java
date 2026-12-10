@@ -82,6 +82,7 @@ public class InputView extends FrameLayout implements ResourceFinder {
         setShifted(false);
         ModifierState.setShifted(false);
         ModifierState.setShiftLock(false);
+        ModifierState.resetModifiers();
         addView(keyboardView, 0, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         if (oldView != null) {
             // 旧键盘淡出

@@ -66,6 +66,8 @@ preset_keys = {
     VOLUME_MUTE = { label = "靜音", send = "VOLUME_MUTE" },
     -- 編輯
     Shift_L = { label = "Shift", send = "Shift_L", shift_lock = "double" }, --shift_lock click,double,long
+    Control_L = { label = "Ctrl", send = "Control_L" }, --独立修饰键，单击只生效一次，长按锁定
+    Alt_L = { label = "Alt", send = "Alt_L" },
     Return = { label = "action_labels", send = "Return" },
     Return1 = { label = "Enter", send = "Return" },
     Return2 = { label = "回车", send = "Return" },

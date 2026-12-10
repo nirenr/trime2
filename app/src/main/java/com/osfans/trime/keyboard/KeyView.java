@@ -171,6 +171,14 @@ public class KeyView extends FrameLayout implements View.OnClickListener {
                 }
                 setSelected(ModifierState.isShifted());
                 updateTextColor(mClick, ModifierState.isShiftLock(), mKeyStyle);
+            } else if (mKey.isCtrl()) {
+                if (ModifierState.isCtrlLock()) ModifierState.setCtrl(false);
+                else ModifierState.setCtrl(!ModifierState.isCtrl());
+                setSelected(ModifierState.isCtrl());
+            } else if (mKey.isAlt()) {
+                if (ModifierState.isAltLock()) ModifierState.setAlt(false);
+                else ModifierState.setAlt(!ModifierState.isAlt());
+                setSelected(ModifierState.isAlt());
             } else {
                 mTrime.onEvent(mKey.getEvent());
                 if (ModifierState.isShifted() && !ModifierState.isShiftLock())
@@ -212,7 +220,8 @@ public class KeyView extends FrameLayout implements View.OnClickListener {
         if (mKey != null && changed) {
             if (pressed) {
                 setOnClickListener(this);
-                if (mKey.getLongClick() != null || mKey.getEvent().isRepeatable() || (mKey.isShift())) {
+                if (mKey.getLongClick() != null || mKey.getEvent().isRepeatable() || mKey.isShift()
+                        || mKey.isCtrl() || mKey.isAlt()) {
                     postDelayed(mLongClickRunnable, mKeyStyle.getLongClickTime());
                 }
             } else {
@@ -715,6 +724,10 @@ public class KeyView extends FrameLayout implements View.OnClickListener {
 
             if (mKey.isShift()) {
                 setSelected(ModifierState.isShifted());
+            } else if (mKey.isCtrl()) {
+                setSelected(ModifierState.isCtrl());
+            } else if (mKey.isAlt()) {
+                setSelected(ModifierState.isAlt());
             }
         }
         if (Config.is_hide_key_hint() == _hide_key_hint)
@@ -1061,6 +1074,20 @@ public class KeyView extends FrameLayout implements View.OnClickListener {
             if (mKey.isShift()) {
                 ModifierState.setShiftLock(true);
                 mTrime.setShifted(true);
+                return;
+            }
+
+            if (mKey.isCtrl()) {
+                ModifierState.setCtrl(true);
+                ModifierState.setCtrlLock(true);
+                setSelected(true);
+                return;
+            }
+
+            if (mKey.isAlt()) {
+                ModifierState.setAlt(true);
+                ModifierState.setAltLock(true);
+                setSelected(true);
                 return;
             }
 
