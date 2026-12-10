@@ -534,7 +534,9 @@ public class Key {
     public int[] getCurrentDrawableState() {
         int[] states = KEY_STATE_NORMAL;
         boolean isShifted = isShift() && ModifierState.isShifted(); //臨時大寫
-        if (isShifted || on) {
+        boolean isCtrled = isCtrl() && ModifierState.isCtrl();
+        boolean isAlted = isAlt() && ModifierState.isAlt();
+        if (isShifted || isCtrled || isAlted || on) {
             if (pressed) {
                 states = KEY_STATE_PRESSED_ON;
             } else {
@@ -559,6 +561,16 @@ public class Key {
     public boolean isShift() {
         int c = getEvent().getCode();
         return (c == KeyEvent.KEYCODE_SHIFT_LEFT || c == KeyEvent.KEYCODE_SHIFT_RIGHT);
+    }
+
+    public boolean isCtrl() {
+        int c = getEvent().getCode();
+        return (c == KeyEvent.KEYCODE_CTRL_LEFT || c == KeyEvent.KEYCODE_CTRL_RIGHT);
+    }
+
+    public boolean isAlt() {
+        int c = getEvent().getCode();
+        return (c == KeyEvent.KEYCODE_ALT_LEFT || c == KeyEvent.KEYCODE_ALT_RIGHT);
     }
 
     public boolean isShiftLock() {

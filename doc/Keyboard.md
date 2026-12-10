@@ -29,6 +29,42 @@ liquid_keyboard:
 # 藍芽鍵盤問題
 https://github.com/osfans/trime/issues/1058#issuecomment-1672635413
 
+# 獨立修飾鍵
+
+`preset_keys` 中的 `Control_L`、`Alt_L` 可作為獨立修飾鍵放在任意鍵盤或工具列上：
+
+- 單擊：只對下一次按鍵生效，按鍵上屏後自動清除。
+- 長按：鎖定修飾鍵，之後的按鍵都帶上修飾狀態，再次單擊解除。
+- Ctrl、Alt 可同時鎖定，也可以和 Shift 疊加。
+
+例：
+```lua
+rows = {
+    {
+        keys = {
+            { click = "Escape" },
+            { click = "Control_L" },
+            { click = "Alt_L" },
+            { click = "Tab" },
+            { click = "Left" },
+            { click = "space", width = 40 },
+            { click = "Return" },
+        }
+    },
+}
+```
+
+`themes/default/keyboards/terminal.lua` 是內建的終端鍵盤，Esc、Ctrl、Alt、Tab 與方向鍵常駐，
+適合在 Termux 等終端裡使用。
+
+# 終端（Termux）
+
+Termux 的終端視圖只聲明 `TYPE_NULL` 輸入框，以往實體鍵盤的按鍵不會進入 Rime，
+只能輸出英文；現在 `com.termux` 的編輯框會按可組字處理，實體鍵盤也能正常輸入中文。
+
+終端中的 Esc 直接發給應用，不會再收起鍵盤；其他應用仍保持 Esc 收起鍵盤的行為。
+
+
 # 橫屏鍵盤
 
 (3.2.17) 新增兩個參數到 `preset_keyboards` :
