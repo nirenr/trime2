@@ -371,12 +371,69 @@ public final class LuaSourceMerger {
         void local(String name,String value){d.need("local");d.need(name);d.need("=");d.need(value);}
         void ref(){if(d.take("root"))return;d.need("r");d.need("[");if(d.t().kind!='d'||!d.t().text.matches("[1-9][0-9]*"))throw d.fail("无效的补丁引用");d.consume();d.need("]");}
         void simple(){if(d.is("root")||d.is("r"))ref();else if(d.take("nil")){}else if(d.take("true")||d.take("false")){}else if(d.take("(")){if(d.take("-")){}d.need("1");d.need("/");d.need("0");d.need(")");}else if(d.take("-")){if(d.t().kind!='d')throw d.fail("补丁值不是标量");d.consume();}else if(d.t().kind=='s'||d.t().kind=='d')d.consume();else throw d.fail("补丁值不是标量或引用");}
-        void parse(){local("root","...");local("r","{");d.need("}");while(d.t().kind!='e'){
+        void parse(){
+            local("root","...");
+            if(d.is("local")&&d.next().text.equals("rawget")){readable();return;}
+            local("r","{");d.need("}");while(d.t().kind!='e'){
             if(d.is("r")){ref();d.need("=");if(d.take("{"))d.need("}");else if(d.take("rawget")){d.need("(");boolean root=d.is("root");ref();d.need(",");if(root)rootKey(true);else simple();d.need(")");}else if(d.take("getmetatable")){d.need("(");if(d.is("root"))throw d.fail("不支持引用配置环境元表");ref();d.need(")");}else throw d.fail("无效的补丁声明");}
             else if(d.take("rawset")){d.need("(");boolean root=d.is("root");ref();d.need(",");if(root)rootKey(false);else simple();d.need(",");simple();d.need(")");}
             else if(d.take("setmetatable")){d.need("(");if(d.is("root"))throw d.fail("不支持修改配置环境元表");ref();d.need(",");simple();d.need(")");}
             else throw d.fail("补丁包含动态语句");
         }}
+        final Set<String> objects=new HashSet<>();boolean declaredObjects;
+        /** Only fixed helper aliases and scalar/path assignments are accepted. The
+         * readable format must retain the old managed format's host restrictions. */
+        void readable(){
+            d.need("local");String[] helpers={"rawget","rawset","getmetatable","setmetatable","pairs"};
+            for(int i=0;i<helpers.length;i++){if(i>0)d.need(",");d.need(helpers[i]);}d.need("=");
+            for(int i=0;i<helpers.length;i++){if(i>0)d.need(",");d.need(helpers[i]);}
+            // The sole allowed function has a fixed body: copy scalar/ref fields
+            // into raw slots. Arbitrary functions and loops remain unsupported.
+            for(String token:new String[]{"local","function","apply","(","target",",","changes",")","for","key",",","value","in","pairs","(","changes",")","do","rawset","(","target",",","key",",","value",")","end","end"})d.need(token);
+            if(d.take("local")){d.need("objects");d.need("=");d.need("{");d.need("}");declaredObjects=true;}
+            while(d.t().kind!='e'){
+                if(d.is("objects")){
+                    d.consume();d.need(".");String name=d.name();if(!declaredObjects||objects.contains(name))throw d.fail("重复或无效的补丁引用");d.need("=");
+                    if(d.take("{"))d.need("}");
+                    else if(d.take("rawget")){d.need("(");boolean root=readableRef();d.need(",");if(root)rootKey(true);else readableScalar();d.need(")");}
+                    else if(d.take("getmetatable")){d.need("(");if(readableRef())throw d.fail("不支持引用配置环境元表");d.need(")");}
+                    else throw d.fail("无效的补丁声明");objects.add(name);
+                }else if(d.take("rawset")){
+                    d.need("(");boolean root=readableRef();d.need(",");if(root)rootKey(false);else readableScalar();d.need(",");readableScalar();d.need(")");
+                }else if(d.take("apply")){
+                    d.need("(");boolean root=readableRef();d.need(",");d.need("{");
+                    while(!d.take("}")){
+                        LuaValue key;if(d.take("[")){key=d.key();d.need("]");}else key=LuaValue.valueOf(d.name());
+                        if(root){String name=key.tojstring();if(key.type()!=LuaValue.TSTRING||!identifier(name)||host.contains(name))throw d.fail("补丁引用了非配置全局："+name);}
+                        d.need("=");readableScalar();if(!d.is("}"))d.need(",");
+                    }
+                    d.need(")");
+                }else if(d.take("setmetatable")){
+                    d.need("(");if(readableRef())throw d.fail("不支持修改配置环境元表");d.need(",");readableScalar();d.need(")");
+                }else throw d.fail("补丁包含动态语句");
+            }
+        }
+        /** Returns true only for the bare environment. Root access always starts
+         * with a config global; helper libraries and _G cannot enter the graph. */
+        boolean readableRef(){
+            boolean root=d.take("root");
+            if(!root){d.need("objects");d.need(".");String name=d.name();if(!declaredObjects||!objects.contains(name))throw d.fail("补丁引用未声明");}
+            boolean bare=root;
+            while(d.is(".")||d.is("[")){
+                LuaValue key;
+                if(d.take("."))key=LuaValue.valueOf(d.name());else{d.need("[");key=d.key();d.need("]");}
+                if(bare){String name=key.tojstring();if(key.type()!=LuaValue.TSTRING||!identifier(name)||host.contains(name))throw d.fail("补丁引用了非配置全局："+name);}
+                bare=false;
+            }
+            return bare;
+        }
+        void readableScalar(){
+            if(d.is("root")||d.is("objects"))readableRef();
+            else if(d.take("nil")||d.take("true")||d.take("false")){}
+            else if(d.take("(")){if(d.take("-")){}if(!d.take("0"))d.need("1");d.need("/");d.need("0");d.need(")");}
+            else if(d.take("-")){if(d.t().kind!='d')throw d.fail("补丁值不是标量");d.consume();}
+            else if(d.t().kind=='s'||d.t().kind=='d')d.consume();else throw d.fail("补丁值不是标量或引用");
+        }
     }
     public static Result merge(String base,String patch,Evaluator evaluator) {
         LuaPatchManager.verifyBase(base,patch);

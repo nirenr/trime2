@@ -96,7 +96,7 @@ end
 | `name` | 主题显示名称 |
 | `author` | 作者 |
 | `style` | 默认配色目录名，不含路径 |
-| `keyboard` | 默认键盘文件名，不含 `.lua` |
+| 示例变量 `keyboard` | 供示例中的 `get_keyboard()` 返回的默认布局名；变量名可自定，不是引擎固定读取的主题属性 |
 | `get_keyboard(id, alphabet)` | 根据方案 ID 和编码字符集选择键盘；用户手动指定的键盘优先 |
 | `action_labels` | 输入框不同动作对应的回车键标签 |
 | `preset_keys` | 可被键盘及工具栏引用的预设事件 |
@@ -381,7 +381,7 @@ keys = {
 
 ### 2. 主题入口的完整使用方法
 
-主题目录名是配置 ID，`name` 是面向用户的名称。`style` 对应 `styles/` 下的目录，`keyboard` 对应 `keyboards/` 下不带 `.lua` 的文件名。`get_keyboard(id, alphabet)` 是根据 Rime 方案选择布局的函数，不用于修改方案本身。例如返回 `number` 时，应存在 `keyboards/number.lua` 或相应内置布局。
+主题目录名是配置 ID，`name` 是面向用户的名称。`style` 对应 `styles/` 下的目录。`get_keyboard(id, alphabet)` 是根据 Rime 方案选择布局的函数，不用于修改方案本身；其返回值对应 `keyboards/` 下不带 `.lua` 的文件名。上例中的 `keyboard` 只是该函数使用的默认值变量，变量名可自定，引擎不直接读取它。例如返回 `number` 时，应存在 `keyboards/number.lua` 或相应内置布局。
 
 回车标签由 `action_labels` 定义：
 

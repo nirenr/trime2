@@ -77,11 +77,29 @@ public final class RimeOperationProgressView extends LinearLayout {
 
     @Override protected void onAttachedToWindow() {
         super.onAttachedToWindow(); operation.addObserver(update); render();
+        updateNotificationVisibility();
         main.removeCallbacks(ticker); if (operation.isActive()) main.postDelayed(ticker, 1000);
     }
 
     @Override protected void onDetachedFromWindow() {
+        operation.setProgressVisible(this, false);
         operation.removeObserver(update); main.removeCallbacks(ticker); super.onDetachedFromWindow();
+    }
+
+    @Override protected void onWindowVisibilityChanged(int visibility) {
+        super.onWindowVisibilityChanged(visibility);
+        updateNotificationVisibility();
+    }
+
+    @Override protected void onVisibilityChanged(android.view.View changedView, int visibility) {
+        super.onVisibilityChanged(changedView, visibility);
+        updateNotificationVisibility();
+    }
+
+    private void updateNotificationVisibility() {
+        // View callbacks can occur during the superclass constructor, before operation is assigned.
+        if (operation != null) operation.setProgressVisible(this,
+                isAttachedToWindow() && getWindowVisibility() == VISIBLE && isShown());
     }
 
     private void render() {

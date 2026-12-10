@@ -52,6 +52,7 @@ import com.osfans.trime.dialog.UserDataSyncDialog;
 import com.osfans.trime.dialog.VoiceInputDialog;
 import com.osfans.trime.editor.EditorActivity;
 import com.osfans.trime.editor.SchemaDocument;
+import com.osfans.trime.logs.LogActivity;
 import com.osfans.trime.share.ResourceShareActivity;
 import com.osfans.trime.ui.EdgeToEdge;
 import com.osfans.trime.ui.HomeAppearance;
@@ -77,6 +78,7 @@ public class PrefLauncher extends Activity {
     private static final int MENU_HARDWARE_KEYBOARD = 5;
     private static final int MENU_CHECK_UPDATE = 6;
     private static final int MENU_SYNC_USER_DATA = 7;
+    private static final int MENU_LOGS = 8;
 
     private static IBinder mToken;
     private static final String RELEASES = ReleaseChecker.RELEASES;
@@ -810,15 +812,16 @@ public class PrefLauncher extends Activity {
         PopupMenu menu = new PopupMenu(this, anchor);
         menu.getMenu().add(0, MENU_TOOLS, 0, "工具管理");
         menu.getMenu().add(0, MENU_SYNC_USER_DATA, 1, "同步用户词库");
-        menu.getMenu().add(0, MENU_CHECK_UPDATE, 2, "检查更新");
-        menu.getMenu().add(0, MENU_RELEASES, 3, "下载更多版本");
-        menu.getMenu().add(0, MENU_VERSION, 4, "版本信息");
+        menu.getMenu().add(0, MENU_LOGS, 2, "查看日志");
+        menu.getMenu().add(0, MENU_CHECK_UPDATE, 3, "检查更新");
+        menu.getMenu().add(0, MENU_RELEASES, 4, "下载更多版本");
+        menu.getMenu().add(0, MENU_VERSION, 5, "版本信息");
         if (Build.VERSION.SDK_INT >= 31) {
-            menu.getMenu().add(0, MENU_DYNAMIC_COLOR, 5, "跟随系统动态配色")
+            menu.getMenu().add(0, MENU_DYNAMIC_COLOR, 6, "跟随系统动态配色")
                     .setCheckable(true)
                     .setChecked(isDynamicColorEnabled());
         }
-        menu.getMenu().add(0, MENU_HARDWARE_KEYBOARD, 6, "连接实体键盘时显示虚拟键盘")
+        menu.getMenu().add(0, MENU_HARDWARE_KEYBOARD, 7, "连接实体键盘时显示虚拟键盘")
                 .setCheckable(true)
                 .setChecked(Function.loadBoolean(
                         this, TrimeService.PREF_HARDWARE_SOFT_KEYBOARD, false));
@@ -830,6 +833,10 @@ public class PrefLauncher extends Activity {
 
                 case MENU_SYNC_USER_DATA:
                     UserDataSyncDialog.show(this);
+                    return true;
+
+                case MENU_LOGS:
+                    startActivity(new Intent(this, LogActivity.class));
                     return true;
 
                 case MENU_RELEASES:

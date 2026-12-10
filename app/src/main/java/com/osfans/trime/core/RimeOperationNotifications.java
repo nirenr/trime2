@@ -29,6 +29,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -49,6 +50,8 @@ public final class RimeOperationNotifications {
     private static final Map<String, RimeOperationNotifications> RECENT = new LinkedHashMap<>();
     private static final ExecutorService HISTORY_IO = Executors.newSingleThreadExecutor();
     private static final Gson JSON = new Gson();
+    // Accessed only on the main thread. Old windows must not cancel a newer task's notification.
+    private static final String[] NOTIFICATION_OWNERS = new String[2];
 
     private final Context context;
     private final boolean synchronization;
@@ -58,6 +61,7 @@ public final class RimeOperationNotifications {
     private final RimeOperationLog log;
     private final String id;
     private final CopyOnWriteArrayList<Runnable> observers = new CopyOnWriteArrayList<>();
+    private final RimeOperationNoticeState notice = new RimeOperationNoticeState();
     private long savedRevision = -1;
     private final Handler main = new Handler(Looper.getMainLooper());
     private volatile boolean active = true;
@@ -96,6 +100,7 @@ public final class RimeOperationNotifications {
         log = RimeOperationLog.restore(saved, SystemClock.elapsedRealtime());
         RimeOperationLog.Snapshot restored = log.snapshot(SystemClock.elapsedRealtime());
         active = false; success = restored.success; stage = restored.stage;
+        notice.finish(restored.elapsed);
     }
 
     public static RimeOperationNotifications deployment(Context context, String group) {
@@ -113,6 +118,54 @@ public final class RimeOperationNotifications {
     public void addObserver(Runnable observer) { observers.addIfAbsent(observer); }
     public void removeObserver(Runnable observer) { observers.remove(observer); }
 
+    public void setProgressVisible(Object window, boolean visible) {
+        Runnable work = () -> {
+            if (notice.visible(window, visible)) cancelNotification();
+        };
+        if (Looper.myLooper() == Looper.getMainLooper()) work.run(); else main.post(work);
+    }
+
+    private static RimeOperationLog.Snapshot readHistory(File file, String id) {
+        if (!file.isFile() || file.length() > 1024 * 1024) return null;
+        try (InputStreamReader input = new InputStreamReader(new FileInputStream(file), "UTF-8")) {
+            RimeOperationLog.Snapshot saved = JSON.fromJson(input, RimeOperationLog.Snapshot.class);
+            if (saved != null && id.equals(saved.id) && saved.entries != null
+                    && saved.entries.size() <= 300 && saved.group != null && saved.stage != null
+                    && saved.summary != null && saved.details != null
+                    && saved.entries.stream().allMatch(entry -> entry != null
+                            && entry.kind != null && entry.text != null)) return saved;
+        } catch (Exception e) { Log.w("RimeOperation", "Unable to read task history", e); }
+        return null;
+    }
+
+    /** Saved results remain accessible even after their notification has been removed. */
+    public static void listHistory(Context context, Consumer<List<RimeOperationLog.Snapshot>> result) {
+        Context application = context.getApplicationContext();
+        Handler main = new Handler(Looper.getMainLooper());
+        HISTORY_IO.execute(() -> {
+            Map<String, RimeOperationLog.Snapshot> history = new LinkedHashMap<>();
+            File[] files = historyDirectory(application).listFiles((dir, name) -> name.matches("[a-f0-9-]{36}\\.json"));
+            if (files != null) {
+                Arrays.sort(files, Comparator.comparingLong(File::lastModified).reversed());
+                for (int i = 0; i < Math.min(8, files.length); i++) {
+                    String id = files[i].getName().replace(".json", "");
+                    RimeOperationLog.Snapshot saved = readHistory(files[i], id);
+                    if (saved != null) history.put(id, RimeOperationLog.restore(saved,
+                            SystemClock.elapsedRealtime()).snapshot(SystemClock.elapsedRealtime()));
+                }
+            }
+            main.post(() -> {
+                synchronized (RECENT) {
+                    for (RimeOperationNotifications operation : RECENT.values())
+                        history.put(operation.id, operation.snapshot());
+                }
+                List<RimeOperationLog.Snapshot> snapshots = new ArrayList<>(history.values());
+                snapshots.sort(Comparator.comparingLong((RimeOperationLog.Snapshot item) -> item.startedAt).reversed());
+                result.accept(snapshots);
+            });
+        });
+    }
+
     public static void find(Context context, String id, Consumer<RimeOperationNotifications> result) {
         Handler main = new Handler(Looper.getMainLooper());
         if (id == null || !id.matches("[a-f0-9-]{36}")) { main.post(() -> result.accept(null)); return; }
@@ -124,18 +177,8 @@ public final class RimeOperationNotifications {
         HISTORY_IO.execute(() -> {
             RimeOperationNotifications restored = null;
             File file = new File(historyDirectory(application), id + ".json");
-            if (file.isFile() && file.length() <= 1024 * 1024) {
-                try (InputStreamReader input = new InputStreamReader(new FileInputStream(file), "UTF-8")) {
-                    RimeOperationLog.Snapshot saved = JSON.fromJson(input, RimeOperationLog.Snapshot.class);
-                    if (saved != null && id.equals(saved.id) && saved.entries != null
-                            && saved.entries.size() <= 300 && saved.group != null && saved.stage != null
-                            && saved.summary != null && saved.details != null
-                            && saved.entries.stream().allMatch(entry -> entry != null
-                                    && entry.kind != null && entry.text != null)) {
-                        restored = new RimeOperationNotifications(application, saved);
-                    }
-                } catch (Exception e) { Log.w("RimeOperation", "Unable to read task history", e); }
-            }
+            RimeOperationLog.Snapshot saved = readHistory(file, id);
+            if (saved != null) restored = new RimeOperationNotifications(application, saved);
             final RimeOperationNotifications loaded = restored;
             main.post(() -> {
                 RimeOperationNotifications selected;
@@ -193,7 +236,11 @@ public final class RimeOperationNotifications {
 
     public void started() {
         remember(this);
-        publish(true, "");
+        Runnable work = () -> {
+            NOTIFICATION_OWNERS[synchronization ? 1 : 0] = id;
+            publishOnMain(true, "");
+        };
+        if (Looper.myLooper() == Looper.getMainLooper()) work.run(); else main.post(work);
         main.postDelayed(heartbeat, 5000);
     }
 
@@ -292,7 +339,9 @@ public final class RimeOperationNotifications {
             resultDetails = "失败原因：\n" + String.join("\n\n", failures)
                     + (resultDetails.isEmpty() ? "" : "\n\n" + resultDetails);
         }
-        log.finish(success, resultSummary(taskCounts, success), resultDetails, SystemClock.elapsedRealtime());
+        long finishedElapsed = SystemClock.elapsedRealtime();
+        notice.finish(finishedElapsed - startedElapsed);
+        log.finish(success, resultSummary(taskCounts, success), resultDetails, finishedElapsed);
         publish(false, title + "\n" + resultSummary(taskCounts, success) + "\n总耗时：" + seconds + " 秒");
     }
 
@@ -404,6 +453,8 @@ public final class RimeOperationNotifications {
         if (ongoing != active) return;
         changed();
         lastPublished = SystemClock.elapsedRealtime();
+        if (!this.id.equals(NOTIFICATION_OWNERS[synchronization ? 1 : 0])) return;
+        if (!ongoing && notice.removeResult()) { cancelNotification(); return; }
         try {
             NotificationManager manager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
             if (manager == null) return;
@@ -457,6 +508,16 @@ public final class RimeOperationNotifications {
             manager.notify(id, builder.build());
         } catch (RuntimeException e) {
             Log.w("RimeOperation", "Unable to publish engine progress notification", e);
+        }
+    }
+
+    private void cancelNotification() {
+        if (!id.equals(NOTIFICATION_OWNERS[synchronization ? 1 : 0])) return;
+        try {
+            NotificationManager manager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (manager != null) manager.cancel(synchronization ? SYNC_ID : DEPLOY_ID);
+        } catch (RuntimeException e) {
+            Log.w("RimeOperation", "Unable to remove engine progress notification", e);
         }
     }
 }

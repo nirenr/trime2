@@ -44,7 +44,7 @@ public class EditorActivity extends Activity {
     private LinearLayout root, panel;
     private EditorAppearance ui;
     private Toolbar toolbar;
-    private static final int MENU_SAVE=1, MENU_CHOOSE=2, MENU_MODE=3, MENU_BASE=4, MENU_CLEAR=5, MENU_UNDO=6, MENU_REDO=7, MENU_FIND=8, MENU_LINE=9, MENU_INFO=10, MENU_MERGE=11, MENU_MERGE_RESULT=12, MENU_MERGE_ORIGINAL=13, MENU_MERGE_PATCH=14, MENU_MERGE_CANCEL=15, MENU_WHITESPACE=16, MENU_MANAGE_RESOURCE=17;
+    private static final int MENU_SAVE=1, MENU_CHOOSE=2, MENU_MODE=3, MENU_BASE=4, MENU_CLEAR=5, MENU_UNDO=6, MENU_REDO=7, MENU_FIND=8, MENU_LINE=9, MENU_INFO=10, MENU_MERGE=11, MENU_MERGE_RESULT=12, MENU_MERGE_ORIGINAL=13, MENU_MERGE_PATCH=14, MENU_MERGE_CANCEL=15, MENU_WHITESPACE=16, MENU_MANAGE_RESOURCE=17, MENU_FORMAT_PATCH=18;
     private ScrollView scroll;
     private com.androlua.LuaEditor codeEditor;
     private boolean yamlWhitespace=true;
@@ -250,7 +250,7 @@ public class EditorActivity extends Activity {
         refreshEditorMenu();
         scroll=new ScrollView(this); scroll.setFillViewport(true); scroll.setClipToPadding(false); root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         panel=column(); panel.setPadding(dp(16),dp(12),dp(16),dp(20)); scroll.addView(panel);
-        if((mode==3||mode==1) && Build.VERSION.SDK_INT>=33) unregisterBackCallback=Api33Back.register(this);
+        if(Build.VERSION.SDK_INT>=33) unregisterBackCallback=Api33Back.register(this);
         section(panel,"开始编辑","选择配置文件后即可编辑，修改完成后点击保存。");
         String requestedFile = getIntent().getStringExtra(EXTRA_FILE);
         if(restoredMenuState!=null)requestedFile=restoredMenuState.getString("file",requestedFile);
@@ -296,6 +296,7 @@ public class EditorActivity extends Activity {
         if(mode!=3&&!editingBase){
             menu.add(0,MENU_BASE,3,"编辑原始源码");
             menu.add(0,MENU_MERGE,9,"合并补丁到源码");
+            if(mode<2)menu.add(0,MENU_FORMAT_PATCH,12,"整理补丁源码");
             if(visual)menu.add(0,MENU_CLEAR,8,"清除补丁");
         }
         if(editingBase||!visual){
@@ -362,6 +363,7 @@ public class EditorActivity extends Activity {
             case MENU_MANAGE_RESOURCE:openResourceManagement();return true;
             case MENU_SAVE:if(mergeDraft!=null)confirmMerge();else if(menuButtonsScreen)finishMenuButtons();else save();return true;
             case MENU_MERGE:startMerge();return true;
+            case MENU_FORMAT_PATCH:formatPatch();return true;
             case MENU_MERGE_RESULT:switchMergePage(0);return true;
             case MENU_MERGE_ORIGINAL:switchMergePage(1);return true;
             case MENU_MERGE_PATCH:switchMergePage(2);return true;
@@ -413,7 +415,30 @@ public class EditorActivity extends Activity {
             return () -> dispatcher.unregisterOnBackInvokedCallback(callback);
         }
     }
-    @Override public void onBackPressed(){if(busy)return;if(menuButtonsScreen){if(menuButtonsView!=null&&menuButtonsView.isFormOpen()){if(menuButtonsView.hasDraft())new AlertDialog.Builder(this).setMessage("放弃正在编辑的按钮？").setNegativeButton("继续编辑",null).setPositiveButton("放弃",(d,w)->menuButtonsView.collapse()).show();else menuButtonsView.collapse();return;}if(!menuButtonsStandalone){menuButtonsScreen=false;render();return;}}if(mergeDraft!=null){cancelMerge();return;}if(editingBase){guard(this::leaveBaseEditor);return;}if(!busy&&mode==3&&visual&&schemeDocument!=null&&schemeCurrent().parent!=null){schemeNavigate(schemeCurrent().parent);return;}guard(()->finish());}
+    @Override public void onBackPressed(){
+        if(busy||destroyed)return;
+        if(menuButtonsScreen){
+            if(menuButtonsView!=null&&menuButtonsView.isFormOpen()){
+                if(menuButtonsView.hasDraft())new AlertDialog.Builder(this).setMessage("放弃正在编辑的按钮？")
+                    .setNegativeButton("继续编辑",null).setPositiveButton("放弃",(d,w)->menuButtonsView.collapse()).show();
+                else menuButtonsView.collapse();
+                return;
+            }
+            if(!menuButtonsStandalone){menuButtonsScreen=false;render();return;}
+        }
+        if(mergeDraft!=null){
+            if(mergeDraft.page!=0)switchMergePage(0);else cancelMerge();
+            return;
+        }
+        if(editingBase){guard(this::leaveBaseEditor);return;}
+        // Returning within the editor keeps the unsaved patch/YAML draft in memory.
+        // The discard confirmation belongs to leaving the resource, not changing its view.
+        if(!visual){toggleEditorMode();return;}
+        if(mode==3&&schemeDocument!=null&&schemeCurrent().parent!=null){
+            schemeNavigate(schemeCurrent().parent);return;
+        }
+        guard(this::finish);
+    }
     private void choose(){guard(()->background("正在查找文件…",()->{
         List<File> files=new ArrayList<>();
         if(mode==0){for(File d:list(new File(Config.getThemeDir())))add(files,new File(d,"main.lua"));}
@@ -492,12 +517,20 @@ public class EditorActivity extends Activity {
     private Globals evaluatePatched(String base,String patch){Globals g=evaluate(base);applyEditorPatch(g,base,patch);return g;}
     private Globals evaluateFile(File f)throws IOException{Globals g=evaluate(read(f));LuaPatchManager.applyFile(g,g,f);return g;}
     private String compact(String previous,String code){Globals g=evaluate(baseSource);LuaPatchManager.Snapshot before=new LuaPatchManager.Snapshot(g);applyEditorPatch(g,baseSource,previous);g.load(code,"editor change").call();return LuaPatchManager.bindToBase(baseSource,before.delta());}
+    private void formatPatch(){
+        if(file==null||mode>=2||editingBase||mergeDraft!=null||busy)return;syncRaw();
+        if(source.trim().isEmpty()){Toast.makeText(this,"没有可整理的补丁",Toast.LENGTH_SHORT).show();return;}
+        if(!LuaPatchManager.isManaged(source)){Toast.makeText(this,"手写补丁保留原样，请在补丁源码模式中排版。",Toast.LENGTH_LONG).show();return;}
+        new AlertDialog.Builder(this).setTitle("整理补丁源码")
+            .setMessage("按配置节点分组，使用属性路径和十六进制颜色显示修改。保留当前配置效果；原有补丁注释会被替换。\n\n整理后可从「编辑补丁源码」查看，点击保存后才写入文件。")
+            .setNegativeButton("取消",null).setPositiveButton("整理",(d,w)->change("")).show();
+    }
     private Globals newEditorGlobals(){Globals g=JsePlatform.standardGlobals();for(String k:new String[]{"io","os","luajava","debug","package","require","dofile","loadfile","load","loadstring","module"})g.set(k,LuaValue.NIL);return g;}
     private Globals evaluate(String s){Globals g=newEditorGlobals();g.load(s,"editor").call();return g;}
     private void render(){cancelPaletteOverview();cancelPaletteList();paletteOverview=null;paletteDetail=null;paletteList=null;paletteButtonLists=null;paletteButtonGroup=null;paletteDetailGroup=null;if(codePane!=null){if(codeEditor!=null)codeEditor.cancelSpanning();root.removeView(codePane);codePane=null;codeEditor=null;}scroll.setVisibility(View.VISIBLE);panel.removeAllViews();refreshEditorMenu();if(file==null)return;if(mergeDraft!=null){renderMergePreview();return;}if(editingBase||!visual){renderLuaSource();return;}updateEditorSubtitle(false);
         if(appearanceUpdated)text(panel,LuaPatchManager.updateMessage(mode==0?"主题":"样式")+"可在右上角菜单清除补丁，保存后生效。");
         if(menuButtonsScreen&&parseFailure==null){renderMenuButtons();return;}
-        try{if(parseFailure!=null)throw parseFailure;if(mode==0){section(panel,"主题属性","编辑主题基本信息及默认资源。");for(String k:new String[]{"name","author","version","description","style","keyboard"})field(panel,k,k,false);if(themeServices!=null)for(ThemeServiceConfig service:themeServices)renderThemeService(service);renderPresetKeys();}
+        try{if(parseFailure!=null)throw parseFailure;if(mode==0){section(panel,"主题属性","编辑主题基本信息及默认资源。");for(String k:new String[]{"name","author","version","description","style"})field(panel,k,k,false);if(themeServices!=null)for(ThemeServiceConfig service:themeServices)renderThemeService(service);renderPresetKeys();}
         if(mode==1){renderPalette();}
         if(mode==2)renderKeyboardEditor();
         if(mode==3)renderScheme();
@@ -2195,13 +2228,29 @@ public class EditorActivity extends Activity {
         if(draft.page==0){
             text(codePane,draft.regenerated?"部分表声明已重新生成，内部注释或格式可能变化。可编辑结果；确认前将再次校验配置等价性。":"已尝试原位更新属性。可编辑结果；确认前将再次校验配置等价性。");
             if(!draft.usedPatch.equals(draft.diskPatch))text(codePane,"本次合并包含尚未保存的补丁修改。");
-        }else text(codePane,"仅供对照，修改此视图不会保存。通过更多菜单返回合并结果。");
+        }else text(codePane,"只读对照 · 可上下、左右滑动查看代码。通过更多菜单返回合并结果。");
         codeEditor=new com.androlua.LuaEditor(this);
         boolean dark=(getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK)==android.content.res.Configuration.UI_MODE_NIGHT_YES;
         codeEditor.setDark(dark);codeEditor.setTextColor(ui.ink);codeEditor.setBackgroundColor(ui.surface);codeEditor.setWordWrap(false);codeEditor.setShowLineNumbers(true);
         codeEditor.setText(draft.page==0?draft.merged:draft.page==1?draft.base:draft.usedPatch);
-        if(draft.page!=0){codeEditor.setFocusableInTouchMode(false);codeEditor.setFocusable(false);codeEditor.setLongClickable(false);}
+        if(draft.page!=0)enableReadOnlyCodeScrolling(codeEditor);
         codePane.addView(codeEditor,new LinearLayout.LayoutParams(-1,0,1));
+    }
+    /** TextWarrior normally gates touch navigation on focus. Comparison pages stay
+     * unfocusable; send gestures directly to its bounded scroll/fling handler. */
+    private void enableReadOnlyCodeScrolling(com.androlua.LuaEditor editor){
+        editor.setFocusableInTouchMode(false);editor.setFocusable(false);editor.setLongClickable(false);
+        com.myopicmobile.textwarrior.android.TouchNavigationMethod navigation=new com.myopicmobile.textwarrior.android.TouchNavigationMethod(editor){
+            @Override public boolean onDown(android.view.MotionEvent event){
+                super.onDown(event);_isCaretTouched=false;return true;
+            }
+            // Taps must not position a caret, open the IME or start edit actions.
+            @Override public boolean onSingleTapUp(android.view.MotionEvent event){return true;}
+            @Override public boolean onDoubleTap(android.view.MotionEvent event){return true;}
+            @Override public void onLongPress(android.view.MotionEvent event){}
+        };
+        editor.setNavigationMethod(navigation);
+        editor.setOnTouchListener((view,event)->{navigation.onTouchEvent(event);return true;});
     }
     private void confirmMerge(){
         if(mergeDraft==null||mergeDraft.page!=0||busy)return;syncMergeDraft();final MergeDraft draft=mergeDraft;final String candidate=draft.merged;

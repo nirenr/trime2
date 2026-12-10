@@ -3,11 +3,11 @@ author = "nirenr"
 version = "1.0"
 description = "中文兔输入法内置默认主题，提供键盘布局、预设按键及多套配色样式。"
 style = "light"
-keyboard = "qwerty26"
+local def_keyboard = "qwerty26"
 
 function get_keyboard(id, alphabet)
     if id == "" then
-        return keyboard
+        return def_keyboard
     end
     if string.find(alphabet, "%d") then
         return "qwerty36"
@@ -15,7 +15,7 @@ function get_keyboard(id, alphabet)
     if string.find(alphabet, "/") then
         return "qwerty27"
     end
-    return keyboard
+    return def_keyboard
 end
 
 --自定义ai配置，未做流式输出兼容，需关闭流式输出
