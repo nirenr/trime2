@@ -16,9 +16,9 @@
         }
       ],
       "attributes": [],
-      "versionCode": 102,
-      "versionName": "1.0.2",
-      "outputFile": "com.nirenr.trime-1.0.2-armeabi-v7a-release.apk"
+      "versionCode": 103,
+      "versionName": "1.0.3",
+      "outputFile": "com.nirenr.trime-1.0.3-armeabi-v7a-release.apk"
     },
     {
       "type": "ONE_OF_MANY",
@@ -29,9 +29,9 @@
         }
       ],
       "attributes": [],
-      "versionCode": 102,
-      "versionName": "1.0.2",
-      "outputFile": "com.nirenr.trime-1.0.2-arm64-v8a-release.apk"
+      "versionCode": 103,
+      "versionName": "1.0.3",
+      "outputFile": "com.nirenr.trime-1.0.3-arm64-v8a-release.apk"
     },
     {
       "type": "ONE_OF_MANY",
@@ -42,9 +42,9 @@
         }
       ],
       "attributes": [],
-      "versionCode": 102,
-      "versionName": "1.0.2",
-      "outputFile": "com.nirenr.trime-1.0.2-x86-release.apk"
+      "versionCode": 103,
+      "versionName": "1.0.3",
+      "outputFile": "com.nirenr.trime-1.0.3-x86-release.apk"
     },
     {
       "type": "ONE_OF_MANY",
@@ -55,9 +55,9 @@
         }
       ],
       "attributes": [],
-      "versionCode": 102,
-      "versionName": "1.0.2",
-      "outputFile": "com.nirenr.trime-1.0.2-x86_64-release.apk"
+      "versionCode": 103,
+      "versionName": "1.0.3",
+      "outputFile": "com.nirenr.trime-1.0.3-x86_64-release.apk"
     }
   ],
   "elementType": "File",

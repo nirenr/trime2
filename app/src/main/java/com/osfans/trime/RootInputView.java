@@ -855,6 +855,8 @@ public class RootInputView extends FrameLayout {
             mInputViewRoot.setVisibility(View.VISIBLE);
             return;
         }
+        ViewParent parent = keyboardView.getParent();
+        if (parent instanceof ViewGroup) ((ViewGroup) parent).removeView(keyboardView);
         mCenterLayout.addView(mCustomView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         mInputViewRoot.setVisibility(View.GONE);
     }

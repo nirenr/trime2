@@ -8,8 +8,11 @@ import java.util.function.Predicate;
 /** Shared menu display resolution; runtime options are supplied from a copied snapshot. */
 public final class MenuKeyState {
     private MenuKeyState() {}
+    private static LuaValue reference(LuaValue entry){
+        return entry.istable()&&!entry.get("click").isnil()?entry.get("click"):entry;
+    }
     public static LuaValue action(LuaValue entry,LuaValue presets){
-        LuaValue value=entry.istable()&&!entry.get("click").isnil()?entry.get("click"):entry;
+        LuaValue value=reference(entry);
         if(value.type()==LuaValue.TSTRING&&presets.istable())value=presets.get(value);
         return value;
     }
@@ -33,23 +36,53 @@ public final class MenuKeyState {
     private static boolean matchesState(String text,LuaValue value){
         return !text.isEmpty()&&(text.equals(state(value,"states",0))||text.equals(state(value,"states",1)));
     }
+    private static boolean matchesCaption(String text,LuaValue value){
+        String caption=text.replaceFirst("开关$","");
+        return !caption.isEmpty()&&state(value,"states",0).contains(caption)&&state(value,"states",1).contains(caption);
+    }
+    private static boolean defaultState(String text,String name,int index){
+        switch(name){
+            case "_disable_sound":return text.equals(index==0?"有音效":"无音效")||text.equals(index==0?"音效开":"音效关");
+            case "_disable_vibration":return text.equals(index==0?"有震动":"无震动")||text.equals(index==0?"有振动":"无振动")||text.equals(index==0?"振动开":"振动关");
+            case "_hide_candidate":return text.equals(index==0?"有候选":"无候选");
+            case "_hide_comment":return text.equals(index==0?"有注释":"无注释");
+            case "_hide_key_hint":return text.equals(index==0?"有助记":"无助记");
+            case "small_mode":return text.equals(index==0?"单手关":"单手开");
+            case "float_mode":return text.equals(index==0?"悬浮关":"悬浮开");
+            default:return false;
+        }
+    }
+    private static boolean matchesDefaultText(String text,LuaValue value){
+        String name=toggle(value,LuaValue.NIL);
+        if(defaultState(text,name,0)||defaultState(text,name,1))return true;
+        String caption=text.replaceFirst("开关$","");
+        // Both spellings were used by the vibration quick-add catalog.
+        return name.equals("_disable_vibration")&&(caption.equals("震动")||caption.equals("振动"));
+    }
+    private static boolean matchesLegacyDefaultText(String text,LuaValue value){
+        String name=toggle(value,LuaValue.NIL);
+        if(name.equals("_disable_sound"))return text.equals("有音效")||text.equals("无音效");
+        return name.equals("_disable_vibration")&&(text.equals("有震动")||text.equals("无震动")
+                ||text.equals("有振动")||text.equals("无振动"));
+    }
     public static boolean followsLabel(LuaValue entry,LuaValue value){
         LuaValue flag=entry.istable()?entry.get("label_auto"):LuaValue.NIL;
-        if(flag.isboolean())return flag.toboolean();
         String label=string(entry,"label");
-        return label.isEmpty()||matchesState(label,value)||label.equals(string(value,"label"));
+        if(flag.isboolean())return flag.toboolean()||matchesLegacyDefaultText(label,value);
+        // Inline actions own their caption; auto-generated entries mark it explicitly.
+        return label.isEmpty()||matchesState(label,value)||entry!=value&&label.equals(string(value,"label"))
+                ||matchesCaption(label,value)||matchesDefaultText(label,value)||label.equals(string(entry,"default_label"));
     }
     public static boolean followsIcon(LuaValue entry,LuaValue value){
         LuaValue flag=entry.istable()?entry.get("icon_auto"):LuaValue.NIL;
-        if(flag.isboolean())return flag.toboolean();
-        String icon=string(entry,"icon"),toggle=string(value,"toggle");
-        return icon.isEmpty()||matchesState(icon,value)||icon.equals(string(value,"icon"))||icon.equals(string(value,"label"))
-                ||icon.equals(string(entry,"label"))||toggle.equals("small_mode")&&icon.equals("单手")||toggle.equals("float_mode")&&icon.equals("悬浮");
+        String icon=string(entry,"icon");
+        if(flag.isboolean())return flag.toboolean()||matchesLegacyDefaultText(icon,value);
+        return icon.isEmpty()||matchesState(icon,value)||entry!=value&&icon.equals(string(value,"icon"))||icon.equals(string(value,"label"))
+                ||icon.equals(string(entry,"label"))||matchesCaption(icon,value)||matchesDefaultText(icon,value)||icon.equals(string(entry,"default_label"));
     }
     public static final class Display {
-        public final String label,icon,fallback,toggle;
-        public final Boolean enabled;
-        Display(String label,String icon,String fallback,String toggle,Boolean enabled){this.label=label;this.icon=icon;this.fallback=fallback;this.toggle=toggle;this.enabled=enabled;}
+        public final String label,icon,fallback,current,next;
+        Display(String label,String icon,String fallback,String current,String next){this.label=label;this.icon=icon;this.fallback=fallback;this.current=current;this.next=next;}
     }
     private static String defaultLabel(LuaValue action,String fallback){
         String send=string(action,"send"),select=string(action,"select"),option=string(action,"option"),toggle=string(action,"toggle");
@@ -64,24 +97,47 @@ public final class MenuKeyState {
         String command=string(action,"command");if(command.endsWith(".lua"))return new java.io.File(command).getName().replaceFirst("\\.lua$","");
         return fallback==null||fallback.isEmpty()?"按钮":fallback;
     }
+    private static LuaValue stateOwner(LuaValue entry,LuaValue value,LuaValue presets,String name){
+        if(name.isEmpty()||!presets.istable())return value;
+        // Old quick-add entries copied built-in states. Keep custom inline states,
+        // while letting those snapshots inherit the theme's current definition.
+        if(value.get("states").istable()&&(reference(entry).type()==LuaValue.TSTRING
+                ||!defaultState(state(value,"states",0),name,0)||!defaultState(state(value,"states",1),name,1)))return value;
+        for(LuaValue key:presets.checktable().keys()){
+            LuaValue preset=presets.get(key);
+            if(preset.istable()&&preset.get("states").istable()&&name.equals(toggle(preset,LuaValue.NIL)))return preset;
+        }
+        return value;
+    }
     public static Display resolve(LuaValue entry,LuaValue presets,String fallback,Predicate<String> read){
         LuaValue value=action(entry,presets);String name=toggle(entry,presets);
-        Boolean enabled=name.isEmpty()?null:read.test(name);int index=Boolean.TRUE.equals(enabled)?1:0;
-        String current=state(value,"states",index),label=string(entry,"label");
+        Boolean option=name.isEmpty()?null:read.test(name);int index=Boolean.TRUE.equals(option)?1:0;
+        LuaValue owner=value.istable()?stateOwner(entry,value,presets,name):value;
+        String current=option==null?"":state(owner,"states",index),next=option==null?"":state(owner,"states",1-index),label=string(entry,"label");
         if(label.isEmpty())label=string(value,"label");
-        if(enabled!=null&&!current.isEmpty()&&followsLabel(entry,value))label=current;
+        if(option!=null&&current.isEmpty()){
+            String base=label.isEmpty()?defaultLabel(value,fallback):label;
+            current=base+(option?"开":"关");next=base+(option?"关":"开");
+        }
+        LuaValue presetReference=reference(entry);
+        boolean predefinedToggle=option!=null&&presetReference.type()==LuaValue.TSTRING
+                &&presets.istable()&&presets.get(presetReference).istable();
+        boolean autoLabel=predefinedToggle||followsLabel(entry,value);
+        if(owner!=value&&!(entry.istable()&&entry.get("label_auto").isboolean())&&matchesCaption(string(entry,"label"),owner))autoLabel=true;
+        if(!current.isEmpty()&&autoLabel)label=current;
         if(label.isEmpty())label=string(entry,"default_label");
         if(label.isEmpty())label=current.isEmpty()?defaultLabel(value,fallback):current;
         String icon=string(entry,"icon"),nativeIcon=icon;
-        if(enabled!=null&&followsIcon(entry,value)){
+        if(option!=null&&(followsIcon(entry,value)||owner!=value&&!(entry.istable()&&entry.get("icon_auto").isboolean())&&matchesCaption(icon,owner))){
             String image=state(entry,"state_icons",index);if(image.isEmpty())image=state(value,"state_icons",index);
+            if(image.isEmpty())image=state(owner,"state_icons",index);
             if(image.isEmpty())image=current;
-            if(!image.isEmpty()){icon=image;nativeIcon=enabled?"state-on":"state-off";}
+            if(!image.isEmpty()){icon=image;nativeIcon="state:"+(current.isEmpty()?label:current);}
         }
         if(icon.isEmpty())icon=string(value,"icon");
         if(icon.isEmpty())icon=label;
         if(nativeIcon.isEmpty())nativeIcon=icon;
-        if(entry.istable()&&entry.get("icon_default").optboolean(false))nativeIcon="initial:"+label;
-        return new Display(label,icon,nativeIcon,name,enabled);
+        if(option==null&&entry.istable()&&entry.get("icon_default").optboolean(false))nativeIcon="initial:"+label;
+        return new Display(label,icon,nativeIcon,current,current.equals(next)?"":next);
     }
 }

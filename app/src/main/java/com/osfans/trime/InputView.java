@@ -138,6 +138,7 @@ public class InputView extends FrameLayout implements ResourceFinder {
     // 2. 视图缓存：SchemaId -> KeyboardView 实例
     private final Map<String, KeyboardView> mViewCache = new HashMap<>();
     private final Map<String, SymbolsKeyboardView> mSymbolsViewCache = new HashMap<>();
+    private final Map<String, View> mCustomViewCache = new HashMap<>();
 
     public void setKeyboard(String id) {
         if (id == null) return;
@@ -145,7 +146,7 @@ public class InputView extends FrameLayout implements ResourceFinder {
         String context = Config.getTheme() + "\n" + Config.getKeyboardState() + "\n" + currentSchema(getContext());
         if (!context.equals(mKeyboardContext)) {
             mKeyboardContext = context; mCurrentSchemaId = null; mDefaultKeyboardId = null; oldView = null;
-            mViewCache.clear(); mSymbolsViewCache.clear(); mViewVersions.clear();
+            mViewCache.clear(); mSymbolsViewCache.clear(); mCustomViewCache.clear(); mViewVersions.clear();
         }
         if (".last".equals(id)) {
             if (oldView != null) {
@@ -158,17 +159,21 @@ public class InputView extends FrameLayout implements ResourceFinder {
         String version = keyboardVersion(id);
         if (id.equals(mCurrentSchemaId) && version.equals(mCurrentKeyboardVersion)) return;
         mCurrentSchemaId = id; mCurrentKeyboardVersion = version;
-        if (!".default".equals(id) && !version.equals(mViewVersions.get(id))) { mViewCache.remove(id); mSymbolsViewCache.remove(id); }
+        if (!".default".equals(id) && !version.equals(mViewVersions.get(id))) { mViewCache.remove(id); mSymbolsViewCache.remove(id); mCustomViewCache.remove(id); }
         Log.w("TAG", "setKeyboard:e " + id);
         // 获取或创建 KeyboardView
+        View customView = mCustomViewCache.get(id);
+        if (customView != null) {
+            setKeyboardView(customView);
+            return;
+        }
         KeyboardView targetView = mViewCache.get(id);
         if (targetView == null) {
             // 初始化 Lua 环境
             Globals globals = JsePlatform.standardGlobals();
             globals.finder = this;
-            String path = id + ".lua";
-            File base = new File(path);
-            if (!base.isFile()) base = new File(findFile(path));
+            String path = keyboardResourceName(id);
+            File base = keyboardFile(id);
             try {
                 LuaValue func = globals.loadfilex(base.isFile() ? base.getAbsolutePath() : path);
                 if (func.isfunction()) {
@@ -176,7 +181,10 @@ public class InputView extends FrameLayout implements ResourceFinder {
                     try { LuaPatchManager.applyFile(globals, globals, base); }
                     catch (Exception e) { ThemeManager.sendMsg("键盘补丁: " + e); }
                     if (ret.isuserdata(View.class)) {
-                        setKeyboardView(ret.touserdata(View.class));
+                        customView = ret.touserdata(View.class);
+                        mCustomViewCache.put(id, customView);
+                        mViewVersions.put(id, version);
+                        setKeyboardView(customView);
                         return;
                     }
                 } else {
@@ -220,6 +228,7 @@ public class InputView extends FrameLayout implements ResourceFinder {
         String schemaId = currentSchema(getContext());
         boolean fieldKeyboard = ".input.number".equals(id) || ".input.ascii".equals(id);
         if (fieldKeyboard) id = id.substring(7);
+        id = normalizeKeyboardId(id);
         if (!fieldKeyboard && (id.isEmpty() || ".default".equals(id) || id.equals(schemaId))) {
             if (".default".equals(id) && mDefaultKeyboardId != null && Config.getKeyboard(schemaId).isEmpty()) {
                 try {
@@ -229,16 +238,34 @@ public class InputView extends FrameLayout implements ResourceFinder {
             }
             return ThemeManager.getKeyboard(schemaId);
         }
+        // Resolve the local file before validating the identifier. This keeps
+        // custom Lua View keyboards working when they use a path-like ID.
+        if (keyboardFile(id).isFile()) return id;
         if (!com.osfans.trime.theme.SchemaKeyboardConfig.validId(id)) return ThemeManager.getKeyboard(schemaId);
-        if (new File(findFile(id + ".lua")).isFile()) return id;
-        try (InputStream ignored = getContext().getAssets().open("themes/default/keyboards/" + id + ".lua")) { return id; }
+        try (InputStream ignored = getContext().getAssets().open("themes/default/keyboards/" + keyboardResourceName(id))) { return id; }
         catch (java.io.IOException ignored) { return ThemeManager.getKeyboard(schemaId); }
     }
 
     private String keyboardVersion(String id) {
         if (".default".equals(id)) return ".default";
-        File file = new File(findFile(id + ".lua")), patch = LuaPatchManager.file(file);
+        File file = keyboardFile(id), patch = LuaPatchManager.file(file);
         return file.isFile() + ":" + file.lastModified() + ":" + file.length() + ":" + patch.lastModified() + ":" + patch.length();
+    }
+
+    private static String normalizeKeyboardId(String id) {
+        if (id == null) return "";
+        return id.endsWith(".lua") ? id.substring(0, id.length() - 4) : id;
+    }
+
+    private static String keyboardResourceName(String id) {
+        return id != null && id.endsWith(".lua") ? id : id + ".lua";
+    }
+
+    private File keyboardFile(String id) {
+        String name = keyboardResourceName(id);
+        File direct = new File(name);
+        if (direct.isFile()) return direct;
+        return new File(findFile(name));
     }
 
     @Override

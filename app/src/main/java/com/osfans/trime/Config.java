@@ -537,6 +537,19 @@ public class Config {
     private static volatile boolean vibrationDisabled;
     private static volatile boolean soundDisabled;
 
+    /** Apply feedback switches immediately without changing the style's defaults. */
+    public static void updateFeedbackOption(String option, boolean disabled) {
+        if ("_disable_vibration".equals(option)) {
+            vibrationDisabled = disabled;
+        } else if ("_disable_sound".equals(option)) {
+            soundDisabled = disabled;
+        }
+    }
+
+    public static void resetFeedbackState() {
+        setFeedbackDisabled(false, false);
+    }
+
     public static void setFeedbackDisabled(boolean vibration, boolean sound) {
         vibrationDisabled = vibration;
         soundDisabled = sound;
@@ -544,5 +557,13 @@ public class Config {
 
     public static boolean isVibrationDisabled() { return vibrationDisabled; }
     public static boolean isSoundDisabled() { return soundDisabled; }
+
+    public static boolean isVibrationEnabled(boolean enabledByStyle) {
+        return isStyleStateEnabled(enabledByStyle, vibrationDisabled);
+    }
+
+    public static boolean isSoundEnabled(boolean enabledByStyle) {
+        return isStyleStateEnabled(enabledByStyle, soundDisabled);
+    }
 
 }

@@ -9,13 +9,56 @@ public final class MenuIconDrawable extends Drawable {
     private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final int size;
     public MenuIconDrawable(String name,int color,int size){this.name=name;this.size=size;paint.setColor(color);paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(1.6f);paint.setStrokeCap(Paint.Cap.ROUND);paint.setStrokeJoin(Paint.Join.ROUND);setBounds(0,0,size,size);}
+    private void keyboard(Canvas c,float left,float top,float right,float bottom){
+        c.drawRoundRect(left,top,right,bottom,1.5f,1.5f,paint);
+        float width=right-left,height=bottom-top;
+        for(int row=0;row<2;row++)for(int col=0;col<3;col++)c.drawPoint(left+width*(col+1)/4,top+height*(row+1)/4,paint);
+        c.drawLine(left+width*.3f,bottom-height*.23f,right-width*.3f,bottom-height*.23f,paint);
+    }
+    private void stateText(Canvas c,String text){
+        if(text.isEmpty())text="?";
+        if(text.codePointCount(0,text.length())>4)text=text.substring(0,text.offsetByCodePoints(0,1))+text.substring(text.offsetByCodePoints(text.length(),-1));
+        paint.setStyle(Paint.Style.FILL);paint.setTextAlign(Paint.Align.CENTER);paint.setTextSize(18);paint.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
+        float width=paint.measureText(text);if(width>22)paint.setTextSize(18*22/width);
+        Paint.FontMetrics fm=paint.getFontMetrics();c.drawText(text,12,12-(fm.ascent+fm.descent)/2,paint);paint.setStyle(Paint.Style.STROKE);
+    }
     @Override public void draw(Canvas c){c.save();c.translate(getBounds().left,getBounds().top);c.scale(getBounds().width()/24f,getBounds().height()/24f);
+        String glyph=name.startsWith("state:")?name.substring(6):name;
         if(name.startsWith("initial:")){
             String label=name.substring(8).trim(),initial=label.isEmpty()?"?":label.substring(0,label.offsetByCodePoints(0,1));
             paint.setStyle(Paint.Style.FILL);paint.setTextAlign(Paint.Align.CENTER);paint.setTextSize(18);paint.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
             Paint.FontMetrics fm=paint.getFontMetrics();c.drawText(initial,12,12-(fm.ascent+fm.descent)/2,paint);paint.setStyle(Paint.Style.STROKE);c.restore();return;
         }
-        switch(name){
+        switch(glyph){
+            case "单手":case "单手开":case "单手关":{
+                if(!glyph.equals("单手关")){
+                    c.drawRoundRect(2,3,22,21,2,2,paint);keyboard(c,10,8,20,19);
+                    c.drawLine(4,12,8,12,paint);c.drawLine(6,10,8,12,paint);c.drawLine(6,14,8,12,paint);
+                }else{
+                    c.drawLine(2,3,22,3,paint);keyboard(c,2,8,22,21);
+                    c.drawLine(8,5,3,5,paint);c.drawLine(3,5,5,4,paint);c.drawLine(16,5,21,5,paint);c.drawLine(21,5,19,4,paint);
+                }break;
+            }
+            case "悬浮":case "悬浮开":case "悬浮关":{
+                if(!glyph.equals("悬浮关")){
+                    c.drawLine(3,2,6,2,paint);c.drawLine(3,2,3,5,paint);c.drawLine(18,2,21,2,paint);c.drawLine(21,2,21,5,paint);
+                    keyboard(c,4,7,20,17);c.drawLine(3,21,21,21,paint);
+                }else{
+                    c.drawLine(3,3,21,3,paint);c.drawLine(3,3,3,6,paint);c.drawLine(21,3,21,6,paint);
+                    keyboard(c,3,9,21,21);c.drawLine(9,6,12,8,paint);c.drawLine(12,8,15,6,paint);
+                }break;
+            }
+            case "音效开":case "音效关":case "有音效":case "无音效":{
+                Path speaker=new Path();speaker.moveTo(3,9);speaker.lineTo(7,9);speaker.lineTo(12,5);speaker.lineTo(12,19);speaker.lineTo(7,15);speaker.lineTo(3,15);speaker.close();c.drawPath(speaker,paint);
+                if(glyph.equals("音效开")||glyph.equals("有音效")){c.drawArc(11,8,19,16,-55,110,false,paint);c.drawArc(9,4,23,20,-55,110,false,paint);}
+                else{c.drawLine(16,9,22,15,paint);c.drawLine(22,9,16,15,paint);}break;
+            }
+            case "振动开":case "振动关":case "有振动":case "无振动":case "有震动":case "无震动":{
+                c.drawRoundRect(8,4,16,20,2,2,paint);c.drawPoint(12,17,paint);
+                if(glyph.equals("振动开")||glyph.equals("有振动")||glyph.equals("有震动")){
+                    Path waves=new Path();waves.moveTo(4,7);waves.lineTo(2,10);waves.lineTo(4,13);waves.lineTo(2,16);waves.moveTo(20,7);waves.lineTo(22,10);waves.lineTo(20,13);waves.lineTo(22,16);c.drawPath(waves,paint);
+                }else c.drawLine(3,3,21,21,paint);break;
+            }
             case "state-off":case "state-on":c.drawRoundRect(2,6,22,18,6,6,paint);if(name.equals("state-on"))paint.setStyle(Paint.Style.FILL);c.drawCircle(name.equals("state-on")?16:8,12,3,paint);paint.setStyle(Paint.Style.STROKE);break;
             case "脚本":c.drawRoundRect(3,3,21,21,3,3,paint);c.drawLine(9,8,6,12,paint);c.drawLine(6,12,9,16,paint);c.drawLine(15,8,18,12,paint);c.drawLine(18,12,15,16,paint);break;
             case "工具":c.drawRoundRect(3,7,21,21,2,2,paint);c.drawRoundRect(8,3,16,7,1,1,paint);c.drawLine(3,12,21,12,paint);c.drawLine(10,11,10,15,paint);c.drawLine(14,11,14,15,paint);c.drawLine(10,15,14,15,paint);break;
@@ -35,13 +78,11 @@ public final class MenuIconDrawable extends Drawable {
             case "主题":case "主題":c.drawRoundRect(3,3,21,21,3,3,paint);c.drawCircle(8,8,2,paint);Path hill=new Path();hill.moveTo(4,18);hill.lineTo(10,12);hill.lineTo(14,15);hill.lineTo(20,9);c.drawPath(hill,paint);break;
             case "配色":case "样式":c.drawOval(3,3,21,21,paint);c.drawCircle(8,8,1,paint);c.drawCircle(14,6,1,paint);c.drawCircle(18,11,1,paint);c.drawCircle(9,15,2,paint);break;
             case "剪贴板":case "粘贴":c.drawRoundRect(5,5,19,22,2,2,paint);c.drawRoundRect(8,2,16,7,1,1,paint);break;
-            case "单手":c.drawRoundRect(3,3,21,21,2,2,paint);c.drawLine(15,3,15,21,paint);c.drawLine(8,8,11,12,paint);c.drawLine(11,12,8,16,paint);break;
-            case "悬浮":c.drawRoundRect(3,3,21,21,2,2,paint);c.drawLine(3,9,21,9,paint);c.drawLine(9,9,9,21,paint);break;
             case "符号":c.drawLine(9,3,7,21,paint);c.drawLine(17,3,15,21,paint);c.drawLine(3,9,21,9,paint);c.drawLine(3,15,21,15,paint);break;
             case "语音":case "语 音":c.drawRoundRect(9,2,15,15,3,3,paint);c.drawArc(5,6,19,20,0,180,false,paint);c.drawLine(12,20,12,23,paint);break;
             case "撤销":Path undo=new Path();undo.moveTo(8,5);undo.lineTo(3,10);undo.lineTo(8,15);c.drawPath(undo,paint);c.drawArc(3,10,21,24,180,220,false,paint);break;
             case "▽":case "收起":Path down=new Path();down.moveTo(5,9);down.lineTo(12,16);down.lineTo(19,9);c.drawPath(down,paint);break;
-            default:c.drawRoundRect(3,4,21,18,3,3,paint);c.drawLine(5,18,5,22,paint);c.drawLine(5,22,10,18,paint);break;
+            default:if(name.startsWith("state:"))stateText(c,glyph);else{c.drawRoundRect(3,4,21,18,3,3,paint);c.drawLine(5,18,5,22,paint);c.drawLine(5,22,10,18,paint);}break;
         }c.restore();
     }
     @Override public int getIntrinsicWidth(){return size;}@Override public int getIntrinsicHeight(){return size;}

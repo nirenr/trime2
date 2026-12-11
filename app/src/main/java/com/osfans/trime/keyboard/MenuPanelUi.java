@@ -2,7 +2,6 @@ package com.osfans.trime.keyboard;
 
 import android.content.Context;
 import android.content.res.ColorStateList;
-import android.graphics.Color;
 import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.graphics.Bitmap;
@@ -207,50 +206,47 @@ public final class MenuPanelUi {
             LinearLayout.LayoutParams rowLp=new LinearLayout.LayoutParams(-1,height);rowLp.bottomMargin=spacing;parent.addView(row,rowLp);
             for(int i=0;i<count;i++,index++){
                 LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-1,1);lp.setMargins(dp(3),0,dp(3),0);
-                row.addView(option(states[index][0],states[index][1],clicks==null?null:clicks[index]),lp);
+                if(clicks!=null)row.addView(option(states[index][0],states[index][1],clicks[index]),lp);
+                else{
+                    String current=states[index][0],next=states[index][1];
+                    class Preview implements Runnable {
+                        boolean alternate;View view;
+                        View create(){return option(alternate?next:current,alternate?current:next,this);}
+                        public void run(){if(next.isEmpty())return;alternate=!alternate;int position=row.indexOfChild(view);row.removeViewAt(position);view=create();row.addView(view,position,lp);}
+                    }
+                    Preview preview=new Preview();preview.view=preview.create();row.addView(preview.view,lp);
+                }
             }
         }
     }
     public View option(String current,String next,Runnable click){
-        LuaValue f=face("switch");LinearLayout tile=column();tile.setGravity(Gravity.CENTER);tile.setPadding(dp(2),dp(3),dp(2),dp(3));
-        TextView label=text(current,f,number(f,"text_size",14),ink(f));label.setGravity(Gravity.CENTER);tile.addView(label,new LinearLayout.LayoutParams(-1,-2));
-        if(!next.isEmpty()){
-            TextView alternate=text("↔ "+next,f,number(f,"secondary_text_size",11),muted(f));alternate.setGravity(Gravity.CENTER);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.topMargin=dp(3);tile.addView(alternate,lp);
-        }
+        LuaValue f=face("switch");LinearLayout tile=line();tile.setGravity(Gravity.CENTER);tile.setPadding(dp(4),dp(3),dp(4),dp(3));
+        tile.addView(icon(current,"state:"+current,ink(f),18),new LinearLayout.LayoutParams(dp(20),dp(22)));
+        TextView label=text(current,f,number(f,"text_size",14),ink(f));label.setGravity(Gravity.CENTER);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,-2);lp.leftMargin=dp(4);lp.weight=1;tile.addView(label,lp);
         View target=activate(tile,f,click);target.setContentDescription("方案开关，当前："+current+(next.isEmpty()?"":"，点击切换为："+next));return target;
     }
     public View tile(String label,String image,LuaValue buttonFace,Runnable click){
-        return tile(label,image,buttonFace,null,click);
+        return tile(label,image,image,buttonFace,"","",click);
     }
-    public View tile(String label,String image,LuaValue buttonFace,Boolean enabled,Runnable click){
-        return tile(label,image,image,buttonFace,enabled,click);
-    }
-    public View tile(String label,String image,String fallback,LuaValue buttonFace,Boolean enabled,Runnable click){
-        LuaValue f=buttonFace.istable()?buttonFace:face("key");LinearLayout tile=new LinearLayout(context){
+    public View tile(String label,String image,String fallback,LuaValue buttonFace,String current,String next,Runnable click){
+        LuaValue f=buttonFace.istable()?buttonFace:face("key");
+        int iconSize=Math.max(12,Math.min(64,menu.get("icon_size").optint(24)));
+        int iconHeight=Math.max(iconSize,Math.min(80,menu.get("icon_height").optint(24)));
+        int plateWidth=Math.max(iconSize,Math.min(80,menu.get("icon_width").optint(48)));
+        LinearLayout tile=new LinearLayout(context){
             @Override protected void onMeasure(int widthSpec,int heightSpec){
-                if(getChildCount()>0){android.view.ViewGroup.LayoutParams lp=getChildAt(0).getLayoutParams();int requested=dp(Math.max(12,Math.min(80,menu.get("icon_width").optint(48))));lp.width=View.MeasureSpec.getMode(widthSpec)==View.MeasureSpec.UNSPECIFIED?requested:Math.min(requested,Math.max(0,View.MeasureSpec.getSize(widthSpec)-getPaddingLeft()-getPaddingRight()));}
+                if(getChildCount()>0){android.view.ViewGroup.LayoutParams lp=getChildAt(0).getLayoutParams();int requested=dp(plateWidth);lp.width=View.MeasureSpec.getMode(widthSpec)==View.MeasureSpec.UNSPECIFIED?requested:Math.min(requested,Math.max(0,View.MeasureSpec.getSize(widthSpec)-getPaddingLeft()-getPaddingRight()));}
                 super.onMeasure(widthSpec,heightSpec);
             }
         };allowShadows(tile);tile.setOrientation(LinearLayout.VERTICAL);tile.setGravity(Gravity.CENTER);tile.setPadding(dp(3),dp(3),dp(3),dp(3));
-        int iconSize=Math.max(12,Math.min(64,menu.get("icon_size").optint(24)));
-        int iconHeight=Math.max(iconSize,Math.min(80,menu.get("icon_height").optint(24)));
         TextView picture=icon(image,fallback,ink(f),iconSize);picture.setDuplicateParentStateEnabled(true);
-        int plateWidth=Math.max(iconSize+12,Math.min(80,menu.get("icon_width").optint(48)));
-        if(enabled==null)tile.addView(picture,new LinearLayout.LayoutParams(dp(plateWidth),dp(iconHeight)));
-        else{
-            FrameLayout iconArea=new FrameLayout(context);iconArea.setDuplicateParentStateEnabled(true);
-            iconArea.addView(picture,new FrameLayout.LayoutParams(dp(plateWidth),-1,Gravity.CENTER));
-            int accent=ink(f),onInk=Color.red(accent)*.299+Color.green(accent)*.587+Color.blue(accent)*.114>150?Color.BLACK:Color.WHITE;
-            TextView badge=text(enabled?"开":"关",LuaValue.NIL,9,enabled?onInk:muted(f));badge.setGravity(Gravity.CENTER);badge.setPadding(dp(3),0,dp(3),0);badge.setMinWidth(dp(18));
-            GradientDrawable plate=new GradientDrawable();plate.setCornerRadius(dp(5));plate.setColor(enabled?accent:Color.TRANSPARENT);if(!enabled)plate.setStroke(dp(1),muted(f));badge.setBackground(plate);badge.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            iconArea.addView(badge,new FrameLayout.LayoutParams(-2,dp(15),Gravity.TOP|Gravity.RIGHT));tile.addView(iconArea,new LinearLayout.LayoutParams(-1,dp(iconHeight)));
-        }
+        tile.addView(picture,new LinearLayout.LayoutParams(dp(plateWidth),dp(iconHeight)));
         if(menu.get("show_labels").optboolean(true)){
             TextView caption=text(label,f,number(f,"text_size",12),ink(f));caption.setGravity(Gravity.CENTER);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.topMargin=dp(3);tile.addView(caption,lp);
         }
         // Icon and caption share one card, including its pressed background and touch target.
-        View target=activate(tile,f,click);target.setContentDescription(enabled==null?label:label+(enabled?"，已开启，点击关闭":"，已关闭，点击开启"));
-        if(enabled!=null){target.setActivated(enabled);if(android.os.Build.VERSION.SDK_INT>=30)target.setStateDescription(enabled?"已开启":"已关闭");}
+        View target=activate(tile,f,click);target.setContentDescription(label+(current.isEmpty()||current.equals(label)?"":"，当前："+current)+(next.isEmpty()?"":"，点击切换为："+next));
+        if(!current.isEmpty()&&android.os.Build.VERSION.SDK_INT>=30)target.setStateDescription(current);
         return target;
     }
     public View divider(){View line=new View(context);line.setBackgroundColor(menu.get("divider_color").optint(0x22607188));return line;}

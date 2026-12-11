@@ -248,7 +248,7 @@ public final class MenuKeyboardView extends LinearLayout {
             MenuKeyState.Display display=MenuKeyState.resolve(entry,Key.presetKeys,fallback,snapshot::option);
             KeyStyle key=face("key");LuaValue named=entry.istable()?entry.get("style"):LuaValue.NIL;
             if(named.type()==LuaValue.TSTRING)key=ThemeManager.getStyle().getKeyStyle(named.tojstring(),key);
-            View tile=panelUi.tile(display.label,display.icon,display.fallback,key.getTable(),display.enabled,()->activate(event));
+            View tile=panelUi.tile(display.label,display.icon,display.fallback,key.getTable(),display.current,display.next,()->activate(event));
             LayoutParams lp=new LayoutParams(0,-1,1);lp.setMargins(spacing/2,0,spacing/2,0);line.addView(tile,lp);
         }
         if(line!=null){int remainder=count%columns;for(int n=remainder;n>0&&n<columns;n++)line.addView(new View(getContext()),new LayoutParams(0,-1,1));}

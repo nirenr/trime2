@@ -75,8 +75,8 @@ public final class MenuStyle {
         list.set(1,event("剪贴板","Eisu_toggle",null,"clipboard"));
         list.set(2,event("常用语","Eisu_toggle",null,"phrase"));
         list.set(3,event("符号","Eisu_toggle",null,"symbols"));
-        LuaTable small=event("单手","Mode_switch",null,null);small.set("toggle","small_mode");list.set(4,small);
-        LuaTable floating=event("悬浮","Mode_switch",null,null);floating.set("toggle","float_mode");list.set(5,floating);
+        LuaTable small=event("单手","Mode_switch",null,null);small.set("toggle","small_mode");small.set("label_auto",LuaValue.TRUE);list.set(4,small);
+        LuaTable floating=event("悬浮","Mode_switch",null,null);floating.set("toggle","float_mode");floating.set("label_auto",LuaValue.TRUE);list.set(5,floating);
         list.set(6,event("脚本","SETTINGS","scripts",null));
         list.set(7,event("工具","SETTINGS","tools",null));
         list.set(8,event("设置","SETTINGS",null,null));return list;

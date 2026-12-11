@@ -61,6 +61,7 @@ public class Rime implements RimeApi, RimeLifecycleOwner {
 
     public static synchronized void toggleOption(String toggle) {
         setRimeOption(toggle, !getRimeOption(toggle));
+        Config.updateFeedbackOption(toggle, getRimeOption(toggle));
         if(toggle.equals("ascii_mode"))
            isAsciiMode =getRimeOption(toggle);
     }
@@ -558,6 +559,7 @@ public class Rime implements RimeApi, RimeLifecycleOwner {
     public void setRuntimeOption(String option, boolean value) {
         withRimeContext((Callable<String>) () -> {
             setRimeOption(option, value);
+            Config.updateFeedbackOption(option, getRimeOption(option));
             return null;
         });
     }
@@ -616,6 +618,7 @@ public class Rime implements RimeApi, RimeLifecycleOwner {
     private static void launchRime(String sharedDir, String userDir, String version, boolean fullCheck,
             RimeOperationController.Operation<RimeOperationNotifications> operation) {
         try {
+            Config.resetFeedbackState();
             boolean started = startupRimeForOperation(sharedDir, userDir, version, fullCheck, operation.id);
             if (!started) {
                 // A normal startup may need no maintenance. An explicit full deployment must start.

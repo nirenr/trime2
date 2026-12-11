@@ -1073,11 +1073,13 @@ public class EditorActivity extends Activity {
         menuButtonsView=new MenuButtonEditorView(this,new MenuButtonEditorView.Host(){
             public boolean remove(int index){return changeMenuButtons(list->StyleButtonLists.remove(list,index));}
             public boolean move(int from,int to){return changeMenuButtons(list->StyleButtonLists.swap(list,from,to));}
-            public boolean add(String id){return changeMenuButtons(list->MenuButtonConfig.add(list,id));}
+            public boolean add(String id){return changeMenuButtons(list->MenuButtonConfig.add(list,id,presets));}
             public boolean apply(int index,boolean adding,String label,String icon,String kind,String payload){
                 MenuButtonConfig.Presentation defaults=describeAction(kind,payload);
-                return changeMenuButtons(list->{MenuButtonConfig.configure(list,index,adding,label,icon,kind,payload,presets);if(!kind.equals("keep"))list.get(index).set("default_label",defaults.label);},()->menuButtonsView.collapse());
+                String configuredLabel=MenuButtonConfig.isStateToggle(kind,payload,presets)?"":label;
+                return changeMenuButtons(list->{MenuButtonConfig.configure(list,index,adding,configuredLabel,icon,kind,payload,presets);if(!kind.equals("keep")&&!MenuButtonConfig.isStateToggle(kind,payload,presets))list.get(index).set("default_label",defaults.label);},()->menuButtonsView.collapse());
             }
+            public boolean isStateToggle(String kind,String payload){return MenuButtonConfig.isStateToggle(kind,payload,presets);}
             public void chooseEvent(java.util.function.Consumer<String> result){
                 LinearLayout box=column();String[] value={""};addKeyEventSelector(box,"click",value,0);
                 AlertDialog dialog=new AlertDialog.Builder(EditorActivity.this).setTitle("选择按键事件").setView(box).setNegativeButton("取消",null).setPositiveButton("应用",null).create();
@@ -1191,17 +1193,26 @@ public class EditorActivity extends Activity {
         text(box,"图标名称（留空按显示名称查找图片）");EditText icon=new EditText(this);icon.setSingleLine(true);styleInput(icon);icon.setHint("例如：菜单 或 menu.png");icon.setText(entry.istable()?entry.get("icon").optjstring(""):"");box.addView(icon);
         final LuaValue presets=menuPresets();MenuButtonConfig.Presentation initial=MenuButtonConfig.presentation(selected[0],presets);
         String[] suggested={initial.label,initial.icon};
+        Runnable updateNameMode=()->{
+            boolean stateToggle=MenuButtonConfig.isStateToggle("preset",selected[0],presets);
+            label.setEnabled(!stateToggle);label.setFocusable(!stateToggle);label.setFocusableInTouchMode(!stateToggle);
+            label.setHint(stateToggle?"开关状态名称自动更新":"留空使用事件名称");
+            if(stateToggle)label.setText(initial.label);
+        };
+        updateNameMode.run();
         eventSelector.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){
-            if(selected[0].trim().isEmpty())return;
+            if(selected[0].trim().isEmpty()){updateNameMode.run();return;}
             MenuButtonConfig.Presentation match=MenuButtonConfig.presentation(selected[0],presets);
-            if(label.getText().toString().trim().isEmpty()||label.getText().toString().equals(suggested[0]))label.setText(match.label);
+            updateNameMode.run();
+            if(MenuButtonConfig.isStateToggle("preset",selected[0],presets))label.setText(match.label);
+            else if(label.getText().toString().trim().isEmpty()||label.getText().toString().equals(suggested[0]))label.setText(match.label);
             if(icon.getText().toString().trim().isEmpty()||icon.getText().toString().equals(suggested[1]))icon.setText(match.icon);
             suggested[0]=match.label;suggested[1]=match.icon;
         }public void afterTextChanged(Editable text){}});
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle(adding?"添加菜单按钮":"编辑菜单按钮").setView(wrap(box)).setNegativeButton("取消",null).setPositiveButton("应用",null).create();
         dialog.setOnShowListener(d->dialog.getButton(-1).setOnClickListener(v->{
             if(adding&&selected[0].trim().isEmpty()){Toast.makeText(this,"请选择或输入按键事件",Toast.LENGTH_SHORT).show();return;}
-            if(changeStyleButtons(StyleButtonLists.MENU,list->{StyleButtonLists.configureMenu(list,index,adding,selected[0],label.getText().toString(),icon.getText().toString());MenuButtonConfig.followEvent(list.get(index),presets);}))dialog.dismiss();
+            if(changeStyleButtons(StyleButtonLists.MENU,list->{boolean stateToggle=MenuButtonConfig.isStateToggle("preset",selected[0],presets);StyleButtonLists.configureMenu(list,index,adding,selected[0],stateToggle?"":label.getText().toString(),icon.getText().toString());if(stateToggle){list.get(index).set("label",LuaValue.NIL);list.get(index).set("default_label",LuaValue.NIL);list.get(index).set("label_auto",LuaValue.TRUE);}MenuButtonConfig.followEvent(list.get(index),presets);}))dialog.dismiss();
         }));dialog.show();
     }
     private String styleButtonStyle(String path,LuaValue entry){
@@ -1857,13 +1868,13 @@ public class EditorActivity extends Activity {
             LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-1,1);lp.setMargins(spacing/2,0,spacing/2,0);
             if(modeToggle.isEmpty()){
                 com.osfans.trime.keyboard.MenuKeyState.Display display=com.osfans.trime.keyboard.MenuKeyState.resolve(entry,menuPresets,label,name->false);
-                line.addView(components.tile(display.label,display.icon,display.fallback,buttonFace,null,()->{}),lp);
+                line.addView(components.tile(display.label,display.icon,display.fallback,buttonFace,display.current,display.next,()->{}),lp);
             }
             else{
                 final LuaValue tileFace=buttonFace;
                 class TogglePreview implements Runnable {
                     boolean enabled;View view;
-                    View create(){com.osfans.trime.keyboard.MenuKeyState.Display display=com.osfans.trime.keyboard.MenuKeyState.resolve(entry,menuPresets,label,name->enabled);return components.tile(display.label,display.icon,display.fallback,tileFace,display.enabled,this);}
+                    View create(){com.osfans.trime.keyboard.MenuKeyState.Display display=com.osfans.trime.keyboard.MenuKeyState.resolve(entry,menuPresets,label,name->enabled);return components.tile(display.label,display.icon,display.fallback,tileFace,display.current,display.next,this);}
                     public void run(){enabled=!enabled;android.view.ViewGroup owner=(android.view.ViewGroup)view.getParent();int index=owner.indexOfChild(view);owner.removeViewAt(index);view=create();owner.addView(view,index,lp);}
                 }
                 TogglePreview toggle=new TogglePreview();toggle.view=toggle.create();line.addView(toggle.view,lp);

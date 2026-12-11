@@ -242,7 +242,7 @@ public class KeyStyle extends Style {
             mHasCachedVibrationEnabled = true;
             mVibrationEnabled = get("vibration_enabled").toboolean();
         }
-        return Config.isStyleStateEnabled(mVibrationEnabled, Config.isVibrationDisabled());
+        return Config.isVibrationEnabled(mVibrationEnabled);
     }
 
     public int getSoundEffect() {
@@ -262,7 +262,7 @@ public class KeyStyle extends Style {
             mHasCachedSoundEnabled = true;
             mSoundEnabled = get("sound_enabled").toboolean();
         }
-        return Config.isStyleStateEnabled(mSoundEnabled, Config.isSoundDisabled());
+        return Config.isSoundEnabled(mSoundEnabled);
     }
 
     public long getLongClickTime() {

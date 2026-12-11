@@ -159,8 +159,8 @@ preset_keys = {
     Candidate_switch = { toggle = "_hide_candidate", send = "Mode_switch", states = { "有候选", "无候选" } },
     Comment_switch = { toggle = "_hide_comment", send = "Mode_switch", states = { "有注释", "无注释" } },
     Hint_switch = { toggle = "_hide_key_hint", send = "Mode_switch", states = { "有助记", "无助记" } },
-    Vibration_switch = { toggle = "_disable_vibration", send = "Mode_switch", states = { "有震动", "无震动" } },
-    Sound_switch = { toggle = "_disable_sound", send = "Mode_switch", states = { "有音效", "无音效" } },
+    Vibration_switch = { toggle = "_disable_vibration", send = "Mode_switch", states = { "振动开", "振动关" } },
+    Sound_switch = { toggle = "_disable_sound", send = "Mode_switch", states = { "音效开", "音效关" } },
 
     --候选过滤
     Filter_h = { label = "一", command = "filter", option = "h" },
