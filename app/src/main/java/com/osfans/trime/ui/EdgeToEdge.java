@@ -16,7 +16,10 @@ public final class EdgeToEdge {
     private EdgeToEdge() {}
 
     public static void apply(Activity activity, View root) {
-        Window window = activity.getWindow();
+        apply(activity.getWindow(), root);
+    }
+
+    public static void apply(Window window, View root) {
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         if (Build.VERSION.SDK_INT < 30) return; // Keep legacy decor/resize behavior.
         window.setDecorFitsSystemWindows(false);
@@ -28,7 +31,7 @@ public final class EdgeToEdge {
         WindowManager.LayoutParams attrs = window.getAttributes();
         attrs.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
         window.setAttributes(attrs);
-        updateAppearance(activity);
+        updateAppearance(window, root.getResources().getConfiguration());
         final int left = root.getPaddingLeft(), top = root.getPaddingTop();
         final int right = root.getPaddingRight(), bottom = root.getPaddingBottom();
         root.setOnApplyWindowInsetsListener((v, insets) -> {
@@ -49,10 +52,14 @@ public final class EdgeToEdge {
     }
 
     public static void updateAppearance(Activity activity) {
+        updateAppearance(activity.getWindow(), activity.getResources().getConfiguration());
+    }
+
+    private static void updateAppearance(Window window, Configuration configuration) {
         if (Build.VERSION.SDK_INT < 30) return;
-        boolean light = (activity.getResources().getConfiguration().uiMode
+        boolean light = (configuration.uiMode
                 & Configuration.UI_MODE_NIGHT_MASK) != Configuration.UI_MODE_NIGHT_YES;
-        WindowInsetsController controller = activity.getWindow().getInsetsController();
+        WindowInsetsController controller = window.getInsetsController();
         if (controller != null) {
             int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
                     | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;

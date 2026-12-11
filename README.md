@@ -58,10 +58,13 @@ Documents/rime/
 │       └── scripts/                 # 主题脚本
 ├── images/                          # 公共图片
 ├── fonts/                           # 公共字体
+├── logs/                            # 崩溃、部署与同步日志，合计最多保留 100 份
 └── scripts/                         # 公共脚本
 ```
 
 以上是配置结构示例，并非所有文件和目录都会自动创建。内置默认主题位于源码的 [`assets/themes/default/`](assets/themes/default/)（标准 Android 工程中对应 `app/src/main/assets/themes/default/`）。建议复制完整默认主题到用户主题目录，改名后再编辑，不直接改动内置资源。
+
+部署和同步期间会持续将执行步骤、原始引擎日志（含时间、级别和源码位置）及最终结果保存到 `logs/`，每次操作生成一个 `deploy-*.log` 或 `sync-*.log` 文件。它们与 `crash-*.log` 共用最多 100 份的保留上限，超出后按文件修改时间删除最旧记录；正在写入的任务日志会保留。主界面菜单的“查看日志 → 文件日志”可查看、复制和分享这些文件。日志写入在后台进行，保存失败不影响部署本身。
 
 ## 主题配置
 
@@ -103,6 +106,28 @@ end
 | `ai_config` / `asr_config` | 自定义 AI / 语音识别服务 |
 
 示例依赖主题内已有 `qwerty26.lua`、`qwerty27.lua`、`qwerty36.lua` 和 `styles/light/main.lua`，因此建议从完整默认主题副本开始修改。
+
+### 按方案指定默认键盘
+
+首页「默认键盘 → 高级选项」可扫描所有本地方案组；主题编辑器也提供「方案默认键盘」节点。主题在 `main.lua` 的 `keyboards` 表中定义映射，用户修改与其他主题属性一起保存到 `main.custom.lua`。可选布局来自该主题 `keyboards/` 中设置了 `lock = true` 的键盘。
+
+```lua
+keyboards = {
+    cangjie5 = "cangjie",
+    t9 = "t9",
+    luna_pinyin = {
+        ["default"] = "qwerty26",
+        ["landscape"] = "qwerty36",
+        ["float"] = "qwerty27",
+    },
+}
+```
+
+模式键为 `default`、`float`、`small`、`landscape`、`landscape_float`、`landscape_small`。未指定的模式沿用现有继承链；空字符串表示使用主题的自动匹配。有效的方案映射优先于旧版手动设置、同名键盘和 `get_keyboard()`；显式打开数字、符号等临时键盘仍正常工作。不存在或不允许锁定的键盘会回退到原有设置。
+
+首页默认键盘会显示实际匹配出的布局名，自动选择时显示「自动匹配 · 布局名」；引擎未启动时按当前方案组的历史方案读取。数字、电话、日期和密码／邮箱输入框使用对应的专用键盘，旋转屏幕或重新加载主题后仍遵循输入框类型。
+
+同一方案 ID 在不同方案组共用本主题的映射。高级选项只修改主题补丁中的 `keyboards` 节点，保留其他主题修改；主题编辑器中修改映射会更新当前草稿，在主题编辑器点击保存后写入补丁。默认主题附带仓颉／速成、数字编码九宫拼音、大千式注音和五笔画布局；编码不同的方案可自行改选键盘。
 
 ### 预设按键（Preset keys）
 
@@ -562,6 +587,10 @@ key.long_click.vibration_enabled = true
 ```
 
 声音先查找配色目录，再查找主题 `sounds/`。振动波形的两个数组应等长且时间非负；自定义波形依赖 Android API 26 及设备支持。反馈是否触发还取决于具体事件和全局设置。
+
+可在键盘或工具栏引用预设按键 `Vibration_switch`、`Sound_switch`，分别切换禁用震动、禁用音效；也可通过菜单按钮的“按键事件”选择这两个预设。对应运行时选项为 `_disable_vibration`、`_disable_sound`，设为 `true` 时禁用普通按键、长按和连发的反馈。恢复后沿用样式的 `vibration_enabled`、`sound_enabled` 设置。
+
+主界面右上角菜单的“使用 Rime 状态管理”默认关闭。开启后，候选栏、注释、助记（含长按及四向滑动标签）、震动和音效的开关仅由 `_hide_candidate`、`_hide_comment`、`_hide_key_hint`、`_disable_vibration`、`_disable_sound` 决定，忽略相应样式的 `show`、`vibration_enabled`、`sound_enabled` 状态；仍使用样式的颜色、尺寸、图标、自定义音效及振动波形。缺少自定义音效或波形时使用系统反馈。关闭此选项后恢复样式控制，无需重新部署。
 
 #### 3.6 特殊样式与继承
 

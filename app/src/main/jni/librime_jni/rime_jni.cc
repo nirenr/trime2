@@ -4,6 +4,7 @@
 
 #include <rime_api.h>
 #include <glog/logging.h>
+#include <lua.h>
 
 #include <atomic>
 #include <mutex>
@@ -19,6 +20,14 @@
 #define MAX_BUFFER_LENGTH 2048
 
 namespace {
+// Accessed by native worker callbacks and queried only from the Java engine queue.
+enum OperationResult {
+  Preparing = 0, Running = 1, Success = 2, Failure = 3,
+  NotStarted = 4, Stopped = 5, MissingResult = 6,
+};
+std::atomic<jlong> operationId{0};
+std::atomic<int> operationResult{Preparing};
+
 bool isEngineProgressLog(const char *message, size_t length) {
   const std::string_view text(message, length);
   constexpr std::string_view markers[] = {
@@ -47,11 +56,14 @@ bool isEngineProgressLog(const char *message, size_t length) {
 class RimeProgressLogSink final : public google::LogSink {
  public:
   void send(google::LogSeverity severity, const char * /* full_filename */,
-            const char * /* base_filename */, int /* line */,
+            const char *base_filename, int line,
             const google::LogMessageTime & /* time */, const char *message,
             size_t message_len) override {
-    if (severity < google::GLOG_INFO || message == nullptr ||
-        (severity < google::GLOG_ERROR && !isEngineProgressLog(message, message_len))) {
+    if (severity < google::GLOG_INFO || message == nullptr) return;
+    const bool progress = severity >= google::GLOG_ERROR || isEngineProgressLog(message, message_len);
+    const auto state = operationResult.load();
+    const bool capture = operationId.load() > 0 && (state == Preparing || state == Running);
+    if (!progress && !capture) {
       return;
     }
     // glog holds its internal lock here: the Java receiver only queues UI work,
@@ -60,12 +72,20 @@ class RimeProgressLogSink final : public google::LogSink {
     if (env->ExceptionCheck()) return;
     try {
       JRef<jobjectArray> args(
-          env, env->NewObjectArray(2, GlobalRef->Object, nullptr));
+          env, env->NewObjectArray(5, GlobalRef->Object, nullptr));
       JString text(env, std::string(message, message_len));
       JString error(env, severity >= google::GLOG_ERROR ? "error" : "stage");
+      const char level = severity >= google::GLOG_FATAL ? 'F' : severity >= google::GLOG_ERROR ? 'E'
+                         : severity >= google::GLOG_WARNING ? 'W' : 'I';
+      const std::string source = std::string(1, level) + " " + (base_filename ? base_filename : "native")
+                                 + ":" + std::to_string(line);
       if (*args && *text && *error) {
         env->SetObjectArrayElement(*args, 0, *text);
         env->SetObjectArrayElement(*args, 1, *error);
+        env->SetObjectArrayElement(*args, 2,
+                                  JString(env, std::to_string(operationId.load())));
+        env->SetObjectArrayElement(*args, 3, JString(env, source));
+        env->SetObjectArrayElement(*args, 4, JString(env, progress ? "stage" : "raw"));
         env->CallStaticVoidMethod(GlobalRef->Rime, GlobalRef->HandleRimeMessage,
                                   10, *args);
       }
@@ -104,9 +124,13 @@ class Rime {
     return instance;
   }
 
-  void startup(bool fullCheck,
+  bool startup(bool fullCheck, jlong id,
                const RimeNotificationHandler &notificationHandler) {
-    if (!rime) return;
+    if (!rime) return false;
+    // Direct Java/Lua callers must not reassign callbacks while old work is running.
+    rime->join_maintenance_thread();
+    operationId = id;
+    operationResult = Preparing;
     const char *userDir = getenv("RIME_USER_DATA_DIR");
     const char *sharedDir = getenv("RIME_SHARED_DATA_DIR");
     const char *versionName = getenv("RIME_DISTRIBUTION_VERSION");
@@ -124,7 +148,10 @@ class Rime {
     installRimeProgressLogSink();
     rime->initialize(&trime_traits);
     rime->set_notification_handler(notificationHandler, GlobalRef->jvm);
-    rime->start_maintenance(fullCheck);
+    bool started = rime->start_maintenance(fullCheck);
+    int preparing = Preparing;
+    operationResult.compare_exchange_strong(preparing, started ? Running : NotStarted);
+    return started;
   }
 
   bool deploySchema(std::string_view schemaFile) {
@@ -244,14 +271,32 @@ class Rime {
   void exit() {
     session_.reset();
     rime->finalize();
+    operationResult = Stopped;
   }
 
-  bool sync() {
+  bool sync(jlong id) {
     if (rime->is_maintenance_mode() || synchronizing_.exchange(true)) return false;
+    operationId = id;
+    operationResult = Preparing;
     session_.reset();
     bool started = rime->sync_user_data();
     if (!started) synchronizing_ = false;
+    int preparing = Preparing;
+    operationResult.compare_exchange_strong(preparing, started ? Running : NotStarted);
     return started;
+  }
+
+  int maintenanceState(jlong id) {
+    if (operationId != id) return -1;
+    int result = operationResult.load();
+    if (result == Preparing || result == Running) {
+      if (!rime->is_maintenance_mode()) {
+        // Check once more: the terminal callback can arrive during the native query.
+        result = operationResult.load();
+        return result == Preparing || result == Running ? MissingResult : result;
+      }
+    }
+    return result;
   }
 
   void joinMaintenance() {
@@ -291,9 +336,25 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *jvm, void *reserved) {
   return JNI_VERSION_1_6;
 }
 
-extern "C" JNIEXPORT void JNICALL Java_com_osfans_trime_core_Rime_startupRime(
+// Version queries do not start the engine or create a session.
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_osfans_trime_core_Rime_getLibrimeVersion(JNIEnv *env, jclass) {
+  return env->NewStringUTF(rime_get_api()->get_version());
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_osfans_trime_core_Rime_getLuaVersion(JNIEnv *env, jclass) {
+  return env->NewStringUTF(LUA_VERSION_MAJOR "." LUA_VERSION_MINOR "." LUA_VERSION_RELEASE);
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_osfans_trime_core_Rime_getOpenCCVersion(JNIEnv *env, jclass) {
+  return env->NewStringUTF(TRIME_OPENCC_VERSION);
+}
+
+extern "C" JNIEXPORT jboolean JNICALL Java_com_osfans_trime_core_Rime_startupRimeForOperation(
     JNIEnv *env, jclass clazz, jstring shared_dir, jstring user_dir,
-    jstring version_name, jboolean full_check) {
+    jstring version_name, jboolean full_check, jlong id) {
   // for rime shared data dir
   setenv("RIME_SHARED_DATA_DIR", CString(env, shared_dir), 1);
   // for rime user data dir
@@ -311,19 +372,26 @@ extern "C" JNIEXPORT void JNICALL Java_com_osfans_trime_core_Rime_startupRime(
       type = 2;
     } else if (strcmp(message_type, "deploy") == 0) {
       type = 3;
+      if (strcmp(message_value, "start") == 0) operationResult = Running;
+      else if (strcmp(message_value, "success") == 0) operationResult = Success;
+      else if (strcmp(message_value, "failure") == 0) operationResult = Failure;
     }
     auto vararg = JRef<jobjectArray>(
-        env, env->NewObjectArray(1, GlobalRef->Object, nullptr));
+        env, env->NewObjectArray(type == 3 ? 2 : 1, GlobalRef->Object, nullptr));
     env->SetObjectArrayElement(vararg, 0, JString(env, message_value));
+    if (type == 3) {
+      env->SetObjectArrayElement(vararg, 1,
+                                JString(env, std::to_string(operationId.load())));
+    }
     env->CallStaticVoidMethod(GlobalRef->Rime, GlobalRef->HandleRimeMessage,
                               type, *vararg);
   };
 
-  Rime::Instance().startup(full_check, notificationHandler);
+  return Rime::Instance().startup(full_check, id, notificationHandler);
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_osfans_trime_core_Rime_exitRime(JNIEnv *env, jclass /* thiz */) {
+Java_com_osfans_trime_core_Rime_exitRimeForOperation(JNIEnv *env, jclass /* thiz */) {
   Rime::Instance().exit();
 }
 
@@ -345,9 +413,14 @@ Java_com_osfans_trime_core_Rime_deployRimeConfigFile(JNIEnv *env,
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_com_osfans_trime_core_Rime_syncRimeUserData(JNIEnv *env,
-                                                 jclass /* thiz */) {
-  return Rime::Instance().sync();
+Java_com_osfans_trime_core_Rime_syncRimeUserDataForOperation(JNIEnv *env,
+                                                 jclass /* thiz */, jlong id) {
+  return Rime::Instance().sync(id);
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_osfans_trime_core_Rime_getRimeMaintenanceState(JNIEnv *, jclass, jlong id) {
+  return Rime::Instance().maintenanceState(id);
 }
 
 extern "C" JNIEXPORT void JNICALL

@@ -264,7 +264,7 @@ public class CandidateAdapter extends RecyclerView.Adapter<CandidateAdapter.Cand
     public void onBindViewHolder(@NonNull CandidateAdapter.CandidateViewHolder holder, int position) {
         final CandidateItem data = mData.get(position);
         // 处理注释为空的情况，隐藏 View 节省空间
-        if (!hasComment(mData) || Config.is_hide_comment()) {
+        if (!hasComment(mData) || !Config.isStyleStateEnabled(mCommentStyle.getBoolean("show", true), Config.is_hide_comment())) {
             holder.tvComment.setVisibility(View.GONE);
         } else {
             holder.tvComment.setVisibility(View.VISIBLE);

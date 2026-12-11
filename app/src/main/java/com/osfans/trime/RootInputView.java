@@ -295,7 +295,8 @@ public class RootInputView extends FrameLayout {
         mInputViewRoot.setOrientation(LinearLayout.VERTICAL);
         mCenterLayout.addView(mInputViewRoot, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         mCandidateView = new CandidateView(context);
-        mInputView = new InputView(context);
+        Boolean normalAsciiMode = mInputView == null ? null : mInputView.getNormalAsciiMode();
+        mInputView = new InputView(context, mService.getInitialKeyboard(), normalAsciiMode);
         mInputViewRoot.addView(mCandidateView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ThemeManager.getCandidateHeight()));
         mInputViewRoot.addView(mInputView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ThemeManager.getKeyboardHeight()));
         Style color = ThemeManager.getStyle();
@@ -612,12 +613,11 @@ public class RootInputView extends FrameLayout {
                 }
             });
         }
-        if (Rime.getRimeOption("_hide_candidate"))
+        if (ThemeManager.isCandidateHidden())
             mCandidateView.setVisibility(GONE);
         else
             mCandidateView.setVisibility(VISIBLE);
-        Config.set_hide_comment(Rime.getRimeOption("_hide_comment"));
-        Config.set_hide_key_hint(Rime.getRimeOption("_hide_key_hint"));
+        refreshRuntimeOptions();
         if (candidatesOnly) setCandidatesOnly(true);
     }
 
@@ -1036,7 +1036,7 @@ public class RootInputView extends FrameLayout {
     }
 
     public void setKeyboard(String id) {
-        if (!isActive()) return;
+        if (!isActive() || id == null) return;
         mHandler.post(() -> {
             if (!isActive()) return;
             if("menu".equals(id)){showMenu(false);return;}
@@ -1078,11 +1078,10 @@ public class RootInputView extends FrameLayout {
     public void invalidateAllKeys() {
         if (!isActive()) return;
         refreshMenu();
-        Config.set_hide_comment(Rime.getRimeOption("_hide_comment"));
-        Config.set_hide_key_hint(Rime.getRimeOption("_hide_key_hint"));
+        refreshRuntimeOptions();
         if (mInputView != null) mInputView.invalidateAllKeys();
         if (mCandidateView != null) {
-            boolean _hide_candidate = Rime.getRimeOption("_hide_candidate");
+            boolean _hide_candidate = ThemeManager.isCandidateHidden();
             int visibility = _hide_candidate ? GONE : VISIBLE;
             int previous = mCandidatesOnly ? mSoftCandidateVisibility : mCandidateView.getVisibility();
             // 实体键盘模式下只记录软键盘的可见性，不能隐藏独立工具栏或候选栏。
@@ -1096,6 +1095,18 @@ public class RootInputView extends FrameLayout {
             mCandidateView.invalidateAllKeys();
             mRoot.requestApplyInsets();
         }
+        if (mExpandedCandidateView != null) mExpandedCandidateView.invalidateAllKeys();
+        if (mPreedit != null) {
+            mHandler.removeCallbacks(mComposingRunnable);
+            mHandler.post(mComposingRunnable);
+        }
+    }
+
+    private void refreshRuntimeOptions() {
+        Config.set_hide_comment(Rime.getRimeOption("_hide_comment"));
+        Config.set_hide_key_hint(Rime.getRimeOption("_hide_key_hint"));
+        Config.setFeedbackDisabled(Rime.getRimeOption("_disable_vibration"),
+                Rime.getRimeOption("_disable_sound"));
     }
 
     public static int getNavigationBarHeight(View view) {

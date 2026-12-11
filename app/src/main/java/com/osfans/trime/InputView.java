@@ -46,15 +46,33 @@ public class InputView extends FrameLayout implements ResourceFinder {
     private View mKeyboardView;
     private Globals globals;
     private View oldView;
+    private boolean mNormalAsciiMode;
+    private String mKeyboardContext;
+    private String mCurrentKeyboardVersion;
+    private boolean mInputFieldKeyboard;
+    private String mDefaultKeyboardId;
+    private final Map<String, String> mViewVersions = new HashMap<>();
 
     public InputView(@NonNull Context context) {
+        this(context, currentSchema(context));
+    }
+
+    public InputView(@NonNull Context context, String request) {
+        this(context, request, null);
+    }
+
+    public InputView(@NonNull Context context, String request, Boolean normalAsciiMode) {
         super(context);
         setClipChildren(false);
         setClipToPadding(false);
-        String id = Rime.getRimeStatus().getSchemaId();
-        if (TextUtils.isEmpty(id))
-            id = Function.getPref(context).getString("select_schema_id", "");
-        setKeyboard(id);
+        mNormalAsciiMode = normalAsciiMode == null ? Rime.getRimeOption("ascii_mode") : normalAsciiMode;
+        setKeyboard(request);
+    }
+
+    private static String currentSchema(Context context) {
+        String id = Rime.getCurrentRimeSchema();
+        return com.osfans.trime.theme.SchemaKeyboardConfig.validId(id) ? id
+                : Function.getPref(context).getString("select_schema_id", "");
     }
 
     @Override
@@ -67,53 +85,49 @@ public class InputView extends FrameLayout implements ResourceFinder {
     }
 
     private void setKeyboardView(KeyboardView keyboardView) {
-        if (keyboardView.equals(mKeyboardView))
-            return;
-        if (keyboardView.isLock()) {
+        if (mKeyboardView instanceof KeyboardView && !((KeyboardView) mKeyboardView).isAsciiModeLocked())
+            mNormalAsciiMode = Rime.getRimeOption("ascii_mode");
+        if (keyboardView.isLock() && !mInputFieldKeyboard) {
             mViewCache.put(".default", keyboardView);
+            for (Map.Entry<String, KeyboardView> entry : mViewCache.entrySet()) {
+                if (entry.getValue() == keyboardView && com.osfans.trime.theme.SchemaKeyboardConfig.validId(entry.getKey())) {
+                    mDefaultKeyboardId = entry.getKey(); break;
+                }
+            }
         }
-        oldView = mKeyboardView;
-        mKeyboardView = keyboardView;
-        ViewParent parent = keyboardView.getParent();
-        if (parent != null && parent instanceof ViewGroup) {
-            ((ViewGroup) parent).removeView(keyboardView);
-        }
+        keyboardView.setAsciiMode(mNormalAsciiMode);
         Rime.setRimeOption("ascii_mode", keyboardView.isAsciiMode());
         setShifted(false);
         ModifierState.setShifted(false);
         ModifierState.setShiftLock(false);
-        addView(keyboardView, 0, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        if (oldView != null) {
-            // 旧键盘淡出
-            oldView.animate()
-                    .alpha(0f)
-                    .setDuration(100)
-                    .withLayer() // 动画期间使用硬件层加速
-                    .withEndAction(() -> {
-                        removeView(oldView);
-                        oldView.setAlpha(1.0f); // 恢复状态以备下次复用
-                    })
-                    .start();
-        }
+        displayKeyboardView(keyboardView);
     }
 
     private void setKeyboardView(View keyboardView) {
+        if (keyboardView instanceof KeyboardView) { setKeyboardView((KeyboardView) keyboardView); return; }
+        displayKeyboardView(keyboardView);
+    }
+
+    private void displayKeyboardView(View keyboardView) {
+        if (keyboardView == mKeyboardView) return;
         oldView = mKeyboardView;
+        final View outgoing = oldView;
         mKeyboardView = keyboardView;
+        keyboardView.animate().cancel(); keyboardView.setAlpha(1f);
         ViewParent parent = keyboardView.getParent();
         if (parent != null && parent instanceof ViewGroup) {
             ((ViewGroup) parent).removeView(keyboardView);
         }
         addView(keyboardView, 0, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        if (oldView != null) {
+        if (outgoing != null) {
             // 旧键盘淡出
-            oldView.animate()
+            outgoing.animate()
                     .alpha(0f)
                     .setDuration(100)
                     .withLayer() // 动画期间使用硬件层加速
                     .withEndAction(() -> {
-                        removeView(oldView);
-                        oldView.setAlpha(1.0f); // 恢复状态以备下次复用
+                        if (outgoing != mKeyboardView) removeView(outgoing);
+                        outgoing.setAlpha(1.0f);
                     })
                     .start();
         }
@@ -126,15 +140,25 @@ public class InputView extends FrameLayout implements ResourceFinder {
     private final Map<String, SymbolsKeyboardView> mSymbolsViewCache = new HashMap<>();
 
     public void setKeyboard(String id) {
-        Log.w("TAG", "setKeyboard:s " + id);
+        if (id == null) return;
+        mInputFieldKeyboard = ".input.number".equals(id) || ".input.ascii".equals(id);
+        String context = Config.getTheme() + "\n" + Config.getKeyboardState() + "\n" + currentSchema(getContext());
+        if (!context.equals(mKeyboardContext)) {
+            mKeyboardContext = context; mCurrentSchemaId = null; mDefaultKeyboardId = null; oldView = null;
+            mViewCache.clear(); mSymbolsViewCache.clear(); mViewVersions.clear();
+        }
         if (".last".equals(id)) {
-            if (oldView != null)
+            if (oldView != null) {
                 setKeyboardView(oldView);
+                mCurrentSchemaId = null;
+            }
             return;
         }
-        if (id == null || id.equals(mCurrentSchemaId)) return;
-        mCurrentSchemaId = id;
         id = getKeyboardId(id);
+        String version = keyboardVersion(id);
+        if (id.equals(mCurrentSchemaId) && version.equals(mCurrentKeyboardVersion)) return;
+        mCurrentSchemaId = id; mCurrentKeyboardVersion = version;
+        if (!".default".equals(id) && !version.equals(mViewVersions.get(id))) { mViewCache.remove(id); mSymbolsViewCache.remove(id); }
         Log.w("TAG", "setKeyboard:e " + id);
         // 获取或创建 KeyboardView
         KeyboardView targetView = mViewCache.get(id);
@@ -145,8 +169,8 @@ public class InputView extends FrameLayout implements ResourceFinder {
             String path = id + ".lua";
             File base = new File(path);
             if (!base.isFile()) base = new File(findFile(path));
-            LuaValue func = globals.loadfilex(base.isFile() ? base.getAbsolutePath() : path);
             try {
+                LuaValue func = globals.loadfilex(base.isFile() ? base.getAbsolutePath() : path);
                 if (func.isfunction()) {
                     LuaValue ret = func.call();
                     try { LuaPatchManager.applyFile(globals, globals, base); }
@@ -175,63 +199,46 @@ public class InputView extends FrameLayout implements ResourceFinder {
                     symbolsView = new SymbolsKeyboardView(getContext(), globals);
                     mSymbolsViewCache.put(id, symbolsView);
                 }
-                TrimeService.getInstance().showCustomView(symbolsView);
+                mViewVersions.put(id, version);
+                if (TrimeService.getInstance() != null) TrimeService.getInstance().showCustomView(symbolsView);
                 mCurrentSchemaId = null;
                 return;
             } else {
-                func = globals.loadfilex("themes/default/keyboards/qwerty36.lua");
+                globals = JsePlatform.standardGlobals(); globals.finder = this;
+                LuaValue func = globals.loadfilex("themes/default/keyboards/qwerty36.lua");
                 if (func.isfunction())
                     func.call();
                 targetView = new RowKeyboardView(getContext(), globals);
             }
             mViewCache.put(id, targetView);
+            mViewVersions.put(id, version);
         }
         setKeyboardView(targetView);
     }
 
     private String getKeyboardId(String id) {
-        if (id.isEmpty()) {
-            String k = Config.getKeyboard(".default");
-            if (!TextUtils.isEmpty(k)) {
-                if (mViewCache.containsKey(id))
-                    return id;
-                if (new File(findFile(id + ".lua")).exists())
-                    return id;
+        String schemaId = currentSchema(getContext());
+        boolean fieldKeyboard = ".input.number".equals(id) || ".input.ascii".equals(id);
+        if (fieldKeyboard) id = id.substring(7);
+        if (!fieldKeyboard && (id.isEmpty() || ".default".equals(id) || id.equals(schemaId))) {
+            if (".default".equals(id) && mDefaultKeyboardId != null && Config.getKeyboard(schemaId).isEmpty()) {
+                try {
+                    if (com.osfans.trime.theme.SchemaKeyboardConfig.read(new File(Config.getThemeDir(Config.getTheme())))
+                            .resolve(schemaId, Config.getKeyboardState()) == null) return mDefaultKeyboardId;
+                } catch (java.io.IOException ignored) {}
             }
-            id = Rime.getRimeStatus().getSchemaId();
-            if (TextUtils.isEmpty(id))
-                id = Function.getPref(getContext()).getString("select_schema_id", "");
+            return ThemeManager.getKeyboard(schemaId);
         }
-        Log.w("TAG", "setKeyboard:2 " + id);
-        if (mViewCache.containsKey(id))
-            return id;
-        if (new File(findFile(id + ".lua")).exists())
-            return id;
+        if (!com.osfans.trime.theme.SchemaKeyboardConfig.validId(id)) return ThemeManager.getKeyboard(schemaId);
+        if (new File(findFile(id + ".lua")).isFile()) return id;
+        try (InputStream ignored = getContext().getAssets().open("themes/default/keyboards/" + id + ".lua")) { return id; }
+        catch (java.io.IOException ignored) { return ThemeManager.getKeyboard(schemaId); }
+    }
 
-        id = ThemeManager.getKeyboard(id);
-        Log.w("TAG", "setKeyboard:4 " + id);
-        if (mViewCache.containsKey(id))
-            return id;
-        if (new File(findFile(id + ".lua")).exists())
-            return id;
-
-        id = Rime.getRimeStatus().getSchemaId();
-        if (TextUtils.isEmpty(id))
-            id = Function.getPref(getContext()).getString("select_schema_id", "");
-        Log.w("TAG", "setKeyboard:5 " + id);
-        if (mViewCache.containsKey(id))
-            return id;
-        if (new File(findFile(id + ".lua")).exists())
-            return id;
-
-        id = ThemeManager.getKeyboard(id);
-        Log.w("TAG", "setKeyboard:6 " + id);
-        if (mViewCache.containsKey(id))
-            return id;
-        if (new File(findFile(id + ".lua")).exists())
-            return id;
-
-        return "qwerty36";
+    private String keyboardVersion(String id) {
+        if (".default".equals(id)) return ".default";
+        File file = new File(findFile(id + ".lua")), patch = LuaPatchManager.file(file);
+        return file.isFile() + ":" + file.lastModified() + ":" + file.length() + ":" + patch.lastModified() + ":" + patch.length();
     }
 
     @Override
@@ -305,8 +312,15 @@ public class InputView extends FrameLayout implements ResourceFinder {
     }
 
     public void setAsciiMode(boolean asciiMode) {
-        if (mKeyboardView instanceof KeyboardView)
+        if (mKeyboardView instanceof KeyboardView) {
+            if (!((KeyboardView) mKeyboardView).isAsciiModeLocked()) mNormalAsciiMode = asciiMode;
             ((KeyboardView) mKeyboardView).setAsciiMode(asciiMode);
+        }
+    }
+
+    public boolean getNormalAsciiMode() {
+        return mKeyboardView instanceof KeyboardView && !((KeyboardView) mKeyboardView).isAsciiModeLocked()
+                ? Rime.getRimeOption("ascii_mode") : mNormalAsciiMode;
     }
 
     public View getKeyboardView() {

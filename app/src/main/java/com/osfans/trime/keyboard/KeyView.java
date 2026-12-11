@@ -84,7 +84,6 @@ public class KeyView extends FrameLayout implements View.OnClickListener {
     //private TextView mHintLeft;
     //private TextView mHintRight;
     private TextView[] mHints = new TextView[8];
-    private boolean _hide_key_hint;
     private final float mMinPx = ThemeManager.dp2px(12);
     // --- 新增遮罩相关变量 ---
     private View mMaskView;
@@ -137,6 +136,12 @@ public class KeyView extends FrameLayout implements View.OnClickListener {
     }
 
     // --- 4. 生命周期与重写方法 (Overrides) ---
+
+    @Override
+    public void playSoundEffect(int soundConstant) {
+        // View.performClick() also requests a system click, independently of style feedback.
+        if (!Config.isSoundDisabled()) super.playSoundEffect(soundConstant);
+    }
 
     @Override
     public void onClick(View v) {
@@ -455,6 +460,7 @@ public class KeyView extends FrameLayout implements View.OnClickListener {
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
+        invalidateKey();
         // 确保 View 重新进入窗口时状态正确
         if (keyRoot != null) {
             keyRoot.setScaleX(1.0f);
@@ -618,12 +624,13 @@ public class KeyView extends FrameLayout implements View.OnClickListener {
 
     public void setLongClickText(String text) {
         if (mLongClick == null) {
+            if (TextUtils.isEmpty(text)) return;
             // 初始化 LongClick TextView
-            if (!mKeyStyle.hasKey("long_click"))
+            if (!Config.isForceRimeStateManagement() && !mKeyStyle.hasKey("long_click"))
                 return;
             KeyStyle mLongClickStyle = mKeyStyle.getLongClickKeyStyle();
             mHintStyles[HINT_LONG] = mLongClickStyle;
-            if (!mLongClickStyle.isShow())
+            if (!Config.isForceRimeStateManagement() && !mLongClickStyle.isShow())
                 return;
             mLongClick = new TightTextView(getContext());
             mLongClick.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -632,7 +639,6 @@ public class KeyView extends FrameLayout implements View.OnClickListener {
 
             mLongClick.setIncludeFontPadding(true);
             mLongClick.setSingleLine(true);
-            mLongClick.setVisibility(View.VISIBLE);
             mLongClick.setTextSize(TypedValue.COMPLEX_UNIT_DIP, mLongClickStyle.getTextSize(8));
             //if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             //    mLongClick.setLineHeight((int) mLongClickStyle.getTextSize(12));
@@ -651,28 +657,26 @@ public class KeyView extends FrameLayout implements View.OnClickListener {
             //mLongClick.setFirstBaselineToTopHeight(actualHeight);
         }
 
-        mLongClick.setVisibility(text != null ? VISIBLE : GONE);
         mLongClick.setText(mKeyStyle.getLongClickKeyStyle().getSpan(text));
+        updateHintVisibility();
         //mLongClick.postInvalidate();
     }
 
     public void setHintText(String text) {
         if (mHint == null) {
+            if (TextUtils.isEmpty(text)) return;
             // 初始化 Hint TextView
-            if (!mKeyStyle.hasKey("hint"))
+            if (!Config.isForceRimeStateManagement() && !mKeyStyle.hasKey("hint"))
                 return;
             KeyStyle mHintStyle = mKeyStyle.getHintKeyStyle();
             mHintStyles[HINT] = mHintStyle;
-            if (!mHintStyle.isShow())
-                return;
-            if (!mHintStyle.isShow())
+            if (!Config.isForceRimeStateManagement() && !mHintStyle.isShow())
                 return;
             mHint = new TightTextView(getContext());
             mHint.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
             mHints[HINT] = mHint;
             mHint.setIncludeFontPadding(true);
             mHint.setSingleLine(true);
-            mHint.setVisibility(View.VISIBLE);
             mHint.setTextSize(TypedValue.COMPLEX_UNIT_DIP, mHintStyle.getTextSize(8));
             mHint.setTextColor(mHintStyle.getTextColor());
             mHint.setTypeface(mHintStyle.getFont());
@@ -682,8 +686,8 @@ public class KeyView extends FrameLayout implements View.OnClickListener {
             mHint.setGravity(mHintStyle.getGravity(Gravity.BOTTOM | Gravity.CENTER));
         }
 
-        mHint.setVisibility(text != null ? VISIBLE : GONE);
         mHint.setText(mKeyStyle.getHintKeyStyle().getSpan(text));
+        updateHintVisibility();
         //mHint.postInvalidate();
     }
 
@@ -717,20 +721,31 @@ public class KeyView extends FrameLayout implements View.OnClickListener {
                 setSelected(ModifierState.isShifted());
             }
         }
-        if (Config.is_hide_key_hint() == _hide_key_hint)
-            return;
-        _hide_key_hint = Config.is_hide_key_hint();
-        if (Config.is_hide_key_hint()) {
-            for (TextView hint : mHints) {
-                if (hint != null)
-                    hint.setVisibility(GONE);
+        updateHintVisibility();
+    }
+
+    private void updateHintVisibility() {
+        for (int i = 0; i < mHints.length; i++) {
+            TextView hint = mHints[i];
+            if (hint == null) continue;
+            boolean configured;
+            if (i == HINT_LONG) configured = mKeyStyle.hasKey("long_click");
+            else {
+                KeyStyle hintStyle = mKeyStyle.getHintKeyStyle();
+                String direction = i == SWIPE_UP ? "up" : i == SWIPE_DOWN ? "down"
+                        : i == SWIPE_LEFT ? "left" : i == SWIPE_RIGHT ? "right" : null;
+                configured = mKeyStyle.hasKey("hint") && (direction == null || hintStyle.hasKey(direction));
             }
-        } else {
-            for (TextView hint : mHints) {
-                if (hint != null)
-                    hint.setVisibility(VISIBLE);
-            }
+            boolean show = Config.isStyleStateEnabled(configured && mHintStyles[i].isShow(), Config.is_hide_key_hint());
+            updateHintVisibility(hint, show);
         }
+    }
+
+    private void updateHintVisibility(TextView hint, boolean show) {
+        if (hint == null) return;
+        // Updating text can happen again without the option changing (e.g. reopening a cached keyboard).
+        int visibility = !show || TextUtils.isEmpty(hint.getText()) ? GONE : VISIBLE;
+        if (hint.getVisibility() != visibility) hint.setVisibility(visibility);
     }
 
     public boolean isComposingKey() {
@@ -923,76 +938,38 @@ public class KeyView extends FrameLayout implements View.OnClickListener {
         if (!TextUtils.isEmpty(click)) setClickText(click);
 
         String longClick = mKey.getLongClickLabel();
-        if (!TextUtils.isEmpty(longClick)) setLongClickText(longClick);
+        setLongClickText(longClick);
 
         String hint = mKey.getHint();
-        if (!TextUtils.isEmpty(hint)) setHintText(hint);
+        setHintText(hint);
         setContentDescription(mKey.getDescription());
-        KeyStyle mHintKeyStyle = mKeyStyle.getHintKeyStyle();
+        updateSwipeHint(SWIPE_UP, "up", Gravity.TOP);
+        updateSwipeHint(SWIPE_DOWN, "down", Gravity.BOTTOM);
+        updateSwipeHint(SWIPE_LEFT, "left", Gravity.LEFT);
+        updateSwipeHint(SWIPE_RIGHT, "right", Gravity.RIGHT);
+        updateHintVisibility();
+    }
 
-        String ev = mKey.getHint(SWIPE_UP);
-        if (ev != null) {
-            if (mHintKeyStyle.hasKey("up")) {
-                KeyStyle ht = mHintKeyStyle.getKeyStyle("up", mHintKeyStyle);
-                mHintStyles[SWIPE_UP] = ht;
-                if (mHints[SWIPE_UP] != null)
-                    mHints[SWIPE_UP].setText(ht.getSpan(ev));
-                else
-                    mHints[SWIPE_UP] = addHint(ev, Gravity.TOP, ht);
-            } else {
-                mHintStyles[SWIPE_UP] = mHintKeyStyle;
-            }
-        }
-        ev = mKey.getHint(SWIPE_DOWN);
-        if (ev != null) {
-            if (mHintKeyStyle.hasKey("down")) {
-                KeyStyle ht = mHintKeyStyle.getKeyStyle("down", mHintKeyStyle);
-                mHintStyles[SWIPE_DOWN] = ht;
-                if (mHints[SWIPE_DOWN] != null)
-                    mHints[SWIPE_DOWN].setText(ht.getSpan(ev));
-                else
-                    mHints[SWIPE_DOWN] = addHint(ev, Gravity.BOTTOM, ht);
-            } else {
-                mHintStyles[SWIPE_DOWN] = mHintKeyStyle;
-            }
-        }
-        ev = mKey.getHint(SWIPE_LEFT);
-        if (ev != null) {
-            if (mHintKeyStyle.hasKey("left")) {
-                KeyStyle ht = mHintKeyStyle.getKeyStyle("left", mHintKeyStyle);
-                mHintStyles[SWIPE_LEFT] = ht;
-                if (mHints[SWIPE_LEFT] != null)
-                    mHints[SWIPE_LEFT].setText(ht.getSpan(ev));
-                else
-                    mHints[SWIPE_LEFT] = addHint(ev, Gravity.LEFT, ht);
-            } else {
-                mHintStyles[SWIPE_LEFT] = mHintKeyStyle;
-            }
-        }
-        ev = mKey.getHint(SWIPE_RIGHT);
-        if (ev != null) {
-            if (mHintKeyStyle.hasKey("right")) {
-                KeyStyle ht = mHintKeyStyle.getKeyStyle("right", mHintKeyStyle);
-                mHintStyles[SWIPE_RIGHT] = ht;
-                if (mHints[SWIPE_RIGHT] != null)
-                    mHints[SWIPE_RIGHT].setText(ht.getSpan(ev));
-                else
-                    mHints[SWIPE_RIGHT] = addHint(ev, Gravity.RIGHT, ht);
-            } else {
-                mHintStyles[SWIPE_RIGHT] = mHintKeyStyle;
-            }
+    private void updateSwipeHint(int direction, String name, int gravity) {
+        KeyStyle hintStyle = mKeyStyle.getHintKeyStyle();
+        KeyStyle style = hintStyle.getKeyStyle(name, hintStyle);
+        mHintStyles[direction] = style;
+        String label = mKey.getHint(direction);
+        if (mHints[direction] != null) mHints[direction].setText(style.getSpan(label));
+        else if (!TextUtils.isEmpty(label) && (Config.isForceRimeStateManagement() || hintStyle.hasKey(name))) {
+            mHints[direction] = addHint(label, gravity, style);
         }
     }
 
     private TextView addHint(String label, int g, KeyStyle mHintStyle) {
-        if (!mHintStyle.isShow())
+        if (!Config.isForceRimeStateManagement() && !mHintStyle.isShow())
             return null;
         TextView hint = (g == Gravity.TOP || g == Gravity.BOTTOM) ? new TightTextView(getContext()) : new TextView(getContext());
         hint.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         hint.setIncludeFontPadding(true);
         hint.setText(mHintStyle.getSpan(label));
         hint.setSingleLine(true);
-        hint.setVisibility(View.VISIBLE);
+        updateHintVisibility(hint, Config.isStyleStateEnabled(mHintStyle.isShow(), Config.is_hide_key_hint()));
         hint.setTextSize(TypedValue.COMPLEX_UNIT_DIP, mHintStyle.getTextSize(8));
         hint.setTextColor(mHintStyle.getTextColor());
         hint.setTypeface(mHintStyle.getFont());

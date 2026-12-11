@@ -95,6 +95,7 @@ public class TrimeService extends InputMethodService {
     // 成员变量 - 逻辑处理与状态
     private Rime mRime;
     private final Handler mHandler = new Handler();
+    private final java.util.concurrent.ExecutorService mKeyboardSettings = java.util.concurrent.Executors.newSingleThreadExecutor();
     private final Rime.Consumer<RimeMessage<?>> mMessageHandler = this::handleRimeMessage;
     private AlertDialog mOptionsDialog;
     private CharSequence lastCommittedText;
@@ -238,6 +239,7 @@ public class TrimeService extends InputMethodService {
         Rime.unregisterRimeMessageHandler(mMessageHandler);
         if (mRootInputView != null) mRootInputView.dispose();
         mHandler.removeCallbacksAndMessages(null);
+        mKeyboardSettings.shutdownNow();
         unregisterClipEvents();
         if (sInstance == this) sInstance = null;
         try {
@@ -824,7 +826,8 @@ public class TrimeService extends InputMethodService {
         //mKeyboardSwitch.init(getMaxWidth()); //橫豎屏切換時重置鍵盤
         //if (BuildConfig.DEBUG)
         android.util.Log.w(TAG, "onStartInput: " + keyboard);
-        if (!TextUtils.isEmpty(keyboard)/* && !keyboard.equals(mLastInputClass)*/)
+        keyboard = getInitialKeyboard();
+        if (!TextUtils.isEmpty(keyboard))
             setKeyboard(keyboard);
         else
             updateRimeOption();
@@ -946,8 +949,7 @@ public class TrimeService extends InputMethodService {
                             break;
                         case "keyboard":
                             if (!TextUtils.isEmpty(event.getSelect())) {
-                                Config.setKeyboard(event.getSelect());
-                                setTheme(Config.getTheme());
+                                saveDefaultKeyboard(event.getSelect());
                             } else {
                                 showKeyboardDialog();
                             }
@@ -1253,7 +1255,7 @@ public class TrimeService extends InputMethodService {
                 if (!isActive() || !mRime.isReady()) return;
                 mRootInputView.refreshMenu();
                 if ("ascii_mode".equals(data.getOption())) {
-                    mRootInputView.setAsciiMode(data.isValue());
+                    mRootInputView.setAsciiMode(Rime.getRimeOption("ascii_mode"));
                     updateRimeOption();
                 } else if ("small_mode".equals(data.getOption())) {
                     mRootInputView.setSmallMode(data.isValue());
@@ -1530,6 +1532,30 @@ public class TrimeService extends InputMethodService {
         mRootInputView.setKeyboard(id);
     }
 
+    public String getInitialKeyboard() {
+        String schema = Rime.getCurrentRimeSchema();
+        if (!com.osfans.trime.theme.SchemaKeyboardConfig.validId(schema))
+            schema = Function.loadString(this, "select_schema_id", "");
+        return com.osfans.trime.keyboard.InputKeyboardPolicy.request(getCurrentInputEditorInfo(), schema);
+    }
+
+    private void saveDefaultKeyboard(String keyboard) {
+        final String schema = Rime.getCurrentRimeSchema(), theme = Config.getTheme();
+        final KeyboardState state = Config.getKeyboardState();
+        mKeyboardSettings.execute(() -> {
+            try {
+                File directory = new File(Config.getThemeDir(theme));
+                if (!com.osfans.trime.theme.SchemaKeyboardConfig.validId(schema)
+                        || !com.osfans.trime.theme.KeyboardCatalog.isLockable(directory, keyboard))
+                    throw new java.io.IOException("该键盘不能设为本主题的默认键盘");
+                com.osfans.trime.theme.SchemaKeyboardConfig.Document document = com.osfans.trime.theme.SchemaKeyboardConfig.read(directory);
+                com.osfans.trime.theme.SchemaKeyboardConfig.writeMappings(directory, document, document.with(schema, state, keyboard));
+                Config.clearKeyboard(theme, schema, state);
+                mHandler.post(() -> { if (isActive() && theme.equals(Config.getTheme())) reloadTheme(true); });
+            } catch (Exception e) { mHandler.post(() -> { if (isActive()) sendMsg("默认键盘保存失败：" + e.getMessage()); }); }
+        });
+    }
+
     public void setKeyboard(View id) {
         mRootInputView.showCustomView(id);
     }
@@ -1583,6 +1609,10 @@ public class TrimeService extends InputMethodService {
         // 3. 延迟一小段时间执行（节流）
         // 10ms-16ms 是一个合理的区间，可以合并极短时间内的多次请求
         mHandler.postDelayed(mRimeOptionRunnable, 10);
+    }
+
+    void refreshRimeStateManagement() {
+        updateRimeOption();
     }
 
     // 9. 按键与编辑操作辅助 (Key & Edit Helpers)

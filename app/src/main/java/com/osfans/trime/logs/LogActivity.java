@@ -226,7 +226,8 @@ public final class LogActivity extends Activity {
                     main.post(() -> {
                         if (!current(requested)) return;
                         logDirectory = directory; files.clear(); files.addAll(result); loading = false;
-                        info.setText("崩溃及保存的文本日志 · 最近 100 个文件\n" + directory.getAbsolutePath()); filter();
+                        info.setText("崩溃、部署与同步日志 · 合计最多保留 " + SavedLogStore.MAX_FILES
+                                + " 个文件，自动清理旧日志\n" + directory.getAbsolutePath()); filter();
                     });
                 }
             } catch (Exception e) { failed(requested, e); }

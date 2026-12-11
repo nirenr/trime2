@@ -44,6 +44,11 @@ public class ExpandedCandidateView extends LinearLayout {
     private FlexboxCandidateAdapter mAdapter;
     private KeyView mChar;
 
+    public void invalidateAllKeys() {
+        if (mListView.isComputingLayout()) mListView.post(mAdapter::notifyDataSetChanged);
+        else mAdapter.notifyDataSetChanged();
+    }
+
     public ExpandedCandidateView(@NonNull Context context) {
         super(context);
         Style candidateStyle = ThemeManager.getStyle().getStyle("candidate");

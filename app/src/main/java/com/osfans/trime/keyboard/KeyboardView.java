@@ -65,6 +65,8 @@ public class KeyboardView extends FrameLayout {
         return mAsciiMode || mAsciiModeLock;
     }
 
+    public boolean isAsciiModeLocked() { return mAsciiModeLock; }
+
     public void setAsciiMode(boolean b) {
         mAsciiMode = b;
     }

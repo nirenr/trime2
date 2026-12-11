@@ -23,6 +23,7 @@ import android.provider.Settings;
 import android.text.InputType;
 import android.text.TextUtils;
 import android.view.Gravity;
+import android.view.Menu;
 import android.view.View;
 import android.view.Window;
 import android.view.inputmethod.InputMethodInfo;
@@ -54,6 +55,7 @@ import com.osfans.trime.editor.EditorActivity;
 import com.osfans.trime.editor.SchemaDocument;
 import com.osfans.trime.logs.LogActivity;
 import com.osfans.trime.share.ResourceShareActivity;
+import com.osfans.trime.theme.ThemeManager;
 import com.osfans.trime.ui.EdgeToEdge;
 import com.osfans.trime.ui.HomeAppearance;
 import com.osfans.trime.ui.HomeCardView;
@@ -79,6 +81,8 @@ public class PrefLauncher extends Activity {
     private static final int MENU_CHECK_UPDATE = 6;
     private static final int MENU_SYNC_USER_DATA = 7;
     private static final int MENU_LOGS = 8;
+    private static final int MENU_FORCE_RIME_STATE = 9;
+    private static final int MENU_RESET_KEYBOARD_SIZE = 10;
 
     private static IBinder mToken;
     private static final String RELEASES = ReleaseChecker.RELEASES;
@@ -500,7 +504,6 @@ public class PrefLauncher extends Activity {
         // A missing override is resolved from this theme's Lua default on the name worker.
         String styleId = Config.getStyle(themeId, appearanceState, null);
         schemaGroupCard.setValue(Config.getGroup());
-        // 不调用无参数 Config.getKeyboard()，它会写入默认键盘配置。
         TrimeService service = TrimeService.getInstance();
         Rime rime = service == null ? null : service.getRime();
         boolean rimeReady = rime != null && rime.isReady();
@@ -523,8 +526,9 @@ public class PrefLauncher extends Activity {
             cancelOfflineSchema();
             schemaCard.setValue(TextUtils.isEmpty(schemaName) || schemaName.trim().isEmpty() ? schemaId : schemaName);
         }
-        String keyboardId = Config.getKeyboard(TextUtils.isEmpty(schemaId) ? ".default" : schemaId, appearanceState);
-        refreshConfigNames(appearanceState, themeId, styleId, keyboardId);
+        if ((!rimeReady || TextUtils.isEmpty(schemaId)) && offlineSchemaLoaded && offlineSchema != null)
+            schemaId = offlineSchema.getId();
+        refreshConfigNames(appearanceState, themeId, styleId, schemaId);
     }
 
     private void refreshImeStatus() {
@@ -572,11 +576,12 @@ public class PrefLauncher extends Activity {
         return globals;
     }
 
-    private void refreshConfigNames(KeyboardState state, String themeId, String styleId, String keyboardId) {
+    private void refreshConfigNames(KeyboardState state, String themeId, String styleId, String schemaId) {
         if (destroyed) {
             return;
         }
-        String selection = state.name() + "\n" + themeId + "\n" + styleId + "\n" + keyboardId;
+        final String group = Config.getGroup();
+        String selection = state.name() + "\n" + themeId + "\n" + styleId + "\n" + schemaId + "\n" + group;
         boolean same = selection.equals(configNameSelection);
         if (!same) {
             cancelConfigNames();
@@ -586,7 +591,7 @@ public class PrefLauncher extends Activity {
         // 缓存未命中时先显示配置 ID，异步加载后再替换为实际名称。
         applyConfigNames(displayedNames == null
                 ? new HomeConfigNames.Names(themeId, TextUtils.isEmpty(styleId) ? "主题默认" : styleId,
-                        TextUtils.isEmpty(keyboardId) ? "自动匹配" : keyboardId)
+                        "正在读取键盘…")
                 : displayedNames);
         if (configNamesLoading) {
             return;
@@ -596,9 +601,13 @@ public class PrefLauncher extends Activity {
         configNameTask = configNameWorker.submit(() -> {
             HomeConfigNames.Names result;
             try {
-                result = configNames.read(new File(Config.getThemeDir(themeId)), themeId, styleId, keyboardId);
+                File user = new File(Config.getDataDir(), "schemas/" + group);
+                String alphabet = group.equals(Config.getGroup()) ? ThemeManager.getKeyboardAlphabet(schemaId)
+                        : com.osfans.trime.theme.KeyboardResolver.alphabet(schemaId, user, DataManager.getSharedDataDir(), false);
+                result = configNames.readForSchema(new File(Config.getThemeDir(themeId)), themeId, styleId, schemaId, state,
+                        Config.getKeyboardPreference(themeId, schemaId, state), alphabet);
             } catch (Exception e) {
-                result = new HomeConfigNames.Names(themeId, TextUtils.isEmpty(styleId) ? "主题默认" : styleId, TextUtils.isEmpty(keyboardId) ? "自动匹配" : keyboardId);
+                result = new HomeConfigNames.Names(themeId, TextUtils.isEmpty(styleId) ? "主题默认" : styleId, "键盘读取失败");
             }
             final HomeConfigNames.Names names = result;
             runOnUiThread(() -> {
@@ -810,21 +819,30 @@ public class PrefLauncher extends Activity {
 
     private void showMoreMenu(View anchor) {
         PopupMenu menu = new PopupMenu(this, anchor);
-        menu.getMenu().add(0, MENU_TOOLS, 0, "工具管理");
-        menu.getMenu().add(0, MENU_SYNC_USER_DATA, 1, "同步用户词库");
-        menu.getMenu().add(0, MENU_LOGS, 2, "查看日志");
-        menu.getMenu().add(0, MENU_CHECK_UPDATE, 3, "检查更新");
-        menu.getMenu().add(0, MENU_RELEASES, 4, "下载更多版本");
-        menu.getMenu().add(0, MENU_VERSION, 5, "版本信息");
-        if (Build.VERSION.SDK_INT >= 31) {
-            menu.getMenu().add(0, MENU_DYNAMIC_COLOR, 6, "跟随系统动态配色")
-                    .setCheckable(true)
-                    .setChecked(isDynamicColorEnabled());
-        }
-        menu.getMenu().add(0, MENU_HARDWARE_KEYBOARD, 7, "连接实体键盘时显示虚拟键盘")
+        Menu items = menu.getMenu();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) items.setGroupDividerEnabled(true);
+        // 工具与维护。
+        items.add(0, MENU_TOOLS, 0, "工具管理");
+        items.add(0, MENU_SYNC_USER_DATA, 1, "同步用户词库");
+        items.add(0, MENU_LOGS, 2, "查看日志");
+        // 键盘与外观。
+        items.add(1, MENU_RESET_KEYBOARD_SIZE, 3, "重置键盘大小");
+        items.add(1, MENU_FORCE_RIME_STATE, 4, "使用 Rime 状态管理")
+                .setCheckable(true)
+                .setChecked(Config.isForceRimeStateManagement());
+        items.add(1, MENU_HARDWARE_KEYBOARD, 5, "连接实体键盘时显示虚拟键盘")
                 .setCheckable(true)
                 .setChecked(Function.loadBoolean(
                         this, TrimeService.PREF_HARDWARE_SOFT_KEYBOARD, false));
+        if (Build.VERSION.SDK_INT >= 31) {
+            items.add(1, MENU_DYNAMIC_COLOR, 6, "跟随系统动态配色")
+                    .setCheckable(true)
+                    .setChecked(isDynamicColorEnabled());
+        }
+        // 更新与版本。
+        items.add(2, MENU_CHECK_UPDATE, 7, "检查更新");
+        items.add(2, MENU_RELEASES, 8, "下载更多版本");
+        items.add(2, MENU_VERSION, 9, "版本信息");
         menu.setOnMenuItemClickListener(item -> {
             switch (item.getItemId()) {
                 case MENU_TOOLS:
@@ -837,6 +855,13 @@ public class PrefLauncher extends Activity {
 
                 case MENU_LOGS:
                     startActivity(new Intent(this, LogActivity.class));
+                    return true;
+
+                case MENU_RESET_KEYBOARD_SIZE:
+                    Config.resetKeyboardSize();
+                    TrimeService keyboardService = TrimeService.getInstance();
+                    if (keyboardService != null) keyboardService.reloadTheme();
+                    Toast.makeText(this, "已重置所有模式的键盘大小和悬浮位置", Toast.LENGTH_SHORT).show();
                     return true;
 
                 case MENU_RELEASES:
@@ -863,6 +888,13 @@ public class PrefLauncher extends Activity {
                     if (service != null) {
                         service.refreshHardwareKeyboardMode();
                     }
+                    return true;
+
+                case MENU_FORCE_RIME_STATE:
+                    Config.setForceRimeStateManagement(!Config.isForceRimeStateManagement());
+                    item.setChecked(Config.isForceRimeStateManagement());
+                    TrimeService activeService = TrimeService.getInstance();
+                    if (activeService != null) activeService.refreshRimeStateManagement();
                     return true;
 
                 default:
@@ -894,7 +926,12 @@ public class PrefLauncher extends Activity {
         }
         new AlertDialog.Builder(this)
                 .setTitle(R.string.app_name_release)
-                .setMessage("版本：" + version + "\n\n" + RELEASES)
+                .setMessage("版本：" + version
+                        + "\n\nRime：" + Rime.getLibrimeVersion()
+                        + "\nLua（Rime）：" + Rime.getLuaVersion()
+                        + "\nLua（应用脚本）：" + org.luaj.Lua._VERSION
+                        + "\nOpenCC：" + Rime.getOpenCCVersion()
+                        + "\n\n" + RELEASES)
                 .setPositiveButton(android.R.string.ok, null)
                 .show();
     }

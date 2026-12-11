@@ -73,6 +73,11 @@ final class MenuButtonConfig {
         all.add(choice("phrase","常用语","常用语","Eisu_toggle",null,"phrase",null));
         all.add(choice("small","单手","单手","Mode_switch",null,null,"small_mode"));
         all.add(choice("float","悬浮","悬浮","Mode_switch",null,null,"float_mode"));
+        all.add(stateChoice("candidate","候选开关","_hide_candidate","有候选","无候选"));
+        all.add(stateChoice("comment","注释开关","_hide_comment","有注释","无注释"));
+        all.add(stateChoice("hint","助记开关","_hide_key_hint","有助记","无助记"));
+        all.add(stateChoice("vibration","震动开关","_disable_vibration","有震动","无震动"));
+        all.add(stateChoice("sound","音效开关","_disable_sound","有音效","无音效"));
         all.add(choice("symbols","符号","符号","Eisu_toggle",null,"symbols",null));
         all.add(choice("scripts","脚本","脚本","SETTINGS","scripts",null,null));
         all.add(choice("tools","工具","工具","SETTINGS","tools",null,null));
@@ -88,6 +93,11 @@ final class MenuButtonConfig {
         LuaTable value=new LuaTable();value.set("label",label);value.set("send",send);
         if(option!=null)value.set("option",option);if(select!=null)value.set("select",select);if(toggle!=null)value.set("toggle",toggle);
         return new Choice(id,label,icon,value);
+    }
+    private static Choice stateChoice(String id,String label,String toggle,String on,String off){
+        Choice choice=choice(id,label,on,"Mode_switch",null,null,toggle);
+        LuaTable states=new LuaTable();states.set(1,on);states.set(2,off);choice.event.set("states",states);
+        return choice;
     }
     static Choice choice(String id){for(Choice c:CATALOG)if(c.id.equals(id))return c;throw new IllegalArgumentException("未知菜单功能");}
     private static LuaValue event(LuaValue entry,LuaValue presets){

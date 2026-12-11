@@ -27,7 +27,28 @@ import java.io.IOException;
 public class Config {
 
     private static String mGroup = null;
-    private static String mKeyboard;
+    public static final String PREF_FORCE_RIME_STATE = "force_rime_state_management";
+    private static volatile Boolean forceRimeState;
+
+    public static boolean isForceRimeStateManagement() {
+        if (forceRimeState == null) {
+            synchronized (Config.class) {
+                if (forceRimeState == null) forceRimeState = Function.loadBoolean(
+                        LuaApplication.getInstance(), PREF_FORCE_RIME_STATE, false);
+            }
+        }
+        return forceRimeState;
+    }
+
+    public static void setForceRimeStateManagement(boolean enabled) {
+        forceRimeState = enabled;
+        Function.saveBoolean(LuaApplication.getInstance(), PREF_FORCE_RIME_STATE, enabled);
+    }
+
+    /** Runtime options always disable a feature; forced mode also overrides the style's off state. */
+    public static boolean isStyleStateEnabled(boolean enabledByStyle, boolean disabledByRime) {
+        return !disabledByRime && (isForceRimeStateManagement() || enabledByStyle);
+    }
 
 
     public static boolean isSpeakKeyLabel() {
@@ -319,10 +340,7 @@ public class Config {
     }
 
     public static String getKeyboard() {
-        mKeyboard = getKeyboard(Rime.getCurrentRimeSchema());
-        Log.w("config", "getKeyboard: " + Rime.getCurrentRimeSchema() + ";" + mKeyboard);
-        setKeyboard(".default", mKeyboard);
-        return mKeyboard;
+        return getKeyboard(Rime.getCurrentRimeSchema());
     }
 
     public static String getKeyboard(String id) {
@@ -330,7 +348,23 @@ public class Config {
     }
 
     public static String getKeyboard(String id, KeyboardState state) {
-        return getStateString(getTheme(state) + "_" + id + "_keyboard", state, "");
+        return getKeyboard(getTheme(state), id, state);
+    }
+
+    public static String getKeyboard(String theme, String id, KeyboardState state) {
+        try {
+            String assigned = com.osfans.trime.theme.SchemaKeyboardConfig.resolve(
+                    new File(getThemeDir(theme)), id, state);
+            if (assigned != null) return assigned;
+        } catch (IOException e) {
+            Log.w("Config", "Unable to read theme schema keyboards", e);
+        }
+        String preferred = getKeyboardPreference(theme, id, state);
+        return preferred.isEmpty() || com.osfans.trime.theme.KeyboardCatalog.isLockable(new File(getThemeDir(theme)), preferred) ? preferred : "";
+    }
+
+    public static String getKeyboardPreference(String theme, String id, KeyboardState state) {
+        return getStateString(theme + "_" + id + "_keyboard", state, "");
     }
 
     public static void setKeyboard(String s) {
@@ -354,7 +388,11 @@ public class Config {
     }
 
     public static void clearKeyboard(String id, KeyboardState state) {
-        String key = getTheme(state) + "_" + id + "_keyboard";
+        clearKeyboard(getTheme(state), id, state);
+    }
+
+    public static void clearKeyboard(String theme, String id, KeyboardState state) {
+        String key = theme + "_" + id + "_keyboard";
         Function.getPref(LuaApplication.getInstance()).edit().remove(state.key(key)).apply();
     }
 
@@ -445,6 +483,15 @@ public class Config {
         return Function.getPref(LuaApplication.getInstance()).getFloat(getKey("float_mode_y"), Function.getPref(LuaApplication.getInstance()).getFloat("float_mode_y", 0));
     }
 
+    /** Clear geometry overrides for every mode, including the unsuffixed fallback values. */
+    public static void resetKeyboardSize() {
+        SharedPreferences.Editor edit = Function.getPref(LuaApplication.getInstance()).edit();
+        for (String key : new String[]{"keyboard_height", "float_mode_y", "float_mode_x", "small_mode_width"}) {
+            for (KeyboardState state : KeyboardState.values()) edit.remove(state.key(key));
+        }
+        edit.apply();
+    }
+
     public static void setKeyboardHeightScale(float height) {
         height = getKeyboardHeightScale() * height;
         if (height < 0.5)
@@ -485,5 +532,17 @@ public class Config {
     public static boolean is_hide_key_hint() {
         return _hide_key_hint;
     }
+
+    // Runtime gates are separate from cached style settings; toggling never rewrites a style.
+    private static volatile boolean vibrationDisabled;
+    private static volatile boolean soundDisabled;
+
+    public static void setFeedbackDisabled(boolean vibration, boolean sound) {
+        vibrationDisabled = vibration;
+        soundDisabled = sound;
+    }
+
+    public static boolean isVibrationDisabled() { return vibrationDisabled; }
+    public static boolean isSoundDisabled() { return soundDisabled; }
 
 }

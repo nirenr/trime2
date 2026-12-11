@@ -22,14 +22,13 @@ import android.util.Log;
 import android.util.TypedValue;
 
 import com.androlua.LuaApplication;
-import com.androlua.LuaUtil;
 import com.osfans.trime.AiClient;
 import com.osfans.trime.BuildConfig;
 import com.osfans.trime.Config;
 import com.osfans.trime.Key;
 import com.osfans.trime.TrimeService;
 import com.osfans.trime.core.Rime;
-import com.osfans.trime.core.RimeSchema;
+import com.osfans.trime.core.DataManager;
 import com.osfans.trime.enums.InlineModeType;
 import com.osfans.trime.editor.LuaPatchManager;
 import com.osfans.trime.util.Function;
@@ -43,8 +42,6 @@ import org.luaj.lib.jse.JsePlatform;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.InputStream;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 public class ThemeManager {
 
@@ -239,21 +236,26 @@ public class ThemeManager {
     }
 
     public static int getHeight() {
-        if (Rime.getRimeOption("_hide_candidate"))
+        if (isCandidateHidden())
             return getStyle().getSize("height", mCandidateHeight + mKeyboardHeight) - getStyle().getStyle("keyboard").getSize("height", mKeyboardHeight) - getStyle().getStyle("candidate").getSize("height", mCandidateHeight) + getKeyboardHeight();
         return getStyle().getSize("height", mCandidateHeight + mKeyboardHeight) - getStyle().getStyle("keyboard").getSize("height", mKeyboardHeight) - getStyle().getStyle("candidate").getSize("height", mCandidateHeight) + getKeyboardHeight() + getCandidateHeight();
     }
 
     public static int getContentHeight() {
-        if (Rime.getRimeOption("_hide_candidate"))
+        if (isCandidateHidden())
             return getKeyboardHeight();
         return getCandidateHeight() + getKeyboardHeight();
     }
 
     public static int getRawContentHeight() {
-        if (Rime.getRimeOption("_hide_candidate"))
+        if (isCandidateHidden())
             return getStyle().getStyle("keyboard").getSize("height", mKeyboardHeight);
         return getStyle().getStyle("keyboard").getSize("height", mKeyboardHeight) + getStyle().getStyle("candidate").getSize("height", mCandidateHeight);
+    }
+
+    public static boolean isCandidateHidden() {
+        return !Config.isStyleStateEnabled(getStyle().getStyle("candidate").getBoolean("show", true),
+                Rime.getRimeOption("_hide_candidate"));
     }
 
     public static int getCandidateHeight() {
@@ -327,45 +329,18 @@ public class ThemeManager {
     }
 
     public static String getKeyboard(String id) {
-        String k = Config.getKeyboard();
-        Log.w("theme", "getKeyboard:Config " + id + ";" + k);
-        if (!TextUtils.isEmpty(k))
-            return k;
-        LuaValue fun = mGlobals.get("get_keyboard");
-        if (fun.isfunction()) {
-            try {
-                String alphabet = "abcdefghijklmnopqrstuvwxyz";
-                try {
-                    RimeSchema schema = new RimeSchema(id);
-                    alphabet = schema.getAlphabet();
-                } catch (Exception e) {
-                    File f = new File(Config.getUserDataDir(), id + ".schema.yaml");
-                    if (f.exists()) {
-                        String input = new String(LuaUtil.readAll(f.getAbsolutePath()));
-                        String regex = "alphabet:\\s*(.*)";
-                        Pattern pattern = Pattern.compile(regex);
-                        Matcher matcher = pattern.matcher(input);
-                        if (matcher.find()) {
-                            // matcher.group(1) 提取第一个括号内的内容
-                            String result = matcher.group(1);
-                            if (!TextUtils.isEmpty(result)) {
-                                alphabet = result;
-                                Log.w("theme", "getKeyboard:alphabet " + alphabet);
-                            }
-                        }
-                    }
+        String theme = Config.getTheme();
+        return KeyboardResolver.resolve(new File(Config.getThemeDir(theme)), id, Config.getKeyboardState(),
+                Config.getKeyboardPreference(theme, id, Config.getKeyboardState()),
+                mGlobals == null ? LuaValue.NIL : mGlobals.get("get_keyboard"), getKeyboardAlphabet(id)).id;
+    }
 
-                }
-                LuaValue ret = fun.call(LuaValue.valueOf(id), LuaValue.valueOf(alphabet));
-                Log.w("theme", "getKeyboard:ret " + ret);
-                if (ret.isstring())
-                    id = ret.tojstring();
-            } catch (Exception e) {
-                if (BuildConfig.DEBUG)
-                    e.printStackTrace();
-            }
+    public static String getKeyboardAlphabet(String schema) {
+        TrimeService service = TrimeService.getInstance();
+        synchronized (Rime.class) {
+            boolean ready = service != null && service.getRime() != null && service.getRime().isReady();
+            return KeyboardResolver.alphabet(schema, new File(Config.getUserDataDir()), DataManager.getSharedDataDir(), ready);
         }
-        return id;
     }
 
     public static int loadSound(String soundPath) {

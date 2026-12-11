@@ -17,7 +17,10 @@ import android.os.SystemClock;
 import android.util.Log;
 
 import com.osfans.trime.R;
+import com.osfans.trime.BuildConfig;
+import com.osfans.trime.Config;
 import com.osfans.trime.dialog.RimeOperationActivity;
+import com.osfans.trime.logs.SavedLogStore;
 import com.google.gson.Gson;
 
 import java.io.File;
@@ -40,7 +43,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /** Shows the current librime task and stage in one ongoing notification. */
-public final class RimeOperationNotifications {
+public final class RimeOperationNotifications implements RimeOperationController.Task {
     private static final int DEPLOY_ID = 1001;
     private static final int SYNC_ID = 1002;
     private static final String DEPLOY_CHANNEL = "rime_deploy_channel";
@@ -51,7 +54,7 @@ public final class RimeOperationNotifications {
     private static final ExecutorService HISTORY_IO = Executors.newSingleThreadExecutor();
     private static final Gson JSON = new Gson();
     // Accessed only on the main thread. Old windows must not cancel a newer task's notification.
-    private static final String[] NOTIFICATION_OWNERS = new String[2];
+    private static final RimeOperationNotifications[] NOTIFICATION_OWNERS = new RimeOperationNotifications[2];
 
     private final Context context;
     private final boolean synchronization;
@@ -65,6 +68,8 @@ public final class RimeOperationNotifications {
     private long savedRevision = -1;
     private final Handler main = new Handler(Looper.getMainLooper());
     private volatile boolean active = true;
+    private boolean started;
+    private SavedLogStore.Session fileLog;
     private boolean success;
     private volatile String stage;
     private volatile long stageStarted = startedElapsed;
@@ -80,8 +85,12 @@ public final class RimeOperationNotifications {
     private final Runnable heartbeat = new Runnable() {
         @Override public void run() {
             if (!active) return;
+            if (NOTIFICATION_OWNERS[synchronization ? 1 : 0] != RimeOperationNotifications.this) {
+                finished(false, "任务已被新的通知替换，已停止跟踪");
+                return;
+            }
             publishOnMain(true, "");
-            main.postDelayed(this, 5000);
+            if (active) main.postDelayed(this, 5000);
         }
     };
 
@@ -234,14 +243,49 @@ public final class RimeOperationNotifications {
         });
     }
 
-    public void started() {
+    /** Remove only unfinished notifications left by an earlier application process. */
+    public static void clearStaleNotifications(Context context) {
+        if (Build.VERSION.SDK_INT < 23) return;
+        new Handler(Looper.getMainLooper()).post(() -> {
+            try {
+                NotificationManager manager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+                if (manager == null) return;
+                for (android.service.notification.StatusBarNotification posted : manager.getActiveNotifications()) {
+                    int slot = posted.getId() == DEPLOY_ID ? 0 : posted.getId() == SYNC_ID ? 1 : -1;
+                    if (slot >= 0 && NOTIFICATION_OWNERS[slot] == null
+                            && (posted.getNotification().flags & Notification.FLAG_ONGOING_EVENT) != 0) {
+                        manager.cancel(posted.getTag(), posted.getId());
+                    }
+                }
+            } catch (RuntimeException e) { Log.w("RimeOperation", "Unable to clear interrupted notification", e); }
+        });
+    }
+
+    public synchronized void started() {
+        if (started || !active) return;
+        started = true;
+        startFileLog();
         remember(this);
         Runnable work = () -> {
-            NOTIFICATION_OWNERS[synchronization ? 1 : 0] = id;
+            int slot = synchronization ? 1 : 0;
+            RimeOperationNotifications previous = NOTIFICATION_OWNERS[slot];
+            NOTIFICATION_OWNERS[slot] = this;
+            if (previous != null && previous != this) {
+                previous.finished(false, "任务已被新的通知替换，已停止跟踪");
+            }
             publishOnMain(true, "");
+            if (active) main.postDelayed(heartbeat, 5000);
         };
         if (Looper.myLooper() == Looper.getMainLooper()) work.run(); else main.post(work);
-        main.postDelayed(heartbeat, 5000);
+    }
+
+    private void startFileLog() {
+        if (fileLog != null) return;
+        fileLog = SavedLogStore.start(() -> new File(Config.getDataDir(), "logs"),
+                synchronization ? "sync" : "deploy",
+                (synchronization ? "Rime 用户词库同步日志" : "Rime 部署日志")
+                        + "\n软件版本：" + BuildConfig.VERSION_NAME + "\n方案组：" + group + "\n任务 ID：" + id,
+                error -> Log.w("RimeOperation", "Unable to save engine log", error));
     }
 
     public synchronized void stage(String next) {
@@ -253,6 +297,7 @@ public final class RimeOperationNotifications {
         stage = next;
         stageStarted = SystemClock.elapsedRealtime();
         log.stage(next, kind, stageStarted);
+        if (fileLog != null) fileLog.append((kind == RimeOperationLog.Kind.FAILED ? "E" : "I") + " [阶段] " + next);
         if (!refreshScheduled) {
             refreshScheduled = true;
             main.postDelayed(refresh, Math.max(0, 500 - (SystemClock.elapsedRealtime() - lastPublished)));
@@ -266,8 +311,14 @@ public final class RimeOperationNotifications {
 
     /** Keep native errors even when they are not recognized progress stages. */
     public synchronized void onEngineLog(String message, boolean error) {
+        onEngineLog(message, error, error ? "E" : "I", true);
+    }
+
+    public synchronized void onEngineLog(String message, boolean error, String source, boolean progress) {
         if (!active) return;
         if (message == null || message.trim().isEmpty()) return;
+        if (fileLog != null) fileLog.append(source + " " + message);
+        if (!progress) return;
         message = message.trim();
         int[] counts = taskCounts(message);
         if (counts != null) taskCounts = counts;
@@ -342,6 +393,9 @@ public final class RimeOperationNotifications {
         long finishedElapsed = SystemClock.elapsedRealtime();
         notice.finish(finishedElapsed - startedElapsed);
         log.finish(success, resultSummary(taskCounts, success), resultDetails, finishedElapsed);
+        startFileLog();
+        fileLog.finish((success ? "I" : "E") + " [结果] " + title + "\n" + resultSummary(taskCounts, success)
+                + "\n总耗时：" + seconds + " 秒\n" + resultDetails);
         publish(false, title + "\n" + resultSummary(taskCounts, success) + "\n总耗时：" + seconds + " 秒");
     }
 
@@ -453,7 +507,7 @@ public final class RimeOperationNotifications {
         if (ongoing != active) return;
         changed();
         lastPublished = SystemClock.elapsedRealtime();
-        if (!this.id.equals(NOTIFICATION_OWNERS[synchronization ? 1 : 0])) return;
+        if (NOTIFICATION_OWNERS[synchronization ? 1 : 0] != this) return;
         if (!ongoing && notice.removeResult()) { cancelNotification(); return; }
         try {
             NotificationManager manager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
@@ -512,7 +566,7 @@ public final class RimeOperationNotifications {
     }
 
     private void cancelNotification() {
-        if (!id.equals(NOTIFICATION_OWNERS[synchronization ? 1 : 0])) return;
+        if (NOTIFICATION_OWNERS[synchronization ? 1 : 0] != this) return;
         try {
             NotificationManager manager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
             if (manager != null) manager.cancel(synchronization ? SYNC_ID : DEPLOY_ID);

@@ -530,11 +530,20 @@ public class EditorActivity extends Activity {
     private void render(){cancelPaletteOverview();cancelPaletteList();paletteOverview=null;paletteDetail=null;paletteList=null;paletteButtonLists=null;paletteButtonGroup=null;paletteDetailGroup=null;if(codePane!=null){if(codeEditor!=null)codeEditor.cancelSpanning();root.removeView(codePane);codePane=null;codeEditor=null;}scroll.setVisibility(View.VISIBLE);panel.removeAllViews();refreshEditorMenu();if(file==null)return;if(mergeDraft!=null){renderMergePreview();return;}if(editingBase||!visual){renderLuaSource();return;}updateEditorSubtitle(false);
         if(appearanceUpdated)text(panel,LuaPatchManager.updateMessage(mode==0?"主题":"样式")+"可在右上角菜单清除补丁，保存后生效。");
         if(menuButtonsScreen&&parseFailure==null){renderMenuButtons();return;}
-        try{if(parseFailure!=null)throw parseFailure;if(mode==0){section(panel,"主题属性","编辑主题基本信息及默认资源。");for(String k:new String[]{"name","author","version","description","style"})field(panel,k,k,false);if(themeServices!=null)for(ThemeServiceConfig service:themeServices)renderThemeService(service);renderPresetKeys();}
+        try{if(parseFailure!=null)throw parseFailure;if(mode==0){section(panel,"主题属性","编辑主题基本信息及默认资源。");for(String k:new String[]{"name","author","version","description","style"})field(panel,k,k,false);renderSchemaKeyboards();if(themeServices!=null)for(ThemeServiceConfig service:themeServices)renderThemeService(service);renderPresetKeys();}
         if(mode==1){renderPalette();}
         if(mode==2)renderKeyboardEditor();
         if(mode==3)renderScheme();
         }catch(Exception e){text(panel,"无法生成预览："+e.getMessage()+"。可切换源码编辑。");}}
+    private void renderSchemaKeyboards(){
+        section(panel,"方案默认键盘","主题 keyboards 表定义方案默认键盘；用户修改与其他主题属性一起保存到 main.custom.lua。");
+        button(panel,"编辑方案默认键盘",v->{
+            if(busy)return;
+            new SchemaKeyboardDialog(this,file.getParentFile(),Config.getKeyboardState(),baseSource,source,patch->{
+                background("正在更新主题草稿…",180,()->parse(patch,true),parsed->{source=patch;install(parsed);render();});
+            }).show();
+        });
+    }
     // Scheme editor uses the same background queue as the other editors. UI reads immutable parsed nodes.
     private SchemaDocument schemeDocument;
     private final ArrayList<String> schemeLocation=new ArrayList<>();

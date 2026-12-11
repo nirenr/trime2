@@ -205,6 +205,23 @@ public final class SchemaDocument {
                 new File(user, file), new File(shared, file)};
     }
 
+    /** Bounded YAML reads for automatic matching while the engine is not running. */
+    public static String readAlphabet(File user, File shared, String id) {
+        if (!validId(id)) return "";
+        String patched = scalar(new File(user, id + ".custom.yaml"), "patch", "speller/alphabet");
+        if (!patched.isEmpty()) return patched;
+        SchemaDocument patch = readSection(new File(user, id + ".custom.yaml"), "patch");
+        Node patchRoot = patch == null ? null : patch.root.child("patch");
+        Node speller = patchRoot == null ? null : patchRoot.child("speller");
+        Node alphabetNode = speller == null ? null : speller.child("alphabet");
+        if (alphabetNode != null && alphabetNode.scalar() && alphabetNode.value != null) return alphabetNode.value;
+        for (File file : candidates(user, shared, id)) {
+            String alphabet = scalar(file, "speller", "alphabet");
+            if (!alphabet.isEmpty()) return alphabet;
+        }
+        return "";
+    }
+
     private static String name(File user, File shared, String id) {
         for (File file : candidates(user, shared, id)) {
             String value = scalar(file, "schema", "name");

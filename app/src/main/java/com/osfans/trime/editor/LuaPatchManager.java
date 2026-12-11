@@ -94,7 +94,7 @@ public final class LuaPatchManager {
     }
     private static boolean scalar(LuaValue v){return v.isnil()||v.isboolean()||v.type()==LuaValue.TSTRING||v.isnumber();}
     private static boolean identifier(String name){
-        return name.matches("[A-Za-z_][A-Za-z0-9_]*")&&!Arrays.asList("and","break","do","else","elseif","end","false","for","function","goto","if","in","local","nil","not","or","repeat","return","then","true","until","while").contains(name);
+        return name.matches("[A-Za-z_][A-Za-z0-9_]*")&&!Arrays.asList("and","break","case","catch","continue","default","defer","do","else","elseif","end","false","finally","for","function","goto","if","import","in","lambda","local","module","nil","not","or","repeat","return","switch","then","true","try","until","when","while").contains(name);
     }
     private static String index(String parent,LuaValue key){
         return key.type()==LuaValue.TSTRING&&identifier(key.tojstring())?parent+"."+key.tojstring():parent+"["+literal(key)+"]";

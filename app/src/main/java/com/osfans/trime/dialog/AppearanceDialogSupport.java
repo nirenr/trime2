@@ -56,7 +56,7 @@ final class AppearanceDialogSupport {
             switch (target) {
                 case THEME: service.reloadTheme(true); break;
                 case STYLE: service.reloadStyle(); break;
-                case KEYBOARD: service.setKeyboard(Config.getKeyboard()); break;
+                case KEYBOARD: service.reloadTheme(true); break;
             }
         }
         if (onChanged != null) onChanged.run();

@@ -248,6 +248,8 @@ public class CandidateView extends LinearLayout implements View.OnClickListener 
     }
 
     public void invalidateAllKeys() {
+        if (mListView.isComputingLayout()) mListView.post(mAdapter::notifyDataSetChanged);
+        else mAdapter.notifyDataSetChanged();
         if (mToolbarView != null) {
             mToolbarView.invalidateAllKeys();
         }

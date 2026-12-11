@@ -8,8 +8,6 @@ import java.io.InputStreamReader;
 import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
-import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.ScheduledFuture;
@@ -18,7 +16,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** Bounded, read-only access to this application's recent logcat output and saved text logs. */
+/** Bounded access to recent logcat output and saved logs under the shared retention policy. */
 public final class AppLogReader {
     static final int MAX_BYTES = 512 * 1024;
     private static final int MAX_LINES = 2500;
@@ -96,18 +94,7 @@ public final class AppLogReader {
     }
 
     public static List<File> files(File directory) throws IOException {
-        File root = directory.getCanonicalFile();
-        List<File> logs = new ArrayList<>();
-        if (!root.exists()) return logs;
-        File[] files = root.listFiles();
-        if (files == null) throw new IOException("无法读取日志目录，请检查文件访问权限");
-        for (File file : files) {
-            String name = file.getName().toLowerCase(java.util.Locale.ROOT);
-            if (file.isFile() && (name.endsWith(".log") || name.endsWith(".txt") || name.contains(".log."))
-                    && root.equals(file.getCanonicalFile().getParentFile())) logs.add(file);
-        }
-        logs.sort(Comparator.comparingLong(File::lastModified).reversed());
-        return new ArrayList<>(logs.subList(0, Math.min(100, logs.size())));
+        return SavedLogStore.files(directory);
     }
 
     public static String read(File directory, File file) throws IOException {

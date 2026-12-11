@@ -1,6 +1,9 @@
 package com.osfans.trime.ui;
 
 import com.osfans.trime.editor.LuaPatchManager;
+import com.osfans.trime.KeyboardState;
+import com.osfans.trime.theme.KeyboardResolver;
+import com.osfans.trime.theme.SchemaKeyboardConfig;
 import java.io.File;
 import java.io.FileInputStream;
 import java.util.LinkedHashMap;
@@ -17,6 +20,8 @@ public final class HomeConfigNames {
         public Names(String theme,String style,String keyboard){this.theme=theme;this.style=style;this.keyboard=keyboard;}
     }
     private final Factory factory;
+    private String matcherVersion;
+    private Globals matcherGlobals;
     private final Map<String,String> cache=new LinkedHashMap<String,String>(32,.75f,true){
         @Override protected boolean removeEldestEntry(Map.Entry<String,String> eldest){return size()>32;}
     };
@@ -30,6 +35,23 @@ public final class HomeConfigNames {
     private static void load(Globals globals,LuaTable env,File file)throws Exception{
         try(FileInputStream in=new FileInputStream(file)){globals.load(in,"@"+file.getAbsolutePath(),"bt",env).call();}
         LuaPatchManager.applyFile(globals,env,file);
+    }
+    public Names readForSchema(File dir, String themeId, String styleId, String schema,
+                               KeyboardState state, String preference, String alphabet) {
+        if (!SchemaKeyboardConfig.validId(schema)) {
+            Names names = read(dir, themeId, styleId, "");
+            return new Names(names.theme, names.style, "未选择方案");
+        }
+        File theme = new File(dir, "main.lua"); String version = version(theme);
+        if (!version.equals(matcherVersion)) {
+            matcherGlobals = factory.create();
+            try { load(matcherGlobals, matcherGlobals, theme); } catch (Exception ignored) {}
+            matcherVersion = version;
+        }
+        Globals globals = matcherGlobals;
+        KeyboardResolver.Result resolved = KeyboardResolver.resolve(dir, schema, state, preference, globals.get("get_keyboard"), alphabet);
+        Names names = read(dir, themeId, styleId, resolved.id);
+        return new Names(names.theme, names.style, resolved.automatic ? "自动匹配 · " + names.keyboard : names.keyboard);
     }
     public Names read(File dir,String themeId,String styleId,String keyboardId){
         File themeFile=new File(dir,"main.lua");

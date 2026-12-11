@@ -94,6 +94,7 @@ public class Composition extends TextView {
     private Integer hilited_label_color;
     private boolean mSingle;
     private boolean end_top;
+    private KeyStyle mCommentStyle;
     private RimeProto.Context mRimeContext;
     private WindowsPositionType winPos=WindowsPositionType.FIXED;
 
@@ -526,7 +527,7 @@ public class Composition extends TextView {
         KeyStyle mCandidateStyle = theme.getKeyStyle("candidate");
         KeyStyle mCandidatePressedStyle = mCandidateStyle.getKeyStyle("pressed", mCandidateStyle);
 
-        KeyStyle mCommentStyle = mCandidateStyle.getKeyStyle("comment", mCandidateStyle);
+        mCommentStyle = mCandidateStyle.getKeyStyle("comment", mCandidateStyle);
         KeyStyle mCommentPressedStyle = mCommentStyle.getKeyStyle("pressed", mCommentStyle);
 
         KeyStyle hintKeyStyle = style.getKeyStyle("key", ThemeManager.getStyle().getKeyStyle()).getHintKeyStyle();
@@ -765,7 +766,7 @@ public class Composition extends TextView {
                         span);
                 ss.setSpan(new AbsoluteSizeSpan(candidate_text_size), start, end, span);
                 String comment = o.getComment();
-                if (!Config.is_hide_comment() && !TextUtils.isEmpty(comment_format) && !TextUtils.isEmpty(comment)) {
+                if (Config.isStyleStateEnabled(mCommentStyle.getBoolean("show", true), Config.is_hide_comment()) && !TextUtils.isEmpty(comment_format) && !TextUtils.isEmpty(comment)) {
                     comment = String.format(comment_format, comment);
                     start = ss.length();
                     if(comment.contains("<html>")){
@@ -870,7 +871,7 @@ public class Composition extends TextView {
                         span);
                 ss.setSpan(new AbsoluteSizeSpan(candidate_text_size), start, end, span);
                 String comment = o.getComment();
-                if (!Config.is_hide_comment() && !TextUtils.isEmpty(comment_format) && !TextUtils.isEmpty(comment)) {
+                if (Config.isStyleStateEnabled(mCommentStyle.getBoolean("show", true), Config.is_hide_comment()) && !TextUtils.isEmpty(comment_format) && !TextUtils.isEmpty(comment)) {
                     comment = String.format(comment_format, comment);
                     start = ss.length();
                     if(comment.contains("<html>")){

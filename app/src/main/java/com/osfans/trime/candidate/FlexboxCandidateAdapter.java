@@ -226,7 +226,7 @@ public class FlexboxCandidateAdapter extends RecyclerView.Adapter<FlexboxCandida
         if (holder.itemView instanceof LiquidGlassFrameLayout)
             ((LiquidGlassFrameLayout) holder.itemView).resetGlass();
         final CandidateItem data = mData.get(position);
-        if (!hasComment(mData) || Config.is_hide_comment()) {
+        if (!hasComment(mData) || !Config.isStyleStateEnabled(mCommentStyle.getBoolean("show", true), Config.is_hide_comment())) {
             holder.tvComment.setVisibility(View.GONE);
         } else {
             holder.tvComment.setVisibility(View.VISIBLE);
