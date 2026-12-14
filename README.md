@@ -4,7 +4,7 @@
 
 开发者：[nirenr](https://github.com/nirenr)
 
-[项目仓库](https://github.com/nirenr/trime2) · [版本下载](https://github.com/nirenr/trime2/releases) · [Rime 输入法引擎](https://github.com/rime/librime)
+[项目仓库](https://github.com/nirenr/trime2) · [版本下载](https://github.com/nirenr/trime2/releases) · [更新日志](CHANGELOG.zh-CN.md) · [Rime 输入法引擎](https://github.com/rime/librime)
 
 中文兔将 Rime 的输入方案与 Android 键盘的外观、布局和交互相结合。输入规则由 Rime 管理，主题、配色及键盘布局则由 Lua 配置控制。既可以直接使用内置配置，也可以通过可视化编辑器打造自己的输入法，无需从头编写主题代码。
 

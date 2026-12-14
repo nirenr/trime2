@@ -74,6 +74,8 @@ public class LiquidGlassFrameLayout extends FrameLayout {
     private final Matrix step = new Matrix();
     private final Matrix inverse = new Matrix();
     private float radius, refraction, tint = .12f;
+    private float[] cornerRadii = new float[8];
+    private final float[] drawCornerRadii = new float[8];
     private float bevel, thickness, ior = 1.46f, highlight = .30f, innerShadow = .15f;
     private float cornerPower = 3.5f, pressDepth = .25f, softness = .65f;
     private float edgeSmoothness;
@@ -97,6 +99,7 @@ public class LiquidGlassFrameLayout extends FrameLayout {
         setWillNotDraw(false);
         float density = getResources().getDisplayMetrics().density;
         radius = 12 * density;
+        setUniformCornerRadii(cornerRadii, radius);
         refraction = 12 * density;
         bevel = 6 * density;
         thickness = 8 * density;
@@ -104,6 +107,7 @@ public class LiquidGlassFrameLayout extends FrameLayout {
 
     public void configure(float radiusPx, float refractionPx, float tintAmount) {
         radius = Math.max(0, radiusPx);
+        setUniformCornerRadii(cornerRadii, radius);
         refraction = Math.max(0, refractionPx);
         tint = Math.max(0, Math.min(1, tintAmount));
         invalidate();
@@ -112,9 +116,11 @@ public class LiquidGlassFrameLayout extends FrameLayout {
     /** 统一读取键盘、候选词及工具栏的材质参数，单位 dp 的参数转换为像素。 */
     public void configure(Style style) {
         float dp = getResources().getDisplayMetrics().density;
-        configure(style.getFloat("corner_radius", 12) * dp,
+        configure(style.getFloat("corner_radius", style.getFloat("round_corner", 12)) * dp,
                 style.getFloat("glass_refraction", 12) * dp,
                 style.getFloat("glass_tint", .12f));
+        float[] configuredRadii = Style.readCornerRadii(style.get("corner_radii"), dp);
+        if (configuredRadii != null) cornerRadii = configuredRadii;
         bevel = clamp(style.getFloat("glass_bevel", 6), 1, 24) * dp;
         thickness = clamp(style.getFloat("glass_thickness", 8), 0, 32) * dp;
         ior = clamp(style.getFloat("glass_ior", 1.46f), 1, 2.5f);
@@ -129,6 +135,10 @@ public class LiquidGlassFrameLayout extends FrameLayout {
         panelEffect = style.get("glass_panel_effect").optboolean(true);
         pressDuration = style.getAnimationDuration("press_animation_duration", 120);
         releaseDuration = style.getAnimationDuration("release_animation_duration", 340);
+    }
+
+    private static void setUniformCornerRadii(float[] radii, float radius) {
+        for (int i = 0; i < radii.length; i++) radii[i] = radius;
     }
 
     private static float clamp(float v, float min, float max) {
@@ -466,17 +476,19 @@ public class LiquidGlassFrameLayout extends FrameLayout {
             float dy = (touchY - .5f) * 2f * drift;
             inset = Math.max(edge, inset);
             shape.set(inset + dx, inset + dy, w - inset + dx, h - inset + dy);
-            float r = Math.min(Math.min(shape.width(), shape.height()) / 2,
-                    radius * (1f + .14f * pressure));
+            float maxRadius = Math.min(shape.width(), shape.height()) * .5f;
+            float radiusScale = 1f + .14f * pressure;
+            for (int i = 0; i < drawCornerRadii.length; i++)
+                drawCornerRadii[i] = Math.min(maxRadius, cornerRadii[i] * radiusScale);
             float faceTint = Math.min(1f, tint + (isSelected() ? .06f : 0f));
             if (agsl) {
                 if (renderer == null) renderer = new GlassRenderer();
-                renderer.draw(canvas, background, inverse, shape, r, refraction,
+                renderer.draw(canvas, background, inverse, shape, drawCornerRadii, refraction,
                         faceTint, pressure, wavePhase, touchX * w, touchY * h,
                         bevel, thickness, ior, highlight, innerShadow, cornerPower, pressDepth, softness, edgeSmoothness);
             } else {
                 if (compatRenderer == null) compatRenderer = new CompatGlassRenderer();
-                compatRenderer.draw(canvas, background, inverse, shape, r, refraction,
+                compatRenderer.draw(canvas, background, inverse, shape, drawCornerRadii, refraction,
                         faceTint, pressure, touchX * w, touchY * h, bevel, thickness,
                         ior, highlight, innerShadow, pressDepth, softness, edgeSmoothness);
             }
@@ -500,7 +512,8 @@ public class LiquidGlassFrameLayout extends FrameLayout {
         private final Matrix panelToGlobal = new Matrix();
         private final Matrix panelToPreview = new Matrix();
         private final Path panelClip = new Path();
-        private final float radius, bend, tint, bevel, thickness, ior;
+        private final float[] cornerRadii;
+        private final float bend, tint, bevel, thickness, ior;
         private final float highlight, shadow, power, softness, edgeSmoothness;
         private GlassRenderer previewRenderer;
         private CompatGlassRenderer compatPreview;
@@ -510,7 +523,10 @@ public class LiquidGlassFrameLayout extends FrameLayout {
         public GlassPreview(Context context, Style style) {
             super(context);
             float dp = getResources().getDisplayMetrics().density;
-            radius = Math.max(0, style.getFloat("corner_radius", 16)) * dp;
+            float radius = Math.max(0, style.getFloat("corner_radius", style.getFloat("round_corner", 16))) * dp;
+            float[] configuredRadii = Style.readCornerRadii(style.get("corner_radii"), dp);
+            cornerRadii = configuredRadii == null ? new float[8] : configuredRadii;
+            if (configuredRadii == null) setUniformCornerRadii(cornerRadii, radius);
             bend = Math.max(0, style.getFloat("glass_refraction", 32)) * dp;
             tint = clamp(style.getFloat("glass_tint", .025f), 0, 1);
             bevel = clamp(style.getFloat("glass_bevel", 14), 1, 24) * dp;
@@ -588,15 +604,14 @@ public class LiquidGlassFrameLayout extends FrameLayout {
             int saved = canvas.save();
             try {
                 if (!canvas.clipPath(panelClip)) return;
-                float r = Math.min(radius, Math.min(lens.width(), lens.height()) * .5f);
                 if (Build.VERSION.SDK_INT >= 33) {
                     if (previewRenderer == null) previewRenderer = new GlassRenderer();
-                    previewRenderer.draw(canvas, background, panelToPreview, lens, r, bend, tint,
+                    previewRenderer.draw(canvas, background, panelToPreview, lens, cornerRadii, bend, tint,
                             0f, 1f, lens.centerX(), lens.centerY(), bevel, thickness,
                             ior, highlight, shadow, power, 0f, softness, edgeSmoothness);
                 } else {
                     if (compatPreview == null) compatPreview = new CompatGlassRenderer();
-                    compatPreview.draw(canvas, background, panelToPreview, lens, r, bend, tint,
+                    compatPreview.draw(canvas, background, panelToPreview, lens, cornerRadii, bend, tint,
                             0f, lens.centerX(), lens.centerY(), bevel, thickness,
                             ior, highlight, shadow, 0f, softness, edgeSmoothness);
                 }
@@ -643,6 +658,8 @@ public class LiquidGlassFrameLayout extends FrameLayout {
      */
     private static final class CompatGlassRenderer {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        private final Path roundedPath = new Path();
+        private final float[] insetRadii = new float[8];
         private final Matrix mapping = new Matrix();
         private final Matrix lighting = new Matrix();
         private final RectF rim = new RectF();
@@ -667,7 +684,7 @@ public class LiquidGlassFrameLayout extends FrameLayout {
             shader.setLocalMatrix(mapping);
         }
 
-        void draw(Canvas canvas, Backdrop bg, Matrix panelToLocal, RectF rect, float radius,
+        void draw(Canvas canvas, Backdrop bg, Matrix panelToLocal, RectF rect, float[] radii,
                   float bend, float tint, float pressure, float touchX, float touchY,
                   float bevel, float thickness, float ior, float highlight,
                   float shadow, float pressDepth, float softness, float edgeSmoothness) {
@@ -689,7 +706,7 @@ public class LiquidGlassFrameLayout extends FrameLayout {
             mapTexture(sharp, sharpBitmap, bg, panelToLocal, zoom, cx, cy, dx, dy);
             paint.setStyle(Paint.Style.FILL);
             paint.setShader(sharp); paint.setAlpha(255);
-            canvas.drawRoundRect(rect, radius, radius, paint);
+            drawRounded(canvas, rect, radii, 0, paint);
             if (softness > .001f) {
                 if (softBitmap != bg.soft) {
                     softBitmap = bg.soft;
@@ -697,11 +714,11 @@ public class LiquidGlassFrameLayout extends FrameLayout {
                 }
                 mapTexture(soft, softBitmap, bg, panelToLocal, zoom, cx, cy, dx, dy);
                 paint.setShader(soft); paint.setAlpha(Math.round(255 * softness * .65f));
-                canvas.drawRoundRect(rect, radius, radius, paint);
+                drawRounded(canvas, rect, radii, 0, paint);
             }
             paint.setShader(null); paint.setColor(Color.WHITE);
             paint.setAlpha(Math.round(255 * tint));
-            canvas.drawRoundRect(rect, radius, radius, paint);
+            drawRounded(canvas, rect, radii, 0, paint);
             // 光泽带随曲面宽度及摊展变化，边缘向中心渐弱。
             float band = Math.min(size * .22f, Math.max(.5f, bevel * (1f + .12f * p)));
             lighting.setScale(rect.width(), rect.height());
@@ -713,8 +730,7 @@ public class LiquidGlassFrameLayout extends FrameLayout {
                 rim.set(rect); rim.inset(band * .75f, band * .75f);
                 paint.setShader(shade); paint.setStrokeWidth(band * .75f);
                 paint.setAlpha(Math.round(255 * shadow * .65f * legacy));
-                canvas.drawRoundRect(rim, Math.max(0f, radius - band * .75f),
-                        Math.max(0f, radius - band * .75f), paint);
+                drawRounded(canvas, rim, radii, band * .75f, paint);
             }
             if (highlight > .001f) {
                 paint.setShader(light);
@@ -723,8 +739,7 @@ public class LiquidGlassFrameLayout extends FrameLayout {
                     rim.set(rect); rim.inset(width * .5f, width * .5f);
                     paint.setStrokeWidth(width);
                     paint.setAlpha(Math.round(255 * highlight * (.32f + .04f * p) * legacy));
-                    float rr = Math.max(0f, radius - width * .5f);
-                    canvas.drawRoundRect(rim, rr, rr, paint);
+                    drawRounded(canvas, rim, radii, width * .5f, paint);
                 }
             }
             if (edgeSmoothness > .001f) {
@@ -738,17 +753,23 @@ public class LiquidGlassFrameLayout extends FrameLayout {
                     float fade = 1f - u*u*u*(u*(u*6f-15f)+10f);
                     float inset = (i + .5f) * step;
                     rim.set(rect); rim.inset(inset, inset);
-                    float rr = Math.max(0f, radius - inset);
                     paint.setStrokeWidth(step);
                     paint.setShader(shade);
                     paint.setAlpha(Math.round(255 * shadow * .45f * edgeSmoothness * fade));
-                    canvas.drawRoundRect(rim, rr, rr, paint);
+                    drawRounded(canvas, rim, radii, inset, paint);
                     paint.setShader(light);
                     paint.setAlpha(Math.round(255 * highlight * (.55f + .06f*p) * edgeSmoothness * fade));
-                    canvas.drawRoundRect(rim, rr, rr, paint);
+                    drawRounded(canvas, rim, radii, inset, paint);
                 }
             }
             paint.setShader(null); paint.setAlpha(255); paint.setStyle(Paint.Style.FILL);
+        }
+
+        private void drawRounded(Canvas canvas, RectF rect, float[] radii, float inset, Paint paint) {
+            for (int i = 0; i < insetRadii.length; i++) insetRadii[i] = Math.max(0, radii[i] - inset);
+            roundedPath.reset();
+            roundedPath.addRoundRect(rect, insetRadii, Path.Direction.CW);
+            canvas.drawPath(roundedPath, paint);
         }
     }
 
@@ -760,19 +781,29 @@ public class LiquidGlassFrameLayout extends FrameLayout {
                 "uniform shader backdrop;\n" +
                 "uniform shader softBackdrop;\n" +
                 "uniform float4 bounds;\n" +
-                "uniform float radius, bend, tint, pressure, phase;\n" +
+                "uniform float4 radiiX, radiiY;\n" +
+                "uniform float bend, tint, pressure, phase;\n" +
                 "uniform float2 touch;\n" +
                 "uniform float4 optics;\n" +
                 "uniform float4 material;\n" +
                 "uniform float edgeSmoothness;\n" +
                 "// 连续曲率圆角：p 范数近似超椭圆角，直边保持平直。\n" +
                 "float sdf(float2 p) {\n" +
-                "  float2 q = abs(p - (bounds.xy + bounds.zw)*0.5) - (bounds.zw-bounds.xy)*0.5 + radius;\n" +
+                "  float2 delta = p - (bounds.xy + bounds.zw)*0.5;\n" +
+                "  float2 halfSize = (bounds.zw-bounds.xy)*0.5;\n" +
+                "  float rx = delta.y < 0.0 ? (delta.x < 0.0 ? radiiX.x : radiiX.y) : (delta.x < 0.0 ? radiiX.w : radiiX.z);\n" +
+                "  float ry = delta.y < 0.0 ? (delta.x < 0.0 ? radiiY.x : radiiY.y) : (delta.x < 0.0 ? radiiY.w : radiiY.z);\n" +
+                "  float2 r = float2(rx,ry);\n" +
+                "  float2 q = abs(delta) - halfSize + r;\n" +
                 "  float2 v = max(q, float2(0.0));\n" +
                 "  float power = material.y;\n" +
-                "  float scale = max(max(v.x,v.y),0.001);\n" +
-                "  float2 u = v/scale;\n" +
-                "  return scale*pow(pow(u.x,power)+pow(u.y,power),1.0/power) + min(max(q.x,q.y),0.0) - radius;\n" +
+                "  float cornerScale = min(r.x,r.y);\n" +
+                "  float2 normalized = v/max(r,float2(0.001));\n" +
+                "  float scale = max(max(normalized.x,normalized.y),0.001);\n" +
+                "  float2 u = normalized/scale;\n" +
+                "  float curved = scale*pow(pow(u.x,power)+pow(u.y,power),1.0/power)*cornerScale;\n" +
+                "  if (cornerScale <= 0.001) curved = length(v);\n" +
+                "  return curved + min(max(q.x,q.y),0.0) - cornerScale;\n" +
                 "}\n" +
                 "half4 main(float2 p) {\n" +
                 "  float d = sdf(p);\n" +
@@ -847,7 +878,7 @@ public class LiquidGlassFrameLayout extends FrameLayout {
         private Bitmap lastBitmap;
         private BitmapShader texture, softTexture;
 
-        void draw(Canvas canvas, Backdrop background, Matrix matrix, RectF rect, float radius,
+        void draw(Canvas canvas, Backdrop background, Matrix matrix, RectF rect, float[] radii,
                   float bend, float tint, float pressure, float phase, float x, float y,
                   float bevel, float thickness, float ior, float highlight,
                   float shadow, float power, float pressDepth, float softness, float edgeSmoothness) {
@@ -871,7 +902,8 @@ public class LiquidGlassFrameLayout extends FrameLayout {
                 lastMatrix.set(matrix);
             }
             shader.setFloatUniform("bounds", rect.left, rect.top, rect.right, rect.bottom);
-            shader.setFloatUniform("radius", radius);
+            shader.setFloatUniform("radiiX", radii[0], radii[2], radii[4], radii[6]);
+            shader.setFloatUniform("radiiY", radii[1], radii[3], radii[5], radii[7]);
             shader.setFloatUniform("bend", bend);
             shader.setFloatUniform("tint", tint);
             shader.setFloatUniform("pressure", pressure);

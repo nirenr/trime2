@@ -22,10 +22,10 @@ final class PaletteProperties {
     private void num(String p,String names,double v){add(p,names,LuaValue.valueOf(v));}
     private void str(String p,String names,String v){add(p,names,LuaValue.valueOf(v));}
     private void bool(String p,String names,boolean v){add(p,names,LuaValue.valueOf(v));}
-    private void box(String p){num(p,"background",0xffffffffL);num(p,"corner_radius stroke_width elevation",0);num(p,"stroke_color shadow_color",0);num(p,"width height",48);}
+    private void box(String p){num(p,"background",0xffffffffL);num(p,"corner_radius stroke_width elevation",0);fields.put(p+".corner_radii",LuaValue.NIL);num(p,"stroke_color shadow_color",0);num(p,"width height",48);}
     private void edges(String p){num(p,"left top right bottom",0);}
     private void basic(String p){box(p);num(p,"text_color",0xff000000L);num(p,"text_size",18);str(p,"font","");str(p,"gravity","center");num(p,"offset_x offset_y translation_x translation_y translation_z",0);num(p,"scale_x scale_y",1);bool(p,"show",true);edges(p+".padding");edges(p+".margins");}
-    private void background(String p){num(p,"background",0xffffffffL);num(p,"corner_radius stroke_width",0);num(p,"stroke_color",0);}
+    private void background(String p){num(p,"background",0xffffffffL);num(p,"corner_radius stroke_width",0);fields.put(p+".corner_radii",LuaValue.NIL);num(p,"stroke_color",0);}
     private void shadow(String p){num(p,"elevation shadow_color",0);}
     private void textStyle(String p,int fontSize){num(p,"text_color",0xff000000L);num(p,"text_size",fontSize);str(p,"font","");}
     private void feedback(String p){bool(p,"sound_enabled vibration_enabled",false);str(p,"sound_effect","");num(p,"vibration_effect.1.1",30);num(p,"vibration_effect.2.1",128);}
@@ -75,9 +75,10 @@ final class PaletteProperties {
         // The window and text spans have separate fields; keep its existing documented layout settings.
         basic("composition");num("composition.pressed","text_color",0xff000000L);num("composition.pressed","background",0xffffffffL);
         num("composition.key.hint","text_size",12);num("composition.key.hint","text_color",0xff000000L);str("composition.key.hint","font","");num("composition.key.pressed.hint","text_color",0xff000000L);
-        str("toolbar.hide","text","▽");str("candidate.key","text","▽");str("candidate.expanded.filter_bar","gravity","left");bool("candidate.expanded.filter_bar","show",true);str("candidate.expanded.tool_bar","gravity","right");bool("toolbar","schema_switches",false);str("preedit","inline","none");str("composition","position","fixed");str("composition","movable","false");num("composition","min_length sticky_lines min_height line_spacing spacing border round_corner",0);num("composition","max_length",5);num("composition","max_entries cloud_max_entries",-1);num("composition","min_width",10);num("composition","max_width",230);num("composition","max_height",400);num("composition","line_spacing_multiplier",1);bool("composition","all_phrases",false);bool("composition","use_cursor",true);
+        str("toolbar.hide","text","▽");str("candidate.key","text","▽");str("candidate.expanded.filter_bar","gravity","left");bool("candidate.expanded.filter_bar","show",true);str("candidate.expanded.tool_bar","gravity","right");bool("toolbar","schema_switches",false);str("preedit","inline","none");str("composition","position","fixed");str("composition","movable","false");num("composition","min_length sticky_lines min_height line_spacing spacing border corner_radius",0);num("composition","max_length",5);num("composition","max_entries cloud_max_entries",-1);num("composition","min_width",10);num("composition","max_width",230);num("composition","max_height",400);num("composition","line_spacing_multiplier",1);bool("composition","all_phrases",false);bool("composition","use_cursor",true);
         for(LuaValue builtin:defaults)collectGlobals(builtin);
         collect("menu",MenuStyle.defaults(new LuaTable()),new IdentityHashMap<LuaValue,Boolean>(),0);
+        for(String part:new String[]{"key","entry","switch","schema","title"})fields.put("menu."+part+".corner_radii",LuaValue.NIL);
         glassPerformance("menu");
         for(String part:new String[]{"key","entry","schema","switch","title"}){
             String p="menu."+part;bool(p,"liquid_glass glass_highlight_only",false);glassMaterial(p,false);
@@ -89,6 +90,7 @@ final class PaletteProperties {
         fields.putAll(catalog.fields);
         collectGlobals(model);
         collect("menu",MenuStyle.resolve(model),new IdentityHashMap<LuaValue,Boolean>(),0);
+        for(String part:new String[]{"key","entry","switch","schema","title"})fields.putIfAbsent("menu."+part+".corner_radii",LuaValue.NIL);
         // 未设置时，液体玻璃按键的建议值应体现原有曲面动画时长。
         PaletteResolver resolver = new PaletteResolver(model);
         for (String path : new ArrayList<>(fields.keySet())) {
@@ -103,7 +105,8 @@ final class PaletteProperties {
         for(String p:PaletteOrder.sortedFields(fields.keySet()))ordered.put(p,fields.get(p));
         fields.clear();fields.putAll(ordered);
         PaletteCapabilities capabilities=new PaletteCapabilities(model);
-        fields.keySet().removeIf(p -> !capabilities.supports(p) || StyleButtonLists.contains(p));
+        fields.keySet().removeIf(p -> !capabilities.supports(p) || StyleButtonLists.contains(p)
+                || p.startsWith(CompositionWindowLists.PATH+".") || p.equals("round_corner") || p.endsWith(".round_corner"));
         // Do not offer children of an existing scalar (e.g. a custom string font).
         Iterator<String> it=fields.keySet().iterator();while(it.hasNext()){String p=it.next();LuaValue cur=model;String[] parts=p.split("\\.");for(int i=0;i<parts.length-1;i++){if(cur.isnil())break;if(!cur.istable()){it.remove();break;}cur=cur.get(luaKey(parts[i]));}}
     }
@@ -112,7 +115,10 @@ final class PaletteProperties {
     }
     private void collect(String p,LuaValue v,IdentityHashMap<LuaValue,Boolean> seen,int depth){
         if(depth>16||StyleButtonLists.contains(p))return;
-        if(v.istable()){fields.remove(p);if(seen.put(v,true)!=null)return;for(LuaValue k:((LuaTable)v).keys()){String n=k.tojstring();if(validPathPart(n))collect(p+"."+n,v.rawget(k),seen,depth+1);}seen.remove(v);}
+        if(v.istable()){
+            if(p.endsWith(".corner_radii")){fields.put(p,v);return;}
+            fields.remove(p);if(seen.put(v,true)!=null)return;for(LuaValue k:((LuaTable)v).keys()){String n=k.tojstring();if(validPathPart(n))collect(p+"."+n,v.rawget(k),seen,depth+1);}seen.remove(v);
+        }
         else if(v.type()==LuaValue.TNUMBER||v.type()==LuaValue.TSTRING||v.isboolean())fields.put(p,v);
     }
     static LuaValue luaKey(String s){

@@ -52,7 +52,9 @@ public class ThemeManager {
     private static LuaTable mColor;
     private static Style mStyle;
     private static String mThemeName;
+    private static String mLoadedThemeName;
     private static String mDefaultStyleName = "light";
+    private static String mLoadedStyleName;
     private static Vibrator vibrator;
     private static SoundPool mSoundPool;
     private static InlineModeType mInlineModeType = null;
@@ -147,25 +149,16 @@ public class ThemeManager {
         mThemeName = name;
         mDefaultStyleName = "light";
         clearSound();
-        mGlobals = JsePlatform.standardGlobals();
-        mGlobals.finder = mResourceFinder;
         try {
-            File base = new File(Config.getThemeDir(name), "main.lua");
-            if (!base.isFile()) base = new File("main.lua");
-            LuaValue func = mGlobals.loadfilex(base.isFile() ? base.getAbsolutePath() : "main.lua");
-            if (func.isfunction()) {
-                func.call();
-                try { LuaPatchManager.applyFile(mGlobals, mGlobals, base,
-                        () -> sendMsg(LuaPatchManager.updateMessage("主题"))); }
-                catch (Exception e) { sendMsg("主题补丁: " + e); }
-            } else {
-                sendMsg("setTheme " + func.tojstring());
-                func = mGlobals.loadfilex("themes/default/main.lua");
-                if (func.isfunction())
-                    func.call();
-            }
+            mGlobals = loadThemeGlobals(name);
         } catch (Exception e) {
-            sendMsg("setTheme " + e.toString());
+            sendMsg("主题加载失败，已回退默认主题：" + e);
+            try { mGlobals = loadBundledTheme(); mLoadedThemeName = "default"; }
+            catch (Exception fallbackError) {
+                Log.e("theme", "无法加载默认主题", fallbackError);
+                mGlobals = newThemeGlobals();
+                mLoadedThemeName = "default";
+            }
         }
         mDefaultStyleName = mGlobals.get("style").optjstring("light");
         String styleName = Config.getStyle(name, Config.getKeyboardState(), mDefaultStyleName);
@@ -189,6 +182,56 @@ public class ThemeManager {
         return theme.equals(mThemeName) ? mDefaultStyleName : "light";
     }
 
+    /** The style whose Lua table is currently active, after missing-file fallback. */
+    public static String getLoadedStyleName() {
+        return mLoadedStyleName;
+    }
+
+    /** The theme whose main.lua supplied the active root configuration. */
+    public static String getLoadedThemeName() {
+        return mLoadedThemeName;
+    }
+
+    private static Globals newThemeGlobals() {
+        Globals globals = JsePlatform.standardGlobals();
+        globals.finder = mResourceFinder;
+        return globals;
+    }
+
+    private static Globals loadBundledTheme() throws Exception {
+        Globals globals = newThemeGlobals();
+        LuaValue chunk = globals.loadfilex("themes/default/main.lua");
+        if (!chunk.isfunction()) throw new IllegalStateException("内置默认主题不可读取：" + chunk);
+        chunk.call();
+        mLoadedThemeName = "default";
+        return globals;
+    }
+
+    private static Globals loadThemeGlobals(String name) throws Exception {
+        File base = new File(Config.getThemeDir(name), "main.lua");
+        if (!base.isFile()) {
+            if (!"default".equals(name)) sendMsg("主题文件缺失，已回退默认主题：" + name);
+            return loadBundledTheme();
+        }
+        Globals globals = newThemeGlobals();
+        LuaValue chunk = globals.loadfilex(base.getAbsolutePath());
+        if (!chunk.isfunction()) throw new IllegalStateException("主题 Lua 文件不可读取：" + chunk);
+        chunk.call();
+        try {
+            LuaPatchManager.applyFile(globals, globals, base,
+                    () -> sendMsg(LuaPatchManager.updateMessage("主题")));
+        } catch (Exception patchError) {
+            // Discard a partially applied patch and reload only the base theme.
+            sendMsg("主题补丁已忽略：" + patchError);
+            globals = newThemeGlobals();
+            chunk = globals.loadfilex(base.getAbsolutePath());
+            if (!chunk.isfunction()) throw new IllegalStateException("主题 Lua 文件不可读取：" + chunk);
+            chunk.call();
+        }
+        mLoadedThemeName = name;
+        return globals;
+    }
+
     public static void setStyle(String name) {
         Config.setStyle(name);
         loadStyle(name);
@@ -198,35 +241,60 @@ public class ThemeManager {
         mStyle = null;
         mInlineModeType = null;
         clearSound();
-        mColor = new LuaTable(mGlobals);
-        LuaTable mt = new LuaTable(mGlobals);
-        mt.set("__index", mGlobals);
-        mColor.setmetatable(mt);
-        String path = "styles/" + name + "/main.lua";
-        try {
-            File base = new File(Config.getStyleDir(name), "main.lua");
-            if (!base.isFile()) base = new File(path);
-            LuaValue func = mGlobals.loadfilex(base.isFile() ? base.getAbsolutePath() : path, mColor);
-            if (func.isfunction()) {
-                func.call();
-                try { LuaPatchManager.applyFile(mGlobals, mColor, base,
-                        () -> sendMsg(LuaPatchManager.updateMessage("样式"))); }
-                catch (Exception e) { sendMsg("配色补丁: " + e); }
+        String requested = TextUtils.isEmpty(name) ? mDefaultStyleName : name;
+        String[] candidates = {requested, mDefaultStyleName, "light"};
+        for (int i = 0; i < candidates.length; i++) {
+            String candidate = candidates[i];
+            if (TextUtils.isEmpty(candidate)) continue;
+            boolean duplicate = false;
+            for (int j = 0; j < i; j++) if (candidate.equals(candidates[j])) duplicate = true;
+            if (duplicate) continue;
+            try {
+                mColor = loadStyleTable(candidate);
+                mLoadedStyleName = candidate;
                 return;
-            } else {
-                sendMsg("setStyle " + func.tojstring());
+            } catch (Exception e) {
+                sendMsg("样式「" + candidate + "」加载失败：" + e.getMessage());
             }
-        } catch (Exception e) {
-            sendMsg("setStyle " + e);
         }
-        try {
-            LuaValue func = mGlobals.loadfilex("themes/default/styles/light/main.lua", mColor);
-            if (func.isfunction()) {
-                func.call();
+        mLoadedStyleName = "light";
+        mColor = newStyleTable();
+        Log.e("theme", "无法加载任何样式；使用空样式默认值");
+    }
+
+    private static LuaTable newStyleTable() {
+        LuaTable color = new LuaTable(mGlobals);
+        LuaTable meta = new LuaTable(mGlobals);
+        meta.set("__index", mGlobals);
+        color.setmetatable(meta);
+        return color;
+    }
+
+    private static LuaTable loadStyleTable(String name) throws Exception {
+        String theme = TextUtils.isEmpty(mLoadedThemeName) ? Config.getTheme() : mLoadedThemeName;
+        File base = new File(Config.getThemeDir(theme), "styles/" + name + "/main.lua");
+        boolean localFile = base.isFile();
+        String path = localFile ? base.getAbsolutePath() : "themes/default/styles/" + name + "/main.lua";
+        LuaTable color = newStyleTable();
+        LuaValue chunk = mGlobals.loadfilex(path, color);
+        if (!chunk.isfunction()) throw new IllegalStateException("样式 Lua 文件不可读取：" + chunk);
+        chunk.call();
+        if (localFile) {
+            try {
+                LuaPatchManager.applyFile(mGlobals, color, base,
+                        () -> sendMsg(LuaPatchManager.updateMessage("样式")));
+            } catch (Exception patchError) {
+                // Style patches execute arbitrary Lua edits. Re-evaluate the
+                // base into a clean table so a failed patch cannot leak its
+                // earlier assignments into the active appearance.
+                sendMsg("样式补丁已忽略：" + patchError);
+                color = newStyleTable();
+                chunk = mGlobals.loadfilex(base.getAbsolutePath(), color);
+                if (!chunk.isfunction()) throw new IllegalStateException("样式 Lua 文件不可读取：" + chunk);
+                chunk.call();
             }
-        } catch (Exception e) {
-            Log.e("theme", "setStyle: " + e);
         }
+        return color;
     }
 
     public static Style getStyle() {
@@ -288,11 +356,12 @@ public class ThemeManager {
         return mInlineModeType;
     }
 
-    private static final DisplayMetrics mDisplayMetrics = Resources.getSystem().getDisplayMetrics();
-
     public static int dp2px(float f) {
+        TrimeService service = TrimeService.getInstance();
+        DisplayMetrics metrics = service == null ? LuaApplication.getInstance().getResources().getDisplayMetrics()
+                : service.getResources().getDisplayMetrics();
         return (int) (TypedValue.applyDimension(
-                TypedValue.COMPLEX_UNIT_SP, f, mDisplayMetrics));
+                TypedValue.COMPLEX_UNIT_SP, f, metrics));
     }
 
 

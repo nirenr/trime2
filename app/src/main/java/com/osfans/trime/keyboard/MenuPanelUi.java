@@ -85,7 +85,7 @@ public final class MenuPanelUi {
         view.setGravity(Gravity.CENTER_VERTICAL);view.setSingleLine(true);view.setEllipsize(TextUtils.TruncateAt.END);view.setDuplicateParentStateEnabled(true);
         if(media!=null)media.font(view,face);return view;
     }
-    private GradientDrawable shape(LuaValue f,int fill){GradientDrawable d=new GradientDrawable();d.setColor(fill);d.setCornerRadius(dp(number(f,"corner_radius",6)));int stroke=number(f,"stroke_width",0);if(stroke>0)d.setStroke(dp(stroke),color(f,"stroke_color",0));return d;}
+    private GradientDrawable shape(LuaValue f,int fill){GradientDrawable d=new GradientDrawable();d.setColor(fill);float[] radii=Style.readCornerRadii(f.get("corner_radii"),context.getResources().getDisplayMetrics().density);if(radii==null)d.setCornerRadius(dp(number(f,"corner_radius",6)));else d.setCornerRadii(radii);int stroke=number(f,"stroke_width",0);if(stroke>0)d.setStroke(dp(stroke),color(f,"stroke_color",0));return d;}
     private void background(View target,LuaValue f){
         LuaValue value=f.istable()?f.get("background"):LuaValue.NIL;
         target.setBackground(shape(f,value.type()==LuaValue.TNUMBER?value.toint():0));
@@ -126,8 +126,11 @@ public final class MenuPanelUi {
         return icon(image,image,color,size);
     }
     private TextView icon(String image,String fallback,int color,int size){
+        return icon(image,fallback,fallback,color,size);
+    }
+    private TextView icon(String image,String fallback,String fallbackText,int color,int size){
         TextView view=text("",LuaValue.NIL,size,color);view.setGravity(Gravity.CENTER);view.setContentDescription(null);
-        SpannableString span=new SpannableString(" ");span.setSpan(new ImageSpan(new MenuIconDrawable(fallback,color,dp(size)),DynamicDrawableSpan.ALIGN_CENTER),0,1,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);view.setText(span);
+        SpannableString span=new SpannableString(" ");span.setSpan(new ImageSpan(new MenuIconDrawable(fallback,fallbackText,color,dp(size)),DynamicDrawableSpan.ALIGN_CENTER),0,1,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);view.setText(span);
         if(media!=null)media.icon(view,image,color,dp(size));return view;
     }
     public View header(boolean choosing,Runnable back,Runnable configure){
@@ -147,7 +150,7 @@ public final class MenuPanelUi {
     }
     public View entry(String label,String current,String image,Runnable click){
         LuaValue f=face("entry");LinearLayout tile=column();tile.setGravity(Gravity.CENTER);tile.setPadding(dp(3),dp(3),dp(3),dp(3));
-        tile.addView(icon(image,ink(f),22),new LinearLayout.LayoutParams(-1,dp(24)));
+        tile.addView(icon(image,image,label,ink(f),22),new LinearLayout.LayoutParams(-1,dp(24)));
         TextView title=text(label,f,number(f,"text_size",12),ink(f));title.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams tp=new LinearLayout.LayoutParams(-1,-2);tp.topMargin=dp(2);tile.addView(title,tp);
         TextView value=text(current,f,number(f,"secondary_text_size",11),muted(f));value.setGravity(Gravity.CENTER);
@@ -239,7 +242,7 @@ public final class MenuPanelUi {
                 super.onMeasure(widthSpec,heightSpec);
             }
         };allowShadows(tile);tile.setOrientation(LinearLayout.VERTICAL);tile.setGravity(Gravity.CENTER);tile.setPadding(dp(3),dp(3),dp(3),dp(3));
-        TextView picture=icon(image,fallback,ink(f),iconSize);picture.setDuplicateParentStateEnabled(true);
+        TextView picture=icon(image,fallback,label,ink(f),iconSize);picture.setDuplicateParentStateEnabled(true);
         tile.addView(picture,new LinearLayout.LayoutParams(dp(plateWidth),dp(iconHeight)));
         if(menu.get("show_labels").optboolean(true)){
             TextView caption=text(label,f,number(f,"text_size",12),ink(f));caption.setGravity(Gravity.CENTER);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.topMargin=dp(3);tile.addView(caption,lp);

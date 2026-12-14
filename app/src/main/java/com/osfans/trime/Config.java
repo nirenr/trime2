@@ -12,6 +12,7 @@ import static android.content.res.Configuration.UI_MODE_NIGHT_YES;
 import android.content.SharedPreferences;
 import android.os.Build;
 import android.os.Environment;
+import android.text.TextUtils;
 import android.util.Log;
 import android.view.Gravity;
 
@@ -140,8 +141,16 @@ public class Config {
     }
 
     public static KeyboardState getKeyboardState() {
+        TrimeService service = TrimeService.getInstance();
+        // The IME service receives onConfigurationChanged and updates its
+        // orientation before reloading the theme. Application resources can
+        // briefly lag that callback, which would resolve the portrait theme,
+        // keyboard cache and geometry while the host is already landscape.
+        boolean landscape = service != null
+                ? service.isLandscape()
+                : LuaApplication.getInstance().getResources().getConfiguration().orientation == ORIENTATION_LANDSCAPE;
         return KeyboardState.of(
-                LuaApplication.getInstance().getResources().getConfiguration().orientation == ORIENTATION_LANDSCAPE,
+                landscape,
                 isFloatMode(), isSmallMode());
     }
 
@@ -212,7 +221,10 @@ public class Config {
     }
 
     private static boolean isNightMode() {
-        return (LuaApplication.getInstance().getResources().getConfiguration().uiMode & UI_MODE_NIGHT_MASK) == UI_MODE_NIGHT_YES;
+        TrimeService service = TrimeService.getInstance();
+        int mode = (service == null ? LuaApplication.getInstance().getResources()
+                : service.getResources()).getConfiguration().uiMode;
+        return (mode & UI_MODE_NIGHT_MASK) == UI_MODE_NIGHT_YES;
     }
 
     public static String getStyleKey() {
@@ -310,9 +322,13 @@ public class Config {
 
     /** 查找配色媒体：保留旧版相对路径，再查找配色专用媒体目录，最后回退主题。 */
     public static File findStyleMedia(String name, String folder) {
+        String loadedStyle = ThemeManager.getLoadedStyleName();
+        if (TextUtils.isEmpty(loadedStyle)) loadedStyle = getStyle();
+        String loadedTheme = ThemeManager.getLoadedThemeName();
+        if (TextUtils.isEmpty(loadedTheme)) loadedTheme = getTheme();
         return com.osfans.trime.theme.MediaResourcePaths.find(
-                new File(getStyleDir(getStyle())),
-                new File(getThemeDir(getTheme()), folder), folder, name);
+                new File(getThemeDir(loadedTheme), "styles/" + loadedStyle),
+                new File(getThemeDir(loadedTheme), folder), folder, name);
     }
 
     public static String findImagePath(String s) {
@@ -327,10 +343,14 @@ public class Config {
     }
 
     public static String getFontPath(String s) {
-        File f = new File(getStylePath(s));
+        String loadedTheme = ThemeManager.getLoadedThemeName();
+        if (TextUtils.isEmpty(loadedTheme)) loadedTheme = getTheme();
+        String loadedStyle = ThemeManager.getLoadedStyleName();
+        if (TextUtils.isEmpty(loadedStyle)) loadedStyle = getStyle();
+        File f = new File(getThemeDir(loadedTheme), "styles/" + loadedStyle + "/" + s);
         if (f.exists())
             return f.getAbsolutePath();
-        f = new File(getThemePath("fonts/" + s));
+        f = new File(getThemeDir(loadedTheme), "fonts/" + s);
         if (f.exists())
             return f.getAbsolutePath();
         f = new File(getDataDir(), "fonts/" + s);
@@ -503,10 +523,13 @@ public class Config {
     }
 
     public static float getKeyboardHeightScale() {
-        int height = LuaApplication.getInstance().getResources().getDisplayMetrics().heightPixels;
+        TrimeService service = TrimeService.getInstance();
+        int height = (service == null ? LuaApplication.getInstance().getResources()
+                : service.getResources()).getDisplayMetrics().heightPixels;
         float scale = Function.getPref(LuaApplication.getInstance()).getFloat(getKey("keyboard_height"), Function.getPref(LuaApplication.getInstance()).getFloat("keyboard_height", 1f));
+        if (Float.isNaN(scale) || Float.isInfinite(scale) || scale <= 0) scale = 1f;
         int raw=ThemeManager.getRawContentHeight();
-        if(raw*scale>height*0.95){
+        if(raw>0&&height>0&&raw*scale>height*0.95){
             return height*0.95f/raw;
         }
         return scale;

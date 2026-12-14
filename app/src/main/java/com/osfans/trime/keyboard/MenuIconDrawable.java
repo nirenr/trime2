@@ -6,9 +6,11 @@ import android.graphics.drawable.Drawable;
 /** Native line-icon fallback; theme PNGs with the same name take precedence. */
 public final class MenuIconDrawable extends Drawable {
     private final String name;
+    private final String fallbackText;
     private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final int size;
-    public MenuIconDrawable(String name,int color,int size){this.name=name;this.size=size;paint.setColor(color);paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(1.6f);paint.setStrokeCap(Paint.Cap.ROUND);paint.setStrokeJoin(Paint.Join.ROUND);setBounds(0,0,size,size);}
+    public MenuIconDrawable(String name,int color,int size){this(name,name,color,size);}
+    public MenuIconDrawable(String name,String fallbackText,int color,int size){this.name=name;this.fallbackText=fallbackText;this.size=size;paint.setColor(color);paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(1.6f);paint.setStrokeCap(Paint.Cap.ROUND);paint.setStrokeJoin(Paint.Join.ROUND);setBounds(0,0,size,size);}
     private void keyboard(Canvas c,float left,float top,float right,float bottom){
         c.drawRoundRect(left,top,right,bottom,1.5f,1.5f,paint);
         float width=right-left,height=bottom-top;
@@ -21,6 +23,11 @@ public final class MenuIconDrawable extends Drawable {
         paint.setStyle(Paint.Style.FILL);paint.setTextAlign(Paint.Align.CENTER);paint.setTextSize(18);paint.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
         float width=paint.measureText(text);if(width>22)paint.setTextSize(18*22/width);
         Paint.FontMetrics fm=paint.getFontMetrics();c.drawText(text,12,12-(fm.ascent+fm.descent)/2,paint);paint.setStyle(Paint.Style.STROKE);
+    }
+    private String firstGlyph(String text){
+        if(text==null||text.isEmpty())return "?";
+        int end=text.offsetByCodePoints(0,1);
+        return text.substring(0,end);
     }
     @Override public void draw(Canvas c){c.save();c.translate(getBounds().left,getBounds().top);c.scale(getBounds().width()/24f,getBounds().height()/24f);
         String glyph=name.startsWith("state:")?name.substring(6):name;
@@ -82,7 +89,10 @@ public final class MenuIconDrawable extends Drawable {
             case "语音":case "语 音":c.drawRoundRect(9,2,15,15,3,3,paint);c.drawArc(5,6,19,20,0,180,false,paint);c.drawLine(12,20,12,23,paint);break;
             case "撤销":Path undo=new Path();undo.moveTo(8,5);undo.lineTo(3,10);undo.lineTo(8,15);c.drawPath(undo,paint);c.drawArc(3,10,21,24,180,220,false,paint);break;
             case "▽":case "收起":Path down=new Path();down.moveTo(5,9);down.lineTo(12,16);down.lineTo(19,9);c.drawPath(down,paint);break;
-            default:if(name.startsWith("state:"))stateText(c,glyph);else{c.drawRoundRect(3,4,21,18,3,3,paint);c.drawLine(5,18,5,22,paint);c.drawLine(5,22,10,18,paint);}break;
+            // Unknown names are menu labels without a matching image or
+            // built-in glyph. Use their first character as the fallback so
+            // long labels never become a cramped full-name icon.
+            default:stateText(c,firstGlyph(name.startsWith("state:")?glyph:fallbackText));break;
         }c.restore();
     }
     @Override public int getIntrinsicWidth(){return size;}@Override public int getIntrinsicHeight(){return size;}

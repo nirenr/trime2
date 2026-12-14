@@ -39,7 +39,7 @@ final class PaletteResolver {
         }
         int i=p.lastIndexOf('.'); if(i<0)return null;
         String parent=p.substring(0,i), child=p.substring(i+1);
-        if (child.equals("pressed") || child.equals("hint") || child.equals("long_click") || child.equals("preview")) {
+        if (child.equals("pressed") || child.equals("hint") || child.equals("long_click") || child.equals("preview") || child.equals("mask")) {
             if (isKey(parent)) return parent;
         }
         if (p.equals("candidate.comment")) return "candidate";
