@@ -127,6 +127,7 @@ public class RootInputView extends FrameLayout {
                 ViewGroup.LayoutParams lp=mCenterLayout.getLayoutParams();
                 if(lp.width!=width){lp.width=width;mCenterLayout.setLayoutParams(lp);}
                 if(Config.isFloatMode())mRoot.setTranslationX(Math.max(0,Math.min(mRoot.getTranslationX(),available-width)));
+                else mCenterLayout.setTranslationX(0);
             }
         }
         try {
@@ -150,7 +151,9 @@ public class RootInputView extends FrameLayout {
         boolean floatMode = Config.isFloatMode();
         setClipChildren(false);
         setClipToPadding(false);
-        mHasComposition = ThemeManager.getStyle().hasKey("composition");
+        // Style.hasKey checks only this table's raw fields. Composition can be
+        // inherited from the theme main.lua, so inspect the resolved value.
+        mHasComposition = ThemeManager.getStyle().get("composition").istable();
         mCompositionMinLength = ThemeManager.getStyle().getStyle("composition").getInt("min_length");
 
         mShowExtractedCandidatesView = false;
@@ -201,11 +204,12 @@ public class RootInputView extends FrameLayout {
                         case MotionEvent.ACTION_DOWN:
                             mLastX = event.getRawX();
                             mLastW = mCenterLayout.getWidth();
+                            mWidth = mLastW;
                             break;
                         case MotionEvent.ACTION_MOVE:
                             if (isSelected()) {
                                 float x = event.getRawX();
-                                mWidth = (mLastW - (x - mLastX));
+                                mWidth = clampKeyboardWidth(mLastW - (x - mLastX), mMaxWidth);
                                 mCenterLayout.setScaleX(mWidth / mLastW);
                                 mCenterLayout.setTranslationX(-(mWidth - mLastW) / 2);
                                 mLeftButton.setTranslationX(-(mWidth - mLastW));
@@ -255,11 +259,12 @@ public class RootInputView extends FrameLayout {
                         case MotionEvent.ACTION_DOWN:
                             mLastX = event.getRawX();
                             mLastW = mCenterLayout.getWidth();
+                            mWidth = mLastW;
                             break;
                         case MotionEvent.ACTION_MOVE:
                             if (isSelected()) {
                                 float x = event.getRawX();
-                                mWidth = (mLastW + (x - mLastX));
+                                mWidth = clampKeyboardWidth(mLastW + (x - mLastX), mMaxWidth);
                                 mCenterLayout.setScaleX(mWidth / mLastW);
                                 mCenterLayout.setTranslationX((mWidth - mLastW) / 2);
                                 mRightButton.setTranslationX((mWidth - mLastW));
@@ -406,7 +411,7 @@ public class RootInputView extends FrameLayout {
         mPreedit = composition;
         mRepositionPreedit = composition::reposition;
         winPos = mPreedit.getWindowsPosition();
-        Style preeditColor = ThemeManager.getStyle().getStyle("preedit");
+        Style preeditColor = ThemeManager.getStyle().getStyle("composition", ThemeManager.getStyle().getStyle("preedit"));
         mPreedit.setTextColor(preeditColor.getTextColor(0xffaaaaaa));
         mPreedit.setBackground(preeditColor.getBackground(0xff888888));
         mPreedit.setTextSize(TypedValue.COMPLEX_UNIT_DIP, preeditColor.getTextSize(18));
@@ -494,6 +499,7 @@ public class RootInputView extends FrameLayout {
                             mLastY = event.getRawY();
                             mLastH = mInputView.getHeight();
                             mLastW = mCenterLayout.getWidth();
+                            mWidth = mLastW;
                             mX = mRoot.getTranslationX();
                             mY = mRoot.getTranslationY();
                             break;
@@ -506,7 +512,7 @@ public class RootInputView extends FrameLayout {
                                     mInputView.setTranslationY((mLastH - mHeight) / 2);
                                     mCandidateView.setTranslationY((mLastH - mHeight));
                                     float x = event.getRawX();
-                                    mWidth = (mLastW + (x - mLastX));
+                                    mWidth = clampKeyboardWidth(mLastW + (x - mLastX), mMaxWidth);
                                     mCenterLayout.setScaleX(mWidth / mLastW);
                                     mCenterLayout.setTranslationX((mWidth - mLastW) / 2);
                                     mRightButton.setTranslationX((mWidth - mLastW));
@@ -534,21 +540,11 @@ public class RootInputView extends FrameLayout {
                     return false;
                 }
             });
-            mRoot.setX(Config.getFloatModeX());
-            if (mRoot.getX() < 0) {
-                mRoot.setX(0);
-            }
-            if (mRoot.getX() + trime.getWidth() > trime.getMaxWidth()) {
-                mRoot.setX(trime.getMaxWidth() - trime.getWidth());
-            }
-
-            mRoot.setY(Config.getFloatModeY());
-            if (mRoot.getY() < ThemeManager.getHeight() - trime.getHeight() + ThemeManager.getCandidateHeight()) {
-                mRoot.setY(ThemeManager.getHeight() - trime.getHeight() + ThemeManager.getCandidateHeight());
-            }
-            if (mRoot.getY() > 0) {
-                mRoot.setY(0);
-            }
+            mRoot.setTranslationX(Config.getFloatModeX());
+            mRoot.setTranslationY(Config.getFloatModeY());
+            // Width and height may still be zero before first layout. Reapply
+            // the saved position against the newly measured rotation bounds.
+            mRoot.post(this::clampFloatPosition);
         } else {
             KeyView hide = mCandidateView.getToolbar().getHide();
             hide.setOnLongClickListener(new OnLongClickListener() {
@@ -590,7 +586,7 @@ public class RootInputView extends FrameLayout {
                                 mCandidateView.setTranslationY((mLastH - mHeight));
                                 if (Config.isSmallMode()) {
                                     float x = event.getRawX();
-                                    mWidth = (mLastW + (x - mLastX));
+                                    mWidth = clampKeyboardWidth(mLastW + (x - mLastX), mMaxWidth);
                                     mCenterLayout.setScaleX(mWidth / mLastW);
                                     mCenterLayout.setTranslationX((mWidth - mLastW) / 2);
                                     mRightButton.setTranslationX((mWidth - mLastW));
@@ -619,6 +615,29 @@ public class RootInputView extends FrameLayout {
             mCandidateView.setVisibility(VISIBLE);
         refreshRuntimeOptions();
         if (candidatesOnly) setCandidatesOnly(true);
+        mRepositionAfterLayout = true;
+        requestLayout();
+    }
+
+    private static float clampKeyboardWidth(float width, int available) {
+        if (available <= 0) return Math.max(1, width);
+        float minimum = Math.max(1, available * 0.2f);
+        return Math.max(minimum, Math.min(available, width));
+    }
+
+    private void clampFloatPosition() {
+        if (mRoot == null || mCenterLayout == null) return;
+        int availableWidth = mMaxWidth > 0 ? mMaxWidth : mService.getMaxWidth();
+        int keyboardWidth = Math.min(mCenterLayout.getWidth(), availableWidth);
+        float x = Math.max(0, Math.min(mRoot.getTranslationX(), Math.max(0, availableWidth - keyboardWidth)));
+        if (Float.compare(mRoot.getTranslationX(), x) != 0) mRoot.setTranslationX(x);
+
+        int availableHeight = getHeight();
+        int keyboardHeight = mRoot.getHeight();
+        if (availableHeight <= 0 || keyboardHeight <= 0) return;
+        float minY = Math.min(0, keyboardHeight - availableHeight);
+        float y = Math.max(minY, Math.min(0, mRoot.getTranslationY()));
+        if (Float.compare(mRoot.getTranslationY(), y) != 0) mRoot.setTranslationY(y);
     }
 
     /** 仅虚拟键盘可见时使用主题导航栏色；进入候选模式时还原此前的颜色。 */
@@ -715,6 +734,7 @@ public class RootInputView extends FrameLayout {
     @Override
     protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
         super.onLayout(changed, left, top, right, bottom);
+        if (changed && Config.isFloatMode()) clampFloatPosition();
         if (mCandidatesOnly || mRepositionAfterLayout) {
             if (mRepositionPreedit != null) mRepositionPreedit.run();
             if (mCandidatesOnly) positionHardwareCloud();

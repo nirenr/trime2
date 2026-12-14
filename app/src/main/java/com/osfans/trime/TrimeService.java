@@ -571,18 +571,23 @@ public class TrimeService extends InputMethodService {
         mPhysicalKeyboardKnown = false;
         Configuration previous=mLastConfiguration;
         boolean sizeChanged=previous==null||previous.screenWidthDp!=newConfig.screenWidthDp
-                ||previous.screenHeightDp!=newConfig.screenHeightDp||previous.densityDpi!=newConfig.densityDpi;
-        mLastConfiguration=new Configuration(newConfig);
-        super.onConfigurationChanged(newConfig);
+                ||previous.screenHeightDp!=newConfig.screenHeightDp||previous.densityDpi!=newConfig.densityDpi
+                ||Float.compare(previous.fontScale,newConfig.fontScale)!=0;
         boolean orientationChanged = orientation != newConfig.orientation;
         boolean appearanceChanged = orientationChanged || uiMode != newConfig.uiMode;
+        mLastConfiguration=new Configuration(newConfig);
+        orientation = newConfig.orientation;
+        uiMode = newConfig.uiMode;
         if (orientationChanged) {
             // Clear composing text and candidates for orientation change.
             escape();
-            orientation = newConfig.orientation;
         }
-        uiMode = newConfig.uiMode;
+        // The framework can synchronously call onStartInput/onStartInputView
+        // from super. Those callbacks must already see the new theme, inline
+        // preedit mode and keyboard, rather than the previous orientation's.
         if (appearanceChanged||sizeChanged) reloadTheme();
+        if(mRootInputView!=null)mRootInputView.resetCursorAnchor();
+        super.onConfigurationChanged(newConfig);
         updateInputHostSize(mSoftInputHost);
         if(mRootInputView!=null){
             if(mRootInputView.getParent()==mHardwareCandidatesHost)attachInputRoot(mHardwareCandidatesHost,true);

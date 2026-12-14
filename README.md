@@ -4,7 +4,7 @@
 
 开发者：[nirenr](https://github.com/nirenr)
 
-[项目仓库](https://github.com/nirenr/trime2) · [版本下载](https://github.com/nirenr/trime2/releases) · [Rime 输入法引擎](https://github.com/rime/librime)
+[项目仓库](https://github.com/nirenr/trime2) · [版本下载](https://github.com/nirenr/trime2/releases) · [更新日志](CHANGELOG.zh-CN.md) · [Rime 输入法引擎](https://github.com/rime/librime)
 
 中文兔将 Rime 的输入方案与 Android 键盘的外观、布局和交互相结合。输入规则由 Rime 管理，主题、配色及键盘布局则由 Lua 配置控制。既可以直接使用内置配置，也可以通过可视化编辑器打造自己的输入法，无需从头编写主题代码。
 
@@ -78,11 +78,11 @@ Documents/rime/
 name = "我的主题"
 author = "nirenr"
 style = "light"
-keyboard = "qwerty26"
+local def_keyboard = "qwerty26"
 
 function get_keyboard(id, alphabet)
     if id == "" then
-        return keyboard
+        return def_keyboard
     end
     if string.find(alphabet, "%d") then
         return "qwerty36"
@@ -90,7 +90,7 @@ function get_keyboard(id, alphabet)
     if string.find(alphabet, "/") then
         return "qwerty27"
     end
-    return keyboard
+    return def_keyboard
 end
 ```
 
@@ -99,7 +99,7 @@ end
 | `name` | 主题显示名称 |
 | `author` | 作者 |
 | `style` | 默认配色目录名，不含路径 |
-| 示例变量 `keyboard` | 供示例中的 `get_keyboard()` 返回的默认布局名；变量名可自定，不是引擎固定读取的主题属性 |
+| 局部变量 `def_keyboard` | 供示例中的 `get_keyboard()` 返回的默认布局名；变量名可自定，使用局部变量避免与样式中的 `keyboard` 表冲突 |
 | `get_keyboard(id, alphabet)` | 根据方案 ID 和编码字符集选择键盘；用户手动指定的键盘优先 |
 | `action_labels` | 输入框不同动作对应的回车键标签 |
 | `preset_keys` | 可被键盘及工具栏引用的预设事件 |
@@ -406,7 +406,7 @@ keys = {
 
 ### 2. 主题入口的完整使用方法
 
-主题目录名是配置 ID，`name` 是面向用户的名称。`style` 对应 `styles/` 下的目录。`get_keyboard(id, alphabet)` 是根据 Rime 方案选择布局的函数，不用于修改方案本身；其返回值对应 `keyboards/` 下不带 `.lua` 的文件名。上例中的 `keyboard` 只是该函数使用的默认值变量，变量名可自定，引擎不直接读取它。例如返回 `number` 时，应存在 `keyboards/number.lua` 或相应内置布局。
+主题目录名是配置 ID，`name` 是面向用户的名称。`style` 对应 `styles/` 下的目录。`get_keyboard(id, alphabet)` 是根据 Rime 方案选择布局的函数，不用于修改方案本身；其返回值对应 `keyboards/` 下不带 `.lua` 的文件名。上例中的 `def_keyboard` 是该函数使用的局部默认值变量，引擎不直接读取它；不要用全局 `keyboard` 字符串保存默认布局，以免与样式中的 `keyboard` 配置表冲突。例如返回 `number` 时，应存在 `keyboards/number.lua` 或相应内置布局。
 
 回车标签由 `action_labels` 定义：
 

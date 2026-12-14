@@ -252,7 +252,12 @@ public class KeyView extends FrameLayout implements View.OnClickListener {
         if (pressed) {
             // 2. 将此 KeyView 自身在父容器中的 Z 轴提升（防止自身及子 View/遮罩被后刷新的 View 遮挡）
             float z = mMaskStyle.getTranslationZ();
-            setTranslationZ(z >= 0 ? pressedZ + z : -pressedZ + z);
+            // Keep the key and its popup preview above neighboring keys. The
+            // mask's Z value is relative to the key contents; applying a
+            // negative value to this outer view also lowers keyPreview, which
+            // makes the preview render behind neighboring keys.
+            setTranslationZ(pressedZ + Math.max(0f, z));
+            mMaskView.setTranslationZ(z);
             mMaskView.setVisibility(VISIBLE);
             // 按下特效：透明度淡入，配合微小的缩放效果
             mMaskView.setAlpha(0f);

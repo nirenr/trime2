@@ -8,13 +8,13 @@ final class PaletteCapabilities {
     private static final Set<String> KEYBOARD = set("key space enter enter2 functional");
     private static final Set<String> BUTTONS = set("toolbar.hide toolbar.key candidate.key candidate.expanded.key popup.key symbol.key symbol.text clipboard.key clipboard.item clipboard.phrase symbol.tool_bar.key clipboard.tool_bar.key candidate.expanded.tool_bar.key candidate.expanded.filter_bar.key");
     private static final Set<String> NON_KEY = set("keyboard popup candidate candidate.expanded candidate.comment candidate.expanded.comment symbol clipboard toolbar preedit composition symbol.tab_bar symbol.tool_bar clipboard.tab_bar clipboard.tool_bar candidate.expanded.filter_bar candidate.expanded.tool_bar");
-    private static final Set<String> FACE = set("background text_color text_size font gravity offset_x offset_y corner_radius stroke_color stroke_width elevation shadow_color press_animation_duration release_animation_duration");
-    private static final Set<String> PRESSED = set("background text_color corner_radius stroke_color stroke_width shadow_color scale_x scale_y translation_x translation_y translation_z");
-    private static final Set<String> PREVIEW = set("background text_color text_size corner_radius stroke_color stroke_width elevation shadow_color width height scale_x scale_y animation_duration");
-    private static final Set<String> MASK = set("background corner_radius stroke_color stroke_width width height show scale_x scale_y translation_x translation_y translation_z press_animation_duration release_animation_duration");
+    private static final Set<String> FACE = set("background text_color text_size font gravity offset_x offset_y corner_radius corner_radii stroke_color stroke_width elevation shadow_color press_animation_duration release_animation_duration");
+    private static final Set<String> PRESSED = set("background text_color corner_radius corner_radii stroke_color stroke_width shadow_color scale_x scale_y translation_x translation_y translation_z");
+    private static final Set<String> PREVIEW = set("background text_color text_size corner_radius corner_radii stroke_color stroke_width elevation shadow_color width height scale_x scale_y animation_duration");
+    private static final Set<String> MASK = set("background corner_radius corner_radii stroke_color stroke_width width height show scale_x scale_y translation_x translation_y translation_z press_animation_duration release_animation_duration");
     private static final Set<String> HINT = set("show text_color text_size font offset_x offset_y");
     private static final Set<String> FEEDBACK = set("sound_enabled sound_effect vibration_enabled");
-    private static final Set<String> COMPOSITION_KEY = set("background text_color text_size hint.text_color hint.text_size pressed.hint.text_color");
+    private static final Set<String> COMPOSITION_KEY = set("background text_color text_size corner_radius corner_radii hint.text_color hint.text_size pressed.hint.text_color");
     private static final Set<String> DIRECTIONS = set("up down left right");
     private final Set<String> toolbarHints=new HashSet<>();
     private boolean toolbarEvents;
@@ -52,7 +52,7 @@ final class PaletteCapabilities {
             for(String part:new String[]{"key","entry","switch","schema","title"})if(field.startsWith(part+".")){
                 String leaf=field.substring(part.length()+1);
                 if(leaf.equals("liquid_glass")||leaf.equals("glass_highlight_only")||GlassFields.MATERIAL.containsKey(leaf)||leaf.equals("press_animation_duration")||leaf.equals("release_animation_duration"))return true;
-                return set("background text_color text_size font corner_radius stroke_color stroke_width elevation shadow_color pressed.background pressed.text_color secondary_text_color secondary_text_size label_text_size icon icon_color icon_background_color config_icon back_icon group_icon schema_icon theme_icon style_icon").contains(leaf)
+                return set("background text_color text_size font corner_radius corner_radii stroke_color stroke_width elevation shadow_color pressed.background pressed.text_color secondary_text_color secondary_text_size label_text_size icon icon_color icon_background_color config_icon back_icon group_icon schema_icon theme_icon style_icon").contains(leaf)
                         ||leaf.equals("height")&&!part.equals("key");
             }
             return !field.contains(".")&&!field.equals("keys");
