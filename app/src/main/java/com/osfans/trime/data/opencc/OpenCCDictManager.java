@@ -121,6 +121,27 @@ public final class OpenCCDictManager {
         }
     }
 
+    /** Group dictionaries are published with build/. Bundled shared dictionaries are replaced atomically. */
+    public static List<String> buildForDeployment(File privateUserDir) throws IOException {
+        File[] shared = sharedDir.listFiles((dir, name) -> name.endsWith(".txt"));
+        if (shared != null) for (File source : shared) {
+            TextDictionary text = new TextDictionary(source);
+            File target = new File(sharedDir, text.getName() + ".ocd2");
+            if (target.length() > 0 && target.lastModified() >= source.lastModified()) continue;
+            File temp = File.createTempFile(".deploy-", ".ocd2", sharedDir);
+            try {
+                text.toOpenCCDictionary(temp);
+                if (!temp.renameTo(target)) throw new IOException("无法发布共享词典：" + target);
+            } finally { temp.delete(); }
+        }
+        List<String> generated = new ArrayList<>();
+        File[] sources = new File(privateUserDir, "opencc").listFiles((dir, name) -> name.endsWith(".txt"));
+        if (sources != null) for (File source : sources) {
+            generated.add(new TextDictionary(source).toOpenCCDictionary().getFile().getName());
+        }
+        return generated;
+    }
+
     public static OpenCCDictionary importFromInputStream(InputStream stream, String name) throws IOException {
         File tempFile = new File(LuaApplication.getInstance().getCacheDir(), name);
 

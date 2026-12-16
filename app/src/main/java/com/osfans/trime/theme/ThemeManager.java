@@ -218,8 +218,8 @@ public class ThemeManager {
         if (!chunk.isfunction()) throw new IllegalStateException("主题 Lua 文件不可读取：" + chunk);
         chunk.call();
         try {
-            LuaPatchManager.applyFile(globals, globals, base,
-                    () -> sendMsg(LuaPatchManager.updateMessage("主题")));
+            LuaPatchManager.applyFileWithUpdate(globals, globals, base,
+                    token -> notifyPatchUpdated(base,"主题",token));
         } catch (Exception patchError) {
             // Discard a partially applied patch and reload only the base theme.
             sendMsg("主题补丁已忽略：" + patchError);
@@ -281,8 +281,8 @@ public class ThemeManager {
         chunk.call();
         if (localFile) {
             try {
-                LuaPatchManager.applyFile(mGlobals, color, base,
-                        () -> sendMsg(LuaPatchManager.updateMessage("样式")));
+                LuaPatchManager.applyFileWithUpdate(mGlobals, color, base,
+                        token -> notifyPatchUpdated(base,"样式",token));
             } catch (Exception patchError) {
                 // Style patches execute arbitrary Lua edits. Re-evaluate the
                 // base into a clean table so a failed patch cannot leak its
@@ -295,6 +295,12 @@ public class ThemeManager {
             }
         }
         return color;
+    }
+
+    private static void notifyPatchUpdated(File base,String kind,String token){
+        if(TrimeService.getInstance()==null)return;
+        com.osfans.trime.editor.LuaPatchNotices.notifyOnce(base,token,
+                () -> sendMsg(LuaPatchManager.updateMessage(kind)));
     }
 
     public static Style getStyle() {

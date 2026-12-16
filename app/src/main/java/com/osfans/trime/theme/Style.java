@@ -92,7 +92,9 @@ public class Style {
     public Drawable getDrawable(String key) {
         LuaValue v = mTable.get(key);
         float radiusPx = getCornerRadius(0f);
-        if (v.isint()) {
+        // ARGB literals such as 0xffeeeeee are positive 32-bit colors stored
+        // in Lua's 64-bit integer type. Check integrality, not Java int range.
+        if (v.islong()) {
             return createGradientDrawable(v.toint(),radiusPx,dp2px((float) mTable.get("stroke_width").optdouble(0)), mTable.get("stroke_color").optint(0));
         } else if (v.isstring()) {
             File file = Config.findStyleMedia(v.tojstring(), "images");
@@ -104,7 +106,7 @@ public class Style {
     public Drawable getDrawable(String key, int def) {
         LuaValue v = mTable.get(key);
         float radiusPx = getCornerRadius(0f);
-        if (v.isint()) {
+        if (v.islong()) {
             return createGradientDrawable(v.toint(),radiusPx,dp2px((float) mTable.get("stroke_width").optdouble(0)), mTable.get("stroke_color").optint(0));
         } else if (v.isstring()) {
             File file = Config.findStyleMedia(v.tojstring(), "images");

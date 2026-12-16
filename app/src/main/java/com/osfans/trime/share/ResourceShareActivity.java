@@ -33,7 +33,11 @@ import android.widget.Toast;
 import com.androlua.LuaApplication;
 import com.osfans.trime.Config;
 import com.osfans.trime.R;
+import com.osfans.trime.TrimeService;
 import com.osfans.trime.core.DataManager;
+import com.osfans.trime.core.Rime;
+import com.osfans.trime.editor.OnlineRecipeYaml;
+import com.osfans.trime.editor.SchemaDocument;
 import com.osfans.trime.editor.EditorActivity;
 import com.osfans.trime.ui.EdgeToEdge;
 import com.osfans.trime.ui.HomeAppearance;
@@ -61,6 +65,7 @@ import java.util.HashSet;
 import java.util.Locale;
 import java.util.List;
 import java.util.Map;
+import java.util.LinkedHashSet;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.Callable;
@@ -73,6 +78,9 @@ public final class ResourceShareActivity extends Activity {
     public static final String EXTRA_DYNAMIC_COLOR = "dynamic_color";
     public static final String EXTRA_MODE = "resource_mode";
     public static final String EXTRA_ONLINE_ARCHIVE = "online_archive";
+    static final String EXTRA_DEPLOY_REQUESTED = "deploy_requested";
+    static final String EXTRA_DEPLOY_STARTED = "deploy_started";
+    static final String EXTRA_DEPLOY_CONFIG_ERROR = "deploy_config_error";
     public static final String EXTRA_MANAGED_FILE = "managed_file";
     public static final String EXTRA_MANAGED_CATEGORY = "managed_category";
     public static final String EXTRA_MANAGED_STYLE_THEME = "managed_style_theme";
@@ -130,6 +138,23 @@ public final class ResourceShareActivity extends Activity {
 
     private interface Result<T> { void accept(T result); }
     private interface Failure { void accept(Exception error); }
+
+    private static final class DeploySchema {
+        final String id, label;
+        boolean selected;
+        DeploySchema(String id, String label, boolean selected) {
+            this.id = id; this.label = label; this.selected = selected;
+        }
+    }
+
+    private static final class InstallOutcome {
+        final ResourceArchive.InstallResult result;
+        final boolean deploymentStarted;
+        final String selectionError;
+        InstallOutcome(ResourceArchive.InstallResult result, boolean deploymentStarted, String selectionError) {
+            this.result = result; this.deploymentStarted = deploymentStarted; this.selectionError = selectionError;
+        }
+    }
 
     // ==================== 页面及生命周期 ====================
 
@@ -941,37 +966,218 @@ public final class ResourceShareActivity extends Activity {
         if (sharedConflicts > 0) message += "\n\n已选择 " + sharedConflicts
                 + " 个与共享目录内容不同的文件，导入后本组将优先使用新文件。";
         if (selected.size() < plan.files.size()) message += "\n\n部分导入可能需要补充依赖或检查版本兼容性。";
-        dialog().setTitle("确认导入所选文件").setMessage(message)
+        AlertDialog.Builder confirmation = dialog().setTitle("确认导入所选文件").setMessage(message)
                 .setNegativeButton("返回列表", (d, w) -> showImportFiles(data, type, destination, plan, selected))
-                .setPositiveButton("确认导入", (d, w) -> install(data, type, destination, plan, selected))
-                .setOnCancelListener(d -> showImportFiles(data, type, destination, plan, selected)).show();
+                .setPositiveButton("确认导入", (d, w) -> install(data, type, destination, plan, selected, false, null))
+                .setOnCancelListener(d -> showImportFiles(data, type, destination, plan, selected));
+        if (type == Type.SCHEMA || type == Type.GROUP) {
+            confirmation.setNeutralButton("导入并部署", (d, w) -> chooseDeploySchemas(data, type, destination, plan, selected));
+        }
+        confirmation.show();
+    }
+
+    private void chooseDeploySchemas(ResourceArchive.PackageData data, Type type, String destination,
+                                     ImportPlan plan, Set<String> selectedFiles) {
+        runTask("正在读取可用方案…", () -> deploySchemas(data, destination, plan, selectedFiles), choices -> {
+            if (choices.isEmpty()) {
+                dialog().setTitle("没有可部署的方案")
+                        .setMessage("导入所选文件后没有找到可用的 .schema.yaml 方案。")
+                        .setPositiveButton("返回文件列表", (d, w) -> showImportFiles(data, type, destination, plan, selectedFiles))
+                        .show();
+                return;
+            }
+            showDeploySchemaChoices(data, type, destination, plan, selectedFiles, choices);
+        });
+    }
+
+    private List<DeploySchema> deploySchemas(ResourceArchive.PackageData data, String destination,
+                                              ImportPlan plan, Set<String> selectedFiles) throws IOException {
+        File target = new File(resourceRoot(Type.GROUP), destination);
+        Map<String, File> packageFiles = data.sourceFiles();
+        Set<String> available = new java.util.TreeSet<>();
+        addSchemaFiles(available, target);
+        addSchemaFiles(available, DataManager.getSharedDataDir());
+        for (String path : selectedFiles) {
+            if (path.indexOf('/') < 0 && path.endsWith(".schema.yaml"))
+                available.add(path.substring(0, path.length() - ".schema.yaml".length()));
+        }
+        List<String> defaults = null;
+        File packageCustom = packageFiles.get("default.custom.yaml");
+        ImportFile customStatus = importFile(plan, "default.custom.yaml");
+        if (packageCustom != null && customStatus != null && selectedFiles.contains("default.custom.yaml")
+                && customStatus.status.selectable()) {
+            defaults = readSchemaList(packageCustom, true);
+        }
+        if (defaults == null) defaults = readSchemaList(new File(target, "default.custom.yaml"), true);
+        if (defaults == null) {
+            File packageDefault = packageFiles.get("default.yaml");
+            ImportFile defaultStatus = importFile(plan, "default.yaml");
+            defaults = readSchemaList(new File(target, "default.yaml"), false);
+            if (packageDefault != null && defaultStatus != null && selectedFiles.contains("default.yaml")
+                    && defaultStatus.status.selectable()) {
+                List<String> packageDefaults = readSchemaList(packageDefault, false);
+                if (packageDefaults != null) defaults = packageDefaults;
+            }
+        }
+        if (defaults == null) defaults = readSchemaList(new File(DataManager.getSharedDataDir(), "default.yaml"), false);
+        Set<String> chosenByDefault = new LinkedHashSet<>();
+        if (defaults != null) chosenByDefault.addAll(defaults);
+        // A standalone imported schema is offered by default alongside the group's current choices.
+        if (packageCustom == null || customStatus == null || !selectedFiles.contains("default.custom.yaml")
+                || !customStatus.status.selectable()) {
+            for (String path : selectedFiles) {
+                if (path.indexOf('/') < 0 && path.endsWith(".schema.yaml"))
+                    chosenByDefault.add(path.substring(0, path.length() - ".schema.yaml".length()));
+            }
+        }
+        if (chosenByDefault.isEmpty()) chosenByDefault.addAll(available);
+        LinkedHashSet<String> displayOrder = new LinkedHashSet<>();
+        if (defaults != null) for (String id : defaults) if (available.contains(id)) displayOrder.add(id);
+        displayOrder.addAll(available);
+        List<DeploySchema> result = new ArrayList<>();
+        for (String id : displayOrder) {
+            if (!id.matches("[A-Za-z0-9_.-]+")) continue;
+            File schema = new File(target, id + ".schema.yaml");
+            if (!schema.isFile() && selectedFiles.contains(id + ".schema.yaml"))
+                schema = packageFiles.get(id + ".schema.yaml");
+            if (!schema.isFile()) schema = new File(DataManager.getSharedDataDir(), id + ".schema.yaml");
+            String label = id;
+            try { label = SchemaDocument.readMetadata(schema, null).getOrDefault("name", id); }
+            catch (RuntimeException ignored) { }
+            result.add(new DeploySchema(id, label + " · " + id, chosenByDefault.contains(id)));
+        }
+        if (result.stream().noneMatch(item -> item.selected) && !result.isEmpty()) result.get(0).selected = true;
+        return result;
+    }
+
+    private static ImportFile importFile(ImportPlan plan, String path) {
+        for (ImportFile file : plan.files) if (file.path.equals(path)) return file;
+        return null;
+    }
+
+    private static void addSchemaFiles(Set<String> ids, File directory) {
+        File[] files = directory.listFiles();
+        if (files == null) return;
+        for (File file : files) {
+            String name = file.getName();
+            if (!name.endsWith(".schema.yaml") || !file.isFile()) continue;
+            try {
+                if (file.getAbsoluteFile().equals(file.getCanonicalFile()))
+                    ids.add(name.substring(0, name.length() - ".schema.yaml".length()));
+            } catch (IOException ignored) { }
+        }
+    }
+
+    private static List<String> readSchemaList(File file, boolean custom) {
+        if (!file.isFile() || file.length() > 1024 * 1024) return null;
+        try (InputStream input = new FileInputStream(file)) {
+            byte[] bytes = new byte[(int) file.length()];
+            int offset = 0, read;
+            while (offset < bytes.length && (read = input.read(bytes, offset, bytes.length - offset)) != -1) offset += read;
+            Object root = OnlineRecipeYaml.read(new String(bytes, java.nio.charset.StandardCharsets.UTF_8));
+            if (!(root instanceof Map)) return null;
+            Object base = custom ? ((Map<?, ?>) root).get("patch") : root;
+            if (!(base instanceof Map)) return null;
+            Object schemas = ((Map<?, ?>) base).get("schema_list");
+            if (!(schemas instanceof List)) return null;
+            List<String> ids = new ArrayList<>();
+            for (Object item : (List<?>) schemas) {
+                if (!(item instanceof Map)) continue;
+                Object id = ((Map<?, ?>) item).get("schema");
+                if (id instanceof String && ((String) id).matches("[A-Za-z0-9_.-]+") && !ids.contains(id)) ids.add((String) id);
+            }
+            return ids;
+        } catch (IOException | RuntimeException ignored) {
+            return null;
+        }
+    }
+
+    private void showDeploySchemaChoices(ResourceArchive.PackageData data, Type type, String destination,
+                                         ImportPlan plan, Set<String> selectedFiles, List<DeploySchema> schemas) {
+        String[] labels = new String[schemas.size()];
+        boolean[] checked = new boolean[schemas.size()];
+        for (int i = 0; i < schemas.size(); i++) {
+            labels[i] = schemas.get(i).label;
+            checked[i] = schemas.get(i).selected;
+        }
+        AlertDialog choices = dialog().setTitle("选择启用并部署的方案")
+                .setMessage("选中的方案会写入目标方案组的启用列表；部署完成后可在方案管理中调整。")
+                .setMultiChoiceItems(labels, checked, (d, which, selected) -> schemas.get(which).selected = selected)
+                .setNegativeButton("返回", (d, w) -> confirmSelectedFiles(data, type, destination, plan, selectedFiles))
+                .setPositiveButton("导入并部署", null).create();
+        choices.setOnShowListener(d -> choices.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            List<String> selectedSchemas = new ArrayList<>();
+            for (DeploySchema schema : schemas) if (schema.selected) selectedSchemas.add(schema.id);
+            if (selectedSchemas.isEmpty()) {
+                Toast.makeText(this, "请至少选择一个要启用的方案", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            choices.dismiss();
+            install(data, type, destination, plan, selectedFiles, true, selectedSchemas);
+        }));
+        choices.show();
     }
 
     private void install(ResourceArchive.PackageData data, Type type, String destination,
-                         ImportPlan plan, Set<String> selected) {
+                         ImportPlan plan, Set<String> selected, boolean deployAfter, List<String> deploySchemas) {
+        boolean online = getIntent().hasExtra(EXTRA_ONLINE_ARCHIVE);
+        String importedSchema = type == Type.SCHEMA && deploySchemas != null && deploySchemas.contains(data.name)
+                && (selected.contains(data.name + ".schema.yaml")
+                || new File(plan.directory, data.name + ".schema.yaml").isFile()) ? data.name : null;
         runTask("正在复核并安装所选文件…", () -> {
             ResourceArchive.InstallResult result = ResourceArchive.installSelected(plan, selected, importHistory);
             closePendingImport();
-            return result;
-        }, result -> {
+            if (!deployAfter) return new InstallOutcome(result, false, null);
+            try {
+                importHistory.updateSchemaList(result.historyId, result.directory, deploySchemas);
+            } catch (IOException error) {
+                return new InstallOutcome(result, false, error.getMessage());
+            }
+            // Request deployment as soon as the import transaction commits, even if the screen closes.
+            return new InstallOutcome(result, startBackgroundDeployment(result.directory, importedSchema), null);
+        }, outcome -> {
+            ResourceArchive.InstallResult result = outcome.result;
             statusView.setText("导入成功：" + destination);
-            if(getIntent().hasExtra(EXTRA_ONLINE_ARCHIVE)){
-                setResult(RESULT_OK,new Intent().putExtra("installed_group",destination));
-                dialog().setTitle("导入成功").setMessage("方案组："+destination+"\n已安装 "+result.added+" 个文件。可在导入记录中查看或撤销本次导入。")
-                        .setPositiveButton("完成",(d,w)->finish()).setOnCancelListener(d->finish()).show();
-                return;
+            if (online) {
+                setResult(RESULT_OK, new Intent().putExtra("installed_group", destination)
+                        .putExtra(EXTRA_DEPLOY_REQUESTED, deployAfter)
+                        .putExtra(EXTRA_DEPLOY_STARTED, outcome.deploymentStarted)
+                        .putExtra(EXTRA_DEPLOY_CONFIG_ERROR, outcome.selectionError == null ? "" : outcome.selectionError));
             }
             String next;
-            switch (type) {
-                case THEME: next = "返回首页，在键盘主题中选择主题。"; break;
-                case TOOL: next = "返回首页，打开工具管理即可查看。"; break;
-                default: next = "请在首页选择目标方案组，进入管理方案启用所需方案，再部署。"; break;
+            if (deployAfter) {
+                next = outcome.selectionError != null
+                        ? "方案文件已导入，但启用列表更新失败。" + outcome.selectionError
+                        : outcome.deploymentStarted ? "已启动目标方案组的后台部署，可在通知栏查看进度。"
+                        : "引擎忙或尚未就绪，部署未启动。可稍后重试部署，文件已导入。";
+            } else if (type == Type.THEME) {
+                next = "返回首页，在键盘主题中选择主题。";
+            } else if (type == Type.TOOL) {
+                next = "返回首页，打开工具管理即可查看。";
+            } else {
+                next = online ? "返回下载页后可选择启用方案组。"
+                        : "请在首页选择目标方案组，进入管理方案启用所需方案，再部署。";
             }
-            dialog().setTitle("导入成功")
-                    .setMessage("目标：" + result.directory.getName() + "\n新增 " + result.added
-                            + " 个文件，未导入 " + (plan.files.size() - result.added)
-                            + " 个文件。\n可在首页「导入记录」查看或撤销本次导入。\n\n" + next)
-                    .setPositiveButton("确定", null).show();
+            AlertDialog.Builder installed = dialog().setTitle("导入成功")
+                    .setMessage("目标：" + destination + "\n新增 " + result.added + " 个文件，未导入 "
+                            + (plan.files.size() - result.added) + " 个文件。\n可在导入记录中查看或撤销本次导入。\n\n" + next)
+                    .setPositiveButton("完成", (d, w) -> { if (online) finish(); });
+            if (online) installed.setOnCancelListener(d -> finish());
+            if (deployAfter && (!outcome.deploymentStarted || outcome.selectionError != null)) {
+                installed.setNeutralButton(outcome.selectionError == null ? "重试部署" : "重试更新", null);
+            }
+            AlertDialog receipt = installed.show();
+            if (deployAfter && (!outcome.deploymentStarted || outcome.selectionError != null)) {
+                receipt.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
+                    runTask("正在更新方案启用列表并启动部署…", () -> {
+                        importHistory.updateSchemaList(result.historyId, result.directory, deploySchemas);
+                        return startBackgroundDeployment(result.directory, importedSchema);
+                    }, started -> {
+                        if (started) receipt.setMessage("方案组：" + destination + "\n后台部署已启动，可在通知栏查看进度。");
+                        else Toast.makeText(this, "请先启用输入法，待引擎就绪或维护结束后重试", Toast.LENGTH_LONG).show();
+                    }, error -> Toast.makeText(this, "更新方案启用列表失败：" + error.getMessage(), Toast.LENGTH_LONG).show());
+                });
+            }
         }, error -> {
             // 保留解压结果；重新预检并尽量恢复勾选项，避免冲突状态过期或重复解压。
             dialog().setTitle("导入未完成").setMessage(error.getMessage())
@@ -980,6 +1186,17 @@ public final class ResourceShareActivity extends Activity {
                     .setPositiveButton("重新检查", (d, w) -> reviewImport(data, type, destination, selected))
                     .setOnCancelListener(d -> discardImport()).show();
         });
+    }
+
+    private boolean startBackgroundDeployment(File group, String importedSchema) {
+        TrimeService service = TrimeService.getInstance();
+        Rime rime = service == null ? null : service.getRime();
+        try {
+            return rime != null && rime.requestImportDeploy(group, importedSchema);
+        } catch (RuntimeException | LinkageError error) {
+            android.util.Log.e("ResourceShare", "无法启动方案部署", error);
+            return false;
+        }
     }
 
     private void discardImport() {

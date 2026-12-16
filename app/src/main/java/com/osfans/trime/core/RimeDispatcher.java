@@ -125,6 +125,10 @@ public final class RimeDispatcher {
     }
 
     public <T> T submit(Callable<T> block) {
+        return submit(block, () -> false);
+    }
+
+    <T> T submit(Callable<T> block, java.util.function.BooleanSupplier handoverInProgress) {
         // 工作线程内的嵌套调用不能提交给自己再等待。
         if (isWorkerThread()) {
             if (stopping) return null;
@@ -141,6 +145,9 @@ public final class RimeDispatcher {
         try {
             return task.get(JOB_WAITING_LIMIT, TimeUnit.MILLISECONDS);
         } catch (TimeoutException e) {
+            // A validated workspace may still be opening a large model. Replay queued
+            // input on the new session (or the restored session if activation fails).
+            if (handoverInProgress.getAsBoolean()) return awaitCompletion(task);
             // 只取消仍在队列里的任务；已进入 JNI 的任务不能强行中断。
             if (queue.remove(wrapped)) {
                 task.cancel(false);

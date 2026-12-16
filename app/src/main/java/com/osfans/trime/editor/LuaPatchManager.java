@@ -18,8 +18,14 @@ public final class LuaPatchManager {
         if(!name.endsWith(".lua")||isPatch(name)) throw new IllegalArgumentException("Not a base Lua file: "+base);
         return new File(base.getParentFile(),name.substring(0,name.length()-4)+".custom.lua");
     }
-    public static String read(File base) throws IOException {
-        File patch=file(base); return patch.exists()?readText(patch):"";
+    public static synchronized String read(File base) throws IOException {
+        File patch=file(base),parked=new File(patch.getParentFile(),patch.getName()+".write.bak");
+        if(parked.isFile()){
+            if(patch.exists()){
+                if(!parked.delete())throw new IOException("无法清理补丁写入备份："+parked);
+            }else if(!parked.renameTo(patch))throw new IOException("无法恢复补丁："+parked);
+        }
+        return patch.exists()?readText(patch):"";
     }
     private static String readText(File path) throws IOException {
         try(InputStream in=new FileInputStream(path);ByteArrayOutputStream out=new ByteArrayOutputStream()){
@@ -28,29 +34,114 @@ public final class LuaPatchManager {
         }
     }
     public static void apply(Globals globals,LuaTable env,String patch) {
-        if(!patch.trim().isEmpty())globals.load(patch,"@editor.custom.lua",env).call(env);
+        String body=body(patch);
+        if(!body.trim().isEmpty())globals.load(body,"@editor.custom.lua",env).call(env);
     }
-    private static final String BASE_HEADER="-- Trime editor base-sha256: ";
     private static final String MANAGED_HEADER="-- Trime editor: managed sidecar; final differences from base\n";
+    public static String body(String patch){return LuaPatchInfo.parse(patch).body;}
+    /** Compare executable contents and the original binding, ignoring reminder bookkeeping. */
+    public static boolean sameContent(String a,String b){
+        if(a.equals(b))return true;
+        try{
+            LuaPatchInfo left=LuaPatchInfo.parse(a),right=LuaPatchInfo.parse(b);
+            return left.body.equals(right.body)&&left.baseHash.equals(right.baseHash);
+        }catch(IllegalArgumentException invalid){return false;}
+    }
     /** Only editor-generated sidecars may be regenerated without an explicit source edit. */
     public static boolean isManaged(String patch){
-        if(patch.startsWith(BASE_HEADER)){int end=patch.indexOf('\n');patch=end<0?"":patch.substring(end+1);}
+        try{patch=body(patch);}catch(IllegalArgumentException invalid){return false;}
         return patch.startsWith(MANAGED_HEADER)||patch.startsWith(MANAGED_HEADER.replace("\n","\r\n"));
     }
     private static String fingerprint(String base) {
         try {byte[] bytes=MessageDigest.getInstance("SHA-256").digest(base.getBytes(StandardCharsets.UTF_8));StringBuilder out=new StringBuilder();for(byte b:bytes)out.append(String.format(Locale.ROOT,"%02x",b&255));return out.toString();}
         catch(NoSuchAlgorithmException e){throw new IllegalStateException(e);}
     }
-    /** Remember the original source so updates can be reported before replaying appearance patches. */
-    public static String bindToBase(String base,String delta){return delta.trim().isEmpty()?"":BASE_HEADER+fingerprint(base)+"\n"+delta;}
+    /** Remember the original source so later updates can be detected without discarding patches. */
+    public static String bindToBase(String base,String delta){return new LuaPatchInfo(body(delta),fingerprint(base),"","").serialize();}
     public static boolean isBaseUpdated(String base,String patch){
-        if(patch.startsWith(BASE_HEADER)){
-            int end=patch.indexOf('\n');String expected=patch.substring(BASE_HEADER.length(),end<0?patch.length():end).trim();
-            return !expected.equals(fingerprint(base));
-        }
-        return false;
+        LuaPatchInfo info=LuaPatchInfo.parse(patch);
+        return !info.body.trim().isEmpty()&&!info.baseHash.isEmpty()&&!info.baseHash.equals(fingerprint(base));
     }
-    public static String updateMessage(String kind){return kind+"已更新，如果显示异常请清理补丁。";}
+    /** Notice identity must not change the patch's original-base compatibility guard. */
+    public static String updateToken(String base,String patch){
+        return isBaseUpdated(base,patch)?fingerprint(base)+":"+fingerprint(body(patch)):"";
+    }
+    public static String updateToken(File base)throws IOException{return updateToken(readText(base),read(base));}
+    public static synchronized boolean isUpdateConfirmed(File base,String source,String patch)throws IOException{
+        String token=updateToken(source,patch);String current=read(base);
+        return !token.isEmpty()&&sameContent(current,patch)&&token.equals(LuaPatchInfo.parse(current).confirmed);
+    }
+    /** Returns true only when a new notice was persisted. No application code is evaluated here. */
+    public static synchronized boolean recordUpdate(File base,String token,boolean confirmed)throws IOException{
+        if(LuaPatchInfo.token(token).isEmpty())return false;
+        String source=readText(base),current=read(base);
+        if(!token.equals(updateToken(source,current)))throw new IOException("源码或补丁已变化，请重新打开后确认");
+        LuaPatchInfo info=LuaPatchInfo.parse(current);
+        if(token.equals(info.confirmed)||!confirmed&&token.equals(info.notified))return false;
+        String next=new LuaPatchInfo(info.body,info.baseHash,token,confirmed?token:info.confirmed).serialize();
+        replacePatch(base,source,current,next,false);
+        return true;
+    }
+    /** Canonical save carries forward only reminder state that still matches the current body. */
+    public static String prepareSave(String base,String patch,String latest){
+        LuaPatchInfo next=LuaPatchInfo.parse(patch),saved;
+        try{saved=LuaPatchInfo.parse(latest);}catch(IllegalArgumentException invalid){saved=new LuaPatchInfo("","","","");}
+        if(next.body.trim().isEmpty())return "";
+        String bound=next.baseHash.isEmpty()?fingerprint(base):next.baseHash;
+        LuaPatchInfo info=new LuaPatchInfo(next.body,bound,"","");
+        String token=updateToken(base,info.serialize());
+        return new LuaPatchInfo(next.body,bound,token.equals(saved.notified)?token:"",token.equals(saved.confirmed)?token:"").serialize();
+    }
+    public static synchronized String savePatch(File base,String expectedBase,String expectedPatch,String patch)throws IOException{
+        String latest=read(base);
+        if(!readText(base).equals(expectedBase)||!sameContent(latest,expectedPatch))throw new IOException("源码或补丁已变化，请重新打开后保存");
+        String saved=prepareSave(expectedBase,patch,latest);
+        if(!latest.equals(saved))replacePatch(base,expectedBase,latest,saved,true);
+        return saved;
+    }
+    /** Restore the old patch if replacement fails; read() also recovers an interrupted rename. */
+    private static void replacePatch(File base,String expectedBase,String expectedPatch,String next,boolean backup)throws IOException{
+        File target=file(base),parent=target.getParentFile();
+        File parked=new File(parent,target.getName()+".write.bak"),tmp=File.createTempFile("patch-write-", ".tmp",parent);
+        boolean moved=false,done=false;
+        try{
+            try(FileOutputStream out=new FileOutputStream(tmp)){out.write(next.getBytes(StandardCharsets.UTF_8));out.getFD().sync();}
+            if(!readText(base).equals(expectedBase)||!read(base).equals(expectedPatch))throw new IOException("文件已变化，未写入补丁");
+            if(backup&&target.exists())try(FileOutputStream out=new FileOutputStream(new File(parent,target.getName()+".editor.bak"))){
+                out.write(expectedPatch.getBytes(StandardCharsets.UTF_8));out.getFD().sync();
+            }
+            if(parked.exists()&&!parked.delete())throw new IOException("无法清理补丁写入备份");
+            // Deleting must not leave a recovery file that read() could resurrect.
+            if(next.isEmpty()){
+                if(target.exists()&&!target.delete())throw new IOException("无法移除补丁");
+                done=true;return;
+            }
+            if(target.exists()){if(!target.renameTo(parked))throw new IOException("无法替换补丁");moved=true;}
+            if(!tmp.renameTo(target))throw new IOException("无法保存补丁");
+            done=true;
+        }finally{
+            tmp.delete();
+            if(moved&&!done&&!parked.renameTo(target))throw new IOException("无法恢复补丁，备份位于："+parked);
+            if(done)parked.delete();
+        }
+    }
+    public static String updateMessage(String kind){return kind+"已更新，原有补丁已保留。如显示异常，可在编辑器中备份并清除补丁。";}
+    /** A reset is immediate, but always leaves a recoverable copy of the exact disk patch. */
+    public static synchronized File backupAndClear(File base,String expectedBase,String expectedPatch)throws IOException{
+        String current=read(base);
+        if(!readText(base).equals(expectedBase)||!sameContent(current,expectedPatch))
+            throw new IOException("源码或补丁已变化，请重新打开后操作");
+        File sidecar=file(base);
+        if(!sidecar.exists())return null;
+        File backup=File.createTempFile(sidecar.getName()+"-", ".editor.bak",sidecar.getParentFile());
+        try(FileOutputStream out=new FileOutputStream(backup)){
+            out.write(current.getBytes(StandardCharsets.UTF_8));out.getFD().sync();
+        }
+        if(!readText(base).equals(expectedBase)||!read(base).equals(current))
+            throw new IOException("文件已变化，未清除补丁");
+        if(!sidecar.delete())throw new IOException("无法清除补丁，备份位于："+backup.getAbsolutePath());
+        return backup;
+    }
     /** Source merging and keyboard array edits still require the exact original file. */
     public static void verifyBase(String base,String patch){
         if(isBaseUpdated(base,patch))throw new IllegalArgumentException("原始 Lua 文件已变化，请核对补丁或清除后重新编辑");
@@ -61,15 +152,22 @@ public final class LuaPatchManager {
     }
     /** Theme/style main.lua updates are advisory; keep trying the saved customization. */
     public static void applyFile(Globals globals,LuaTable env,File base,Runnable onUpdated) throws IOException {
+        applyFileWithUpdate(globals,env,base,onUpdated==null?null:token->onUpdated.run());
+    }
+    /** Reports the exact source/patch pair that was successfully applied, without re-reading files. */
+    public static void applyFileWithUpdate(Globals globals,LuaTable env,File base,java.util.function.Consumer<String> onUpdated) throws IOException {
         if(!base.isFile()||isPatch(base.getName()))return;
         String patch=read(base);
-        if(patch.startsWith(BASE_HEADER)){
+        String token="";
+        if(!LuaPatchInfo.parse(patch).baseHash.isEmpty()){
             String source=readText(base);
             if(base.getName().equals("main.lua")){
-                if(isBaseUpdated(source,patch)&&onUpdated!=null)onUpdated.run();
+                if(onUpdated!=null)token=updateToken(source,patch);
             }else verifyBase(source,patch);
         }
         apply(globals,env,patch);
+        // A broken patch must not be reported as a successfully retained update.
+        if(!token.isEmpty()&&onUpdated!=null)onUpdated.accept(token);
     }
     private static LuaValue nil(LuaValue v){return v==null?LuaValue.NIL:v;}
     private static boolean same(LuaValue a,LuaValue b){return nil(a).raweq(nil(b));}
@@ -93,7 +191,7 @@ public final class LuaPatchManager {
         throw new IllegalArgumentException("补丁无法序列化新建的 "+v.typename()+"；请使用补丁源码模式");
     }
     private static boolean scalar(LuaValue v){return v.isnil()||v.isboolean()||v.type()==LuaValue.TSTRING||v.isnumber();}
-    private static boolean identifier(String name){
+    static boolean identifier(String name){
         return name.matches("[A-Za-z_][A-Za-z0-9_]*")&&!Arrays.asList("and","break","case","catch","continue","default","defer","do","else","elseif","end","false","finally","for","function","goto","if","import","in","lambda","local","module","nil","not","or","repeat","return","switch","then","true","try","until","when","while").contains(name);
     }
     private static String index(String parent,LuaValue key){
@@ -105,6 +203,19 @@ public final class LuaPatchManager {
             double n=value.todouble();if(n>=0&&n<=0xffffffffL&&n==Math.rint(n))return String.format(Locale.ROOT,"0x%08X",(long)n);
         }
         return literal(value);
+    }
+    private static String fieldName(LuaValue key) {
+        return key.type() == LuaValue.TSTRING && identifier(key.tojstring())
+                ? key.tojstring() : "[" + literal(key) + "]";
+    }
+    static final int MAX_LITERAL_DEPTH = 6;
+    private static final List<String> ACTION_FIELD_ORDER = Arrays.asList(
+            "label", "icon", "click", "send", "command", "commit", "text", "option", "select",
+            "toggle", "states", "state_icons", "options", "default_label", "label_auto", "icon_auto", "icon_default");
+
+    private static int fieldOrder(LuaValue key) {
+        int index = ACTION_FIELD_ORDER.indexOf(key.tojstring());
+        return index < 0 ? ACTION_FIELD_ORDER.size() : index;
     }
     /** Capture original identities BEFORE executing edits. Array edits become final raw slots,
      * not replayed insert/remove operations. Existing objects (including functions) are referenced. */
@@ -136,6 +247,89 @@ public final class LuaPatchManager {
             final IdentityHashMap<LuaTable,Boolean> seen=new IdentityHashMap<>();
             final Set<String> names=new HashSet<>();
             final StringBuilder declarations=new StringBuilder(),writes=new StringBuilder(),metas=new StringBuilder();
+            private Set<LuaTable> shared;
+
+            // Scan once, on the first new plain table. Aliases may originate in
+            // another configuration branch, a table key or a metatable.
+            private void findShared(LuaTable table, Set<LuaTable> visited) {
+                if (!visited.add(table)) {
+                    shared.add(table);
+                    return;
+                }
+                for (LuaValue key : table.keys()) {
+                    if (key.istable()) findShared(key.checktable(), visited);
+                    LuaValue value = table.rawget(key);
+                    if (value.istable()) findShared(value.checktable(), visited);
+                }
+                LuaValue meta = table.getmetatable();
+                if (meta != null && meta.istable()) findShared(meta.checktable(), visited);
+            }
+
+            // Inline only a tree of fresh, unshared data. A failed attempt emits nothing,
+            // so the normal writer can still preserve aliases, functions and inheritance.
+            private String tableLiteral(LuaTable table, String indent, int depth) {
+                if (depth > MAX_LITERAL_DEPTH || table.getClass() != LuaTable.class
+                        || origins.containsKey(table) || !nil(table.getmetatable()).isnil()) return null;
+                if (shared == null) {
+                    shared = Collections.newSetFromMap(new IdentityHashMap<>());
+                    findShared(root, Collections.newSetFromMap(new IdentityHashMap<>()));
+                }
+                if (shared.contains(table)) return null;
+
+                State state = new State(table);
+                List<LuaValue> keys = new ArrayList<>(state.entries.keySet());
+                if (keys.isEmpty()) return "{}";
+                // Keep record indices visible (keyboard rows, menu buttons, ...).
+                // Only a dense scalar sequence can omit every index.
+                boolean sequence = true;
+                for (int i = 0; i < keys.size(); i++) {
+                    LuaValue key = keys.get(i);
+                    if (key.type() != LuaValue.TNUMBER || key.todouble() != i + 1
+                            || !scalar(state.entries.get(key))) {
+                        sequence = false;
+                        break;
+                    }
+                }
+                if (!sequence) keys.sort((a, b) -> Integer.compare(fieldOrder(a), fieldOrder(b)));
+                List<String> fields = new ArrayList<>();
+                for (LuaValue key : keys) {
+                    if (!scalar(key)) return null;
+                    LuaValue value = state.entries.get(key);
+                    String text;
+                    if (value.istable()) {
+                        text = tableLiteral(value.checktable(), indent + "    ", depth + 1);
+                        if (text == null) return null;
+                    } else if (scalar(value)) {
+                        text = readableLiteral(key, value);
+                    } else {
+                        return null;
+                    }
+                    fields.add(sequence ? text : fieldName(key) + " = " + text);
+                }
+                StringBuilder compact = new StringBuilder("{ ");
+                for (String field : fields) {
+                    if (compact.length() > 2) compact.append(", ");
+                    compact.append(field);
+                }
+                compact.append(" }");
+                if (compact.length() <= 76 && compact.indexOf("\n") < 0) return compact.toString();
+                StringBuilder expanded = new StringBuilder("{\n");
+                for (String field : fields) expanded.append(indent).append("    ").append(field).append(",\n");
+                return expanded.append(indent).append('}').toString();
+            }
+
+            private String fieldValue(String label, LuaValue key, LuaValue value) {
+                if (scalar(value)) return readableLiteral(key, value);
+                if (value.istable()) {
+                    LuaTable table = value.checktable();
+                    String text = tableLiteral(table, "    ", 1);
+                    if (text != null) {
+                        seen.put(table, true);
+                        return text;
+                    }
+                }
+                return ref(value, index(label, key));
+            }
             String originPath(LuaValue value){
                 if(value==root)return "root";Origin o=origins.get(value);
                 if(o==null)return "new_table";
@@ -164,12 +358,14 @@ public final class LuaPatchManager {
                 for(Map.Entry<LuaValue,LuaValue> e:after.entries.entrySet()){
                     LuaValue key=e.getKey(),v=e.getValue();
                     if(before==null||!same(before.entries.get(key),v)){
-                        String field=key.type()==LuaValue.TSTRING&&identifier(key.tojstring())?key.tojstring():"["+literal(key)+"]";
-                        fields.append("    ").append(field).append(" = ").append(scalar(v)?readableLiteral(key,v):ref(v,index(label,key))).append(",\n");
+                        fields.append("    ").append(fieldName(key)).append(" = ")
+                                .append(fieldValue(label, key, v)).append(",\n");
                     }
                 }
                 if(fields.length()>0||removed.length()>0){
-                    writes.append("\n-- ").append(label.equals("root")?"基本属性":label.replaceFirst("^root\\.","")).append('\n').append(removed);
+                    String section = label.equals("root") ? "基本属性" : label.replaceFirst("^root\\.", "");
+                    if (label.equals("root.menu.keys")) section = "菜单按钮（menu.keys）";
+                    writes.append("\n-- ").append(section).append('\n').append(removed);
                     if(fields.length()>0)writes.append("apply(").append(path==null?ref(t,label):path).append(", {\n").append(fields).append("})\n");
                 }
                 for(Map.Entry<LuaValue,LuaValue> e:after.entries.entrySet())if(e.getValue().istable()){

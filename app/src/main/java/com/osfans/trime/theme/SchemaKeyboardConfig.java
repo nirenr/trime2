@@ -141,7 +141,11 @@ public final class SchemaKeyboardConfig {
             return new String(out.toByteArray(), StandardCharsets.UTF_8);
         }
     }
-    private static String readOptional(File file) throws IOException { return file.isFile() ? readText(file) : ""; }
+    private static String readPatch(File base) throws IOException {
+        String source = LuaPatchManager.read(base);
+        if (source.getBytes(StandardCharsets.UTF_8).length > 1024 * 1024) throw new IOException("主题补丁超过 1 MB");
+        return source;
+    }
     private static ResourceFinder finder(File theme) {
         return new ResourceFinder() {
             @Override public InputStream findResource(String name) {
@@ -169,8 +173,11 @@ public final class SchemaKeyboardConfig {
         File base = new File(theme, BASE_FILE_NAME), patch = LuaPatchManager.file(base);
         String version = stamp(base) + ":" + stamp(patch);
         String key = theme.getCanonicalPath(); Cached cached = CACHE.get(key);
-        if (cached != null && cached.version.equals(version)) return cached.document;
-        Document document = preview(theme, readText(base), readOptional(patch), patch.isFile());
+        if (cached != null && cached.version.equals(version)
+                && !new File(theme, patch.getName() + ".write.bak").exists()) return cached.document;
+        String source = readPatch(base);
+        version = stamp(base) + ":" + stamp(patch);
+        Document document = preview(theme, readText(base), source, patch.isFile());
         CACHE.put(key, new Cached(version, document)); return document;
     }
     public static Document preview(File theme, String base, String patch, boolean customized) throws IOException {
@@ -211,9 +218,9 @@ public final class SchemaKeyboardConfig {
     }
     public static synchronized Document writeSource(File theme, Document expected, String source) throws IOException {
         File base = new File(theme, BASE_FILE_NAME), target = LuaPatchManager.file(base);
-        String current = readOptional(target), baseText = readText(base);
+        String current = readPatch(base), baseText = readText(base);
         if (expected.baseSource != null && !expected.baseSource.equals(baseText)) throw new IOException("主题原始文件已变化，请重新打开");
-        if (target.isFile() != expected.customized || !current.equals(expected.source)) throw new IOException("主题补丁已被其他程序修改，请重新打开");
+        if (target.isFile() != expected.customized || !LuaPatchManager.sameContent(current,expected.source)) throw new IOException("主题补丁已被其他程序修改，请重新打开");
         preview(theme, baseText, source, !source.isEmpty()); writePatch(theme, baseText, current, source);
         invalidate(theme); return read(theme);
     }
@@ -240,18 +247,10 @@ public final class SchemaKeyboardConfig {
     }
     private static void writePatch(File theme, String baseSource, String previous, String source) throws IOException {
         File base = new File(theme, BASE_FILE_NAME), target = LuaPatchManager.file(base);
-        if (!readText(base).equals(baseSource) || !readOptional(target).equals(previous)) throw new IOException("主题文件已变化，请重新打开后编辑");
+        if (!readText(base).equals(baseSource) || !LuaPatchManager.sameContent(readPatch(base),previous)) throw new IOException("主题文件已变化，请重新打开后编辑");
         File parent = theme.getCanonicalFile();
         if (!new File(parent, "main.custom.lua").equals(target.getCanonicalFile())) throw new IOException("主题补丁路径已变化");
         if (!parent.isDirectory()) throw new IOException("主题目录不存在");
-        if (source.isEmpty()) { if (target.exists() && !target.delete()) throw new IOException("无法移除主题补丁"); return; }
-        File temporary = File.createTempFile("main-custom-", ".tmp", parent);
-        try {
-            try (FileOutputStream out = new FileOutputStream(temporary)) { out.write(source.getBytes(StandardCharsets.UTF_8)); out.getFD().sync(); }
-            if (target.exists()) try (FileOutputStream backup = new FileOutputStream(new File(parent, "main.custom.lua.editor.bak"))) {
-                backup.write(previous.getBytes(StandardCharsets.UTF_8)); backup.getFD().sync();
-            }
-            if (!temporary.renameTo(target)) throw new IOException("无法保存主题补丁");
-        } finally { temporary.delete(); }
+        LuaPatchManager.savePatch(base,baseSource,previous,source);
     }
 }

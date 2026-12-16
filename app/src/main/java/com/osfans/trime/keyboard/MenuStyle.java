@@ -6,14 +6,6 @@ import org.luaj.LuaValue;
 /** Shared, non-mutating menu defaults for the renderer and the Lua style editor. */
 public final class MenuStyle {
     private MenuStyle() {}
-    /** Use the fewest rows at up to five switches each, with longer rows first. */
-    public static int[] switchRowSizes(int count){
-        if(count<=0)return new int[0];
-        int rows=(count-1)/5+1;
-        int[] sizes=new int[rows];
-        for(int i=0;i<rows;i++)sizes[i]=count/rows+(i<count%rows?1:0);
-        return sizes;
-    }
     private static LuaValue field(LuaValue root,String owner,String key,LuaValue fallback){
         LuaValue table=root.get(owner);LuaValue value=table.istable()?table.get(key):LuaValue.NIL;
         return value.isnil()?fallback:value;
@@ -38,16 +30,17 @@ public final class MenuStyle {
         out.set("background",background.isnil()?LuaValue.valueOf(0xffeaf0faL):background);
         out.set("column_count",4);out.set("spacing",4);out.set("padding",6);
         out.set("item_height",48);out.set("icon_size",24);out.set("show_labels",LuaValue.TRUE);
+        out.set("expand_schema_switches",LuaValue.TRUE);
         out.set("glass_dynamic",field(root,"keyboard","glass_dynamic",LuaValue.TRUE));
         out.set("glass_dynamic_fps",field(root,"keyboard","glass_dynamic_fps",LuaValue.valueOf(30)));
         out.set("glass_render_scale",field(root,"keyboard","glass_render_scale",LuaValue.valueOf(.75)));
-        out.set("key",face(root,12));out.set("entry",face(root,12));out.set("switch",face(root,14));out.set("schema",face(root,15));out.set("title",face(root,15));
+        out.set("key",face(root,12));out.set("entry",face(root,12));out.set("schema",face(root,15));out.set("title",face(root,15));
         out.get("entry").set("height",64);out.get("entry").set("secondary_text_size",11);
         out.get("entry").set("group_icon","方案组");out.get("entry").set("schema_icon","输入方案");
         out.get("entry").set("theme_icon","主题");out.get("entry").set("style_icon","样式");
         out.get("title").set("background",0);out.get("title").set("height",36);
         out.get("title").set("config_icon","菜单配置");out.get("title").set("back_icon","返回键盘");
-        out.get("schema").set("height",48);out.get("switch").set("height",44);
+        out.get("schema").set("height",48);
         int ink=out.get("key").get("text_color").optint(0xff182230);
         int canvas=background.type()==LuaValue.TNUMBER?background.toint():0xffeaf0fa;
         int secondary=mix(ink,canvas,.22f),line=mix(ink,canvas,.82f);
@@ -57,7 +50,6 @@ public final class MenuStyle {
         out.get("schema").set("icon","方案切换");out.get("schema").set("icon_color",ink);
         out.get("schema").set("icon_background_color",mix(ink,canvas,.9f));
         out.get("schema").set("secondary_text_color",secondary);out.get("schema").set("label_text_size",11);out.get("schema").set("corner_radius",14);
-        out.get("switch").set("secondary_text_color",secondary);out.get("switch").set("secondary_text_size",11);out.get("switch").set("corner_radius",9);
         out.set("keys",defaultKeys());return out;
     }
     private static int mix(int ink,int canvas,float amount){
@@ -99,7 +91,7 @@ public final class MenuStyle {
         if(!own.istable()||depth>8)return out;
         for(LuaValue key:own.checktable().keys())out.rawset(key,own.rawget(key));
         LuaValue meta=own.getmetatable();if(meta!=null&&meta.istable())out.setmetatable(meta);
-        for(String key:new String[]{"key","entry","switch","schema","title","pressed"}){
+        for(String key:new String[]{"key","entry","schema","title","pressed"}){
             LuaValue a=base.istable()?base.get(key):LuaValue.NIL,b=own.get(key);
             if(a.istable()&&(b.istable()||b.isnil()))out.rawset(key,merge(a,b,depth+1));
         }
@@ -107,7 +99,7 @@ public final class MenuStyle {
     }
     public static LuaTable resolve(LuaValue root){
         LuaValue own=root.get("menu");LuaTable result=merge(defaults(root),own,0);
-        if(own.istable()&&!own.get("secondary_text_color").isnil())for(String child:new String[]{"entry","schema","switch"}){
+        if(own.istable()&&!own.get("secondary_text_color").isnil())for(String child:new String[]{"entry","schema"}){
             LuaValue face=own.get(child);if(!face.istable()||face.get("secondary_text_color").isnil())result.get(child).set("secondary_text_color",own.get("secondary_text_color"));
         }
         return result;

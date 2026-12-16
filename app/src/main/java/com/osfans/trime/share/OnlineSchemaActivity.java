@@ -10,6 +10,8 @@ import android.view.*;
 import android.widget.*;
 import com.osfans.trime.Config;
 import com.osfans.trime.R;
+import com.osfans.trime.TrimeService;
+import com.osfans.trime.core.Rime;
 import com.osfans.trime.ui.*;
 import java.io.*;
 import java.util.*;
@@ -241,7 +243,44 @@ public final class OnlineSchemaActivity extends Activity {
         main.postDelayed(new Runnable(){public void run(){if(destroyed)return;if(OnlineSchemaActivation.running){main.postDelayed(this,500);return;}dialog().setTitle("方案部署").setMessage(OnlineSchemaActivation.message).setPositiveButton("确定",null).show();}},500);
     }
     private void releaseImport(){if(importPinned){importPinned=false;OnlineSchemaDownloads.unpin();}}
-    @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request==200)releaseImport();if(request==200&&result==RESULT_OK&&data!=null){String group=data.getStringExtra("installed_group");readInstalled();if(group!=null)dialog().setTitle("方案已安装").setMessage("方案组："+group).setNegativeButton("稍后启用",null).setPositiveButton("启用并部署",(d,w)->activate(group)).show();}}
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request == 200) releaseImport();
+        if (request != 200 || result != RESULT_OK || data == null) return;
+        String group = data.getStringExtra("installed_group");
+        if (group == null) return;
+        readInstalled();
+        boolean requested = data.getBooleanExtra(ResourceShareActivity.EXTRA_DEPLOY_REQUESTED, false);
+        boolean started = data.getBooleanExtra(ResourceShareActivity.EXTRA_DEPLOY_STARTED, false);
+        String configError = data.getStringExtra(ResourceShareActivity.EXTRA_DEPLOY_CONFIG_ERROR);
+        if (!requested) {
+            dialog().setTitle("方案已安装").setMessage("方案组：" + group)
+                    .setNegativeButton("稍后启用", null)
+                    .setPositiveButton("启用并部署", (d, w) -> activate(group)).show();
+        } else if (configError != null && !configError.isEmpty()) {
+            dialog().setTitle("方案已导入")
+                    .setMessage("方案组：" + group + "\n方案已导入，但启用列表保存失败：" + configError
+                            + "\n请在该方案组中检查 default.custom.yaml 后再部署。")
+                    .setPositiveButton("完成", null).show();
+        } else if (!started) {
+            dialog().setTitle("方案已导入")
+                    .setMessage("方案组：" + group + "\n引擎忙或尚未就绪，后台部署未能启动。")
+                    .setNegativeButton("稍后", null)
+                    .setPositiveButton("重试部署", (d, w) -> retryBackgroundDeployment(group)).show();
+        }
+    }
+
+    private void retryBackgroundDeployment(String group) {
+        File root = new File(Config.getDataDir(), "schemas");
+        TrimeService service = TrimeService.getInstance();
+        Rime rime = service == null ? null : service.getRime();
+        boolean started = rime != null && rime.requestImportDeploy(new File(root, group), null);
+        if (started) {
+            Toast.makeText(this, "后台部署已启动，可在通知栏查看进度", Toast.LENGTH_LONG).show();
+        } else {
+            Toast.makeText(this, "请先启用输入法，待引擎就绪或维护结束后重试", Toast.LENGTH_LONG).show();
+        }
+    }
     private void chooseRemoval(List<String> groups){if(groups.size()==1)confirmRemoval(groups.get(0));else dialog().setTitle("选择要删除的方案组").setItems(groups.toArray(new String[0]),(d,index)->confirmRemoval(groups.get(index))).setNegativeButton("取消",null).show();}
     private void confirmRemoval(String group){
         dialog().setTitle("删除方案组："+group).setMessage("将整个方案组及其中的用户词库移至可恢复备份，可在资源管理的「已删除资源」恢复。当前使用的方案组需要先切换后才能删除。")

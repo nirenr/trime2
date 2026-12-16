@@ -41,7 +41,8 @@ final class PaletteEditSession {
         Globals g=factory.create();baseChunk.load(g,source,"editor").call();return g;
     }
     private void apply(Globals g,String patch)throws IOException {
-        if(!patch.trim().isEmpty())patchChunk.load(g,patch,"@editor.custom.lua").call(g);
+        String body=LuaPatchManager.body(patch);
+        if(!body.trim().isEmpty())patchChunk.load(g,body,"@editor.custom.lua").call(g);
     }
     Globals evaluate(String source,String patch)throws IOException {
         Globals g=base(source);apply(g,patch);return g;

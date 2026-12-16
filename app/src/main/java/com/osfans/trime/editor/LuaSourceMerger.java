@@ -85,10 +85,10 @@ public final class LuaSourceMerger {
         throw unsupported("无法将 "+v.typename()+" 写回声明");
     }
     private static String index(String parent,LuaValue key) {
-        return key.type()==LuaValue.TSTRING&&identifier(key.tojstring())?parent+"."+key.tojstring():parent+"["+literal(key)+"]";
+        return key.type()==LuaValue.TSTRING&&LuaPatchManager.identifier(key.tojstring())?parent+"."+key.tojstring():parent+"["+literal(key)+"]";
     }
     private static String field(LuaValue key) {
-        return key.type()==LuaValue.TSTRING&&identifier(key.tojstring())?key.tojstring():"["+literal(key)+"]";
+        return key.type()==LuaValue.TSTRING&&LuaPatchManager.identifier(key.tojstring())?key.tojstring():"["+literal(key)+"]";
     }
     private static List<LuaValue> keys(LuaValue table) {
         List<LuaValue> out=new ArrayList<>(Arrays.asList(table.checktable().keys()));
@@ -356,6 +356,7 @@ public final class LuaSourceMerger {
     /** Only editor-generated raw-slot deltas and declarative handwritten patches
      * are merged. This avoids silently absorbing arbitrary executable code. */
     private static void checkPatch(String patch,Globals literals,Document base){
+        patch=LuaPatchManager.body(patch);
         if(patch.trim().isEmpty())throw unsupported("没有可合并的补丁");
         String normalized=patch.replace("\r\n","\n");String header="-- Trime editor: managed sidecar; final differences from base";
         if(normalized.contains(header)){
@@ -381,8 +382,7 @@ public final class LuaSourceMerger {
             else throw d.fail("补丁包含动态语句");
         }}
         final Set<String> objects=new HashSet<>();boolean declaredObjects;
-        /** Only fixed helper aliases and scalar/path assignments are accepted. The
-         * readable format must retain the old managed format's host restrictions. */
+        /** Accept fixed helpers, scalar/path assignments and plain configuration tables. */
         void readable(){
             d.need("local");String[] helpers={"rawget","rawset","getmetatable","setmetatable","pairs"};
             for(int i=0;i<helpers.length;i++){if(i>0)d.need(",");d.need(helpers[i]);}d.need("=");
@@ -405,7 +405,13 @@ public final class LuaSourceMerger {
                     while(!d.take("}")){
                         LuaValue key;if(d.take("[")){key=d.key();d.need("]");}else key=LuaValue.valueOf(d.name());
                         if(root){String name=key.tojstring();if(key.type()!=LuaValue.TSTRING||!identifier(name)||host.contains(name))throw d.fail("补丁引用了非配置全局："+name);}
-                        d.need("=");readableScalar();if(!d.is("}"))d.need(",");
+                        d.need("=");
+                        if (d.is("{")) {
+                            literalTable(1);
+                        } else {
+                            readableScalar();
+                        }
+                        if (!d.is("}")) d.need(",");
                     }
                     d.need(")");
                 }else if(d.take("setmetatable")){
@@ -429,7 +435,29 @@ public final class LuaSourceMerger {
         }
         void readableScalar(){
             if(d.is("root")||d.is("objects"))readableRef();
-            else if(d.take("nil")||d.take("true")||d.take("false")){}
+            else scalarLiteral();
+        }
+        /** Property values may nest plain data, including positional arrays.
+         * Calls, computed keys and external references cannot appear in a literal. */
+        void literalTable(int depth) {
+            if (depth > LuaPatchManager.MAX_LITERAL_DEPTH) throw d.fail("补丁表嵌套过深");
+            d.need("{");
+            while (!d.take("}")) {
+                if (d.take("[")) {
+                    d.key();
+                    d.need("]");
+                    d.need("=");
+                } else if (d.t().kind == 'n' && d.next().text.equals("=")) {
+                    d.name();
+                    d.need("=");
+                }
+                if (d.is("{")) literalTable(depth + 1);
+                else scalarLiteral();
+                if (!d.is("}")) d.need(",");
+            }
+        }
+        void scalarLiteral(){
+            if(d.take("nil")||d.take("true")||d.take("false")){}
             else if(d.take("(")){if(d.take("-")){}if(!d.take("0"))d.need("1");d.need("/");d.need("0");d.need(")");}
             else if(d.take("-")){if(d.t().kind!='d')throw d.fail("补丁值不是标量");d.consume();}
             else if(d.t().kind=='s'||d.t().kind=='d')d.consume();else throw d.fail("补丁值不是标量或引用");
@@ -482,18 +510,22 @@ public final class LuaSourceMerger {
     private static void write(File f,String text)throws IOException{try(FileOutputStream out=new FileOutputStream(f)){out.write(text.getBytes(StandardCharsets.UTF_8));out.getFD().sync();}}
     /** Check disk versions again after preview. Both originals are backed up before
      * replacing anything; the active sidecar is restored if the base rename fails. */
-    public static synchronized File commit(File base,String expectedBase,String expectedDiskPatch,String usedPatch,String merged)throws IOException{
-        if(!read(base).equals(expectedBase)||!LuaPatchManager.read(base).equals(expectedDiskPatch))throw new IOException("源码或补丁已被其他程序修改，请重新打开后合并");
+    public static File commit(File base,String expectedBase,String expectedDiskPatch,String usedPatch,String merged)throws IOException{
+        synchronized(LuaPatchManager.class){return commitLocked(base,expectedBase,expectedDiskPatch,usedPatch,merged);}
+    }
+    private static File commitLocked(File base,String expectedBase,String expectedDiskPatch,String usedPatch,String merged)throws IOException{
+        String current=LuaPatchManager.read(base);
+        if(!read(base).equals(expectedBase)||!LuaPatchManager.sameContent(current,expectedDiskPatch))throw new IOException("源码或补丁已被其他程序修改，请重新打开后合并");
         File parent=base.getParentFile(),side=LuaPatchManager.file(base);
         File backup=File.createTempFile(base.getName()+"-merge-", ".editor.bak",parent);
         if(!backup.delete()||!backup.mkdir())throw new IOException("无法创建合并备份目录");
         File tmp=null,parked=new File(backup,"active-patch.bak");boolean moved=false,done=false;
         try{
             write(new File(backup,"original-source.bak"),expectedBase);
-            if(side.exists())write(new File(backup,"original-patch.bak"),expectedDiskPatch);
-            if(!usedPatch.equals(expectedDiskPatch)||!side.exists())write(new File(backup,"merged-patch.bak"),usedPatch);
+            if(side.exists())write(new File(backup,"original-patch.bak"),current);
+            if(!LuaPatchManager.sameContent(usedPatch,current)||!side.exists())write(new File(backup,"merged-patch.bak"),usedPatch);
             tmp=File.createTempFile("editor-merge-", ".tmp",parent);write(tmp,merged);
-            if(!read(base).equals(expectedBase)||!LuaPatchManager.read(base).equals(expectedDiskPatch))throw new IOException("文件已变化，未执行合并");
+            if(!read(base).equals(expectedBase)||!LuaPatchManager.read(base).equals(current))throw new IOException("文件已变化，未执行合并");
             if(side.exists()){if(!side.renameTo(parked))throw new IOException("无法停用原补丁");moved=true;}
             if(!tmp.renameTo(base))throw new IOException("无法替换原始源码");
             done=true;return backup;

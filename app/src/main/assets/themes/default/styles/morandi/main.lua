@@ -148,7 +148,7 @@ composition = {
 
 height = keyboard.height + candidate.height
 
--- 原生菜单。方案切换和方案开关固定显示；keys 仅配置自定义功能按钮。
+-- 方案开关与自定义按钮共用 menu.key，位置可在菜单按钮管理中调整。
 menu = {
     background = keyboard.background or background,
     column_count = 4,
@@ -157,6 +157,7 @@ menu = {
     item_height = 48,
     icon_size = 24,
     show_labels = true,
+    expand_schema_switches = true,
     key = {
         background = key.background,
         text_color = key.text_color,

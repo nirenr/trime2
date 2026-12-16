@@ -40,8 +40,11 @@ import com.osfans.trime.util.Function;
 import org.luaj.LuaTable;
 import org.luaj.LuaValue;
 import java.io.File;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 
-/** A native key-area panel; mandatory Rime controls are separate from editable menu.keys. */
+/** Native key-area menu and its selection pages. */
 public final class MenuKeyboardView extends LinearLayout {
     private final TrimeService service;
     private final Runnable close;
@@ -50,7 +53,7 @@ public final class MenuKeyboardView extends LinearLayout {
     private final LinearLayout header,body;
     private final ScrollView scroll;
     private final java.util.Set<String> menuOptions;
-    private enum Page { MENU,GROUPS,SCHEMES,THEMES,STYLES,SCRIPTS,TOOLS }
+    private enum Page { MENU,SWITCHES,GROUPS,SCHEMES,THEMES,STYLES,SCRIPTS,TOOLS }
     private Page page=Page.MENU;
     private MenuAppearanceChoices appearance;
     private MenuGroupChoices groups;
@@ -105,7 +108,7 @@ public final class MenuKeyboardView extends LinearLayout {
         view.setMinHeight(dp(40));clickable(view,style.getStyle(name),run);return view;
     }
     private void heading(){
-        String title=page==Page.GROUPS?"选择方案组":page==Page.SCHEMES?"选择输入方案":page==Page.THEMES?"选择主题":page==Page.STYLES?"选择样式":page==Page.SCRIPTS?"脚本":page==Page.TOOLS?"工具":"菜单";
+        String title=page==Page.SWITCHES?"方案开关":page==Page.GROUPS?"选择方案组":page==Page.SCHEMES?"选择输入方案":page==Page.THEMES?"选择主题":page==Page.STYLES?"选择样式":page==Page.SCRIPTS?"脚本":page==Page.TOOLS?"工具":"菜单";
         header.removeAllViews();header.addView(panelUi.header(title,page!=Page.MENU,this::back,()->edit(true)),new LayoutParams(-1,-1));
     }
     private void showPage(Page target){page=target;fingerprint="";refresh();scroll.scrollTo(0,0);}
@@ -154,7 +157,7 @@ public final class MenuKeyboardView extends LinearLayout {
             appearanceKey=selectedAppearance;themeName=MenuAppearanceChoices.currentName(true);styleName=MenuAppearanceChoices.currentName(false);
         }
         stamp.append('|').append(Config.getGroup()).append('|').append(selectedAppearance);
-        if(snapshot!=null){stamp.append(snapshot.schemaId).append(snapshot.options);for(SchemaItem item:snapshot.schemes)stamp.append(item.getId()).append(item.getName());for(MenuSnapshot.Option opt:snapshot.switches)stamp.append(opt.index).append(opt.label).append(opt.nextLabel);}
+        if(snapshot!=null){stamp.append(snapshot.schemaId).append(snapshot.options);for(SchemaItem item:snapshot.schemes)stamp.append(item.getId()).append(item.getName());for(MenuSnapshot.Option opt:snapshot.switches)stamp.append(opt.index).append(opt.orderKey).append(opt.label).append(opt.nextLabel);}
         if(stamp.toString().equals(fingerprint))return;fingerprint=stamp.toString();
         heading();body.removeAllViews();refreshBody(rime,snapshot);MenuPanelUi.insetShadows(scroll,body);
     }
@@ -213,6 +216,10 @@ public final class MenuKeyboardView extends LinearLayout {
                 });row(view,dimension(style.getStyle("schema"),"height",48,40,100));
             }return;
         }
+        if (page == Page.SWITCHES) {
+            menuTiles(rime, snapshot);
+            return;
+        }
         LinearLayout entries=new LinearLayout(getContext());MenuPanelUi.allowShadows(entries);
         int gap=dimension(style,"spacing",4,0,32);
         String schemaName=snapshot==null?"加载中":snapshot.schemaName.isEmpty()?snapshot.schemaId:snapshot.schemaName;
@@ -225,33 +232,57 @@ public final class MenuKeyboardView extends LinearLayout {
             LayoutParams lp=new LayoutParams(0,-1,1);if(i>0)lp.leftMargin=gap;entries.addView(entry,lp);
         }
         row(entries,dimension(style.getStyle("entry"),"height",64,64,140));
-        if(snapshot==null){row(text("输入引擎尚未就绪",face("key")),dp(40));return;}
-        if(snapshot.switches.isEmpty())row(text("当前方案没有可显示的开关",face("switch")),dp(40));
-        else{
-            String[][] states=new String[snapshot.switches.size()][2];Runnable[] switchActions=new Runnable[states.length];int index=0;
-            for(MenuSnapshot.Option option:snapshot.switches){
-                states[index]=new String[]{option.label,option.nextLabel};
-                switchActions[index++]=()->{rime.toggleMenuSwitch(snapshot.schemaId,option.index);fingerprint="";refresh();};
+        LayoutParams divider=new LayoutParams(-1,dp(1));
+        divider.bottomMargin=gap;
+        body.addView(panelUi.divider(),divider);
+        menuTiles(rime, snapshot);
+    }
+
+    private void menuTiles(Rime rime, MenuSnapshot snapshot) {
+        boolean switchesOnly = page == Page.SWITCHES;
+        if (snapshot == null || switchesOnly && snapshot.switches.isEmpty()) {
+            row(text(snapshot == null ? "输入引擎尚未就绪" : "当前方案没有可显示的开关", face("key")), dp(40));
+            if (switchesOnly) return;
+        }
+        List<MenuSnapshot.Option> options = snapshot == null ? Collections.emptyList() : snapshot.switches;
+        MenuOrder order = new MenuOrder(style.get("keys"), MenuSnapshot.switchIds(options),
+                switchesOnly || style.getBoolean("expand_schema_switches", true));
+        List<View> tiles = new ArrayList<>();
+        for (MenuOrder.Slot slot : order.items()) {
+            if (slot.switchIndex >= 0) {
+                MenuSnapshot.Option option = options.get(slot.switchIndex);
+                tiles.add(panelUi.schemaSwitch(option.label, option.nextLabel, () -> {
+                    if (disposed) return;
+                    rime.toggleMenuSwitch(snapshot.schemaId, option.index);
+                    refresh();
+                }));
+            } else if (slot.group) {
+                tiles.add(panelUi.switchGroup(() -> showPage(Page.SWITCHES)));
+            } else if (!switchesOnly && snapshot != null) {
+                View tile = customTile(slot.entry, slot.sourceIndex, snapshot);
+                if (tile != null) tiles.add(tile);
             }
-            panelUi.options(body,states,switchActions,dimension(style.getStyle("switch"),"height",44,36,100),dimension(style,"spacing",8,0,32));
         }
-        LayoutParams divider=new LayoutParams(-1,dp(1));divider.bottomMargin=dp(6);body.addView(panelUi.divider(),divider);
-        LuaValue keys=style.get("keys").opttable(new LuaTable());int columns=Math.max(1,Math.min(8,style.getInt("column_count",4)));
-        int spacing=dimension(style,"spacing",8,0,32),height=dimension(style,"item_height",64,44,160);
-        LinearLayout line=null;int count=0;
-        for(int i=1;i<=keys.length();i++){
-            final LuaValue entry=keys.get(i);Event event;
-            try{LuaValue click=entry.istable()?entry.get("click"):LuaValue.NIL;event=click.isnil()?(entry.istable()?new Event(entry):new Event(entry.tojstring())):click.istable()?new Event(click):new Event(click.tojstring());}catch(Exception e){continue;}
-            if(count++%columns==0){line=new LinearLayout(getContext());MenuPanelUi.allowShadows(line);row(line,height);}
-            String fallback=toggleEvent(event)?"按钮 "+i:event.getLabel();
-            if(fallback==null||fallback.isEmpty())fallback="按钮 "+i;
-            MenuKeyState.Display display=MenuKeyState.resolve(entry,Key.presetKeys,fallback,snapshot::option);
-            KeyStyle key=face("key");LuaValue named=entry.istable()?entry.get("style"):LuaValue.NIL;
-            if(named.type()==LuaValue.TSTRING)key=ThemeManager.getStyle().getKeyStyle(named.tojstring(),key);
-            View tile=panelUi.tile(display.label,display.icon,display.fallback,key.getTable(),display.current,display.next,()->activate(event));
-            LayoutParams lp=new LayoutParams(0,-1,1);lp.setMargins(spacing/2,0,spacing/2,0);line.addView(tile,lp);
+        panelUi.grid(body, tiles);
+    }
+
+    private View customTile(LuaValue entry, int index, MenuSnapshot snapshot) {
+        Event event;
+        try {
+            LuaValue click = entry.istable() ? entry.get("click") : LuaValue.NIL;
+            LuaValue action = click.isnil() ? entry : click;
+            event = action.istable() ? new Event(action) : new Event(action.tojstring());
+        } catch (Exception e) {
+            return null;
         }
-        if(line!=null){int remainder=count%columns;for(int n=remainder;n>0&&n<columns;n++)line.addView(new View(getContext()),new LayoutParams(0,-1,1));}
+        String fallback = toggleEvent(event) ? "" : event.getLabel();
+        if (fallback == null || fallback.isEmpty()) fallback = "按钮 " + index;
+        MenuKeyState.Display display = MenuKeyState.resolve(entry, Key.presetKeys, fallback, snapshot::option);
+        KeyStyle key = face("key");
+        LuaValue named = entry.istable() ? entry.get("style") : LuaValue.NIL;
+        if (named.type() == LuaValue.TSTRING) key = ThemeManager.getStyle().getKeyStyle(named.tojstring(), key);
+        return panelUi.tile(display.label, display.icon, display.fallback, key.getTable(),
+                display.current, display.next, () -> activate(event));
     }
     private void row(View view,int height){LayoutParams lp=new LayoutParams(-1,height);lp.bottomMargin=dimension(style,"spacing",8,0,32);body.addView(view,lp);}
 }

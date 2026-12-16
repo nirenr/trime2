@@ -29,6 +29,9 @@ SPDX-License-Identifier: GPL-3.0-or-later
         android:enableOnBackInvokedCallback="true"
         tools:targetApi="33">
 
+        <service android:name="com.osfans.trime.core.RimeDeploymentService"
+            android:exported="false" android:process=":rime_deploy" />
+
         <service
             android:name="com.osfans.trime.TrimeService"
             android:exported="true"
