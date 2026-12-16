@@ -20,8 +20,25 @@ public final class MenuSnapshot {
         public final int index;
         public final String label;
         public final String name;
-        public final String nextLabel;
-        Option(int index,String label,String name,String nextLabel){this.index=index;this.label=label;this.name=name;this.nextLabel=nextLabel;}
+        public final String nextLabel, orderKey;
+        public final List<String> states;
+        public final int selected;
+
+        public Option(int index, String orderKey, String name, List<String> states, int selected) {
+            this.index = index;
+            this.orderKey = orderKey;
+            this.name = name;
+            this.states = Collections.unmodifiableList(new ArrayList<>(states));
+            this.selected = selected;
+            label = states.get(selected);
+            String next = states.get((selected + 1) % states.size());
+            nextLabel = next.equals(label) ? "" : next;
+        }
+    }
+    public static List<String> switchIds(List<Option> switches) {
+        List<String> ids = new ArrayList<>(switches.size());
+        for (Option option : switches) ids.add(option.orderKey);
+        return ids;
     }
     public MenuSnapshot(String id,SchemaItem[] available,List<RimeSchema.Switch> configured,Predicate<String> read){
         this(id,available,configured,Collections.emptySet(),read);
@@ -35,9 +52,18 @@ public final class MenuSnapshot {
         if(available!=null)for(SchemaItem item:available)if(item!=null){items.add(item);if(id.equals(item.getId()))title=item.getName();}
         schemaName=title;schemes=Collections.unmodifiableList(items);
         ArrayList<Option> options=new ArrayList<>();
+        java.util.Set<String> usedKeys = new java.util.HashSet<>();
         if(configured!=null)for(int i=0;i<configured.size();i++){
             RimeSchema.Switch item=configured.get(i);
-            if(MenuSwitches.visible(item))options.add(new Option(i,MenuSwitches.label(item,read),item.getName(),MenuSwitches.nextLabel(item,read)));
+            if (!MenuSwitches.visible(item)) continue;
+            boolean grouped = !item.getOptions().isEmpty();
+            String key = grouped ? "options:" + item.getOptions().get(0) : item.getName();
+            String unique = key;
+            for (int n = 2; !usedKeys.add(unique); n++) unique = key + "#" + n;
+            int count = grouped ? item.getOptions().size() : 2;
+            List<String> labels = new ArrayList<>(count);
+            for (int n = 0; n < count; n++) labels.add(MenuSwitches.labelAt(item, n));
+            options.add(new Option(i, unique, item.getName(), labels, MenuSwitches.index(item, read)));
         }
         switches=Collections.unmodifiableList(options);
     }

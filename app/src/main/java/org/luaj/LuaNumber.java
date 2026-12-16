@@ -60,7 +60,11 @@ public class LuaNumber extends LuaValue {
 	public LuaValue tonumber() {
 		return this;
 	}
-	
+
+	public LuaValue tointeger() {
+		return this;
+	}
+
 	public boolean isnumber() {
 		return true;
 	}

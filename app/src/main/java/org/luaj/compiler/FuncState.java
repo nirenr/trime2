@@ -23,6 +23,7 @@ package org.luaj.compiler;
 
 import android.util.Log;
 
+import java.util.HashMap;
 import java.util.Hashtable;
 
 import org.luaj.LocVars;
@@ -50,7 +51,9 @@ public class FuncState extends Constants {
 	};
 	
 	Prototype f;  /* current function header */
-	Hashtable h;  /* table to find (and reuse) elements in `k' */
+	HashMap<LuaValue, Integer> h;  /* table to find (and reuse) elements in `k' */
+	boolean tryScope;  /* synthetic try/catch/finally closure */
+	int tryTransfers;   /* escaping break/continue mask */
 	FuncState prev;  /* enclosing function */
 	LexState ls;  /* lexical state */
 	LuaC.CompileState L;  /* compiler being invoked */
@@ -499,12 +502,12 @@ public class FuncState extends Constants {
 
 	int addk(LuaValue v) {
 		if (this.h == null) {
-			this.h = new Hashtable();
+			this.h = new HashMap<>();
 		} else if (this.h.containsKey(v)) {
 			return ((Integer) h.get(v)).intValue();
 		} 
 		final int idx = this.nk;
-		this.h.put(v, new Integer(idx));
+		this.h.put(v, idx);
 		final Prototype f = this.f;
 		if (f.k == null || nk + 1 >= f.k.length)
 			f.k = realloc( f.k, nk*2 + 1 );

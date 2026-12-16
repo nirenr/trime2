@@ -94,7 +94,9 @@ public class file extends TwoArgFunction {
         @Override
         public LuaValue call(LuaValue arg) {
             File f = new File(globals.finder.findFile(arg.tojstring()));
-            return LuaValue.valueOf(f.exists()?(f.isDirectory() ? "dir" : "file"):"");
+            if(!f.exists())
+                return LuaValue.NIL;
+            return LuaValue.valueOf((f.isDirectory() ? "dir" : "file"));
         }
     }
 

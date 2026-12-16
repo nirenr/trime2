@@ -3,10 +3,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <rime_api.h>
-#include <glog/logging.h>
+#include <rime/service.h>
+#include <rime/logging.h>
 #include <lua.h>
 
 #include <atomic>
+#include <ctime>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -34,7 +36,7 @@ bool isEngineProgressLog(const char *message, size_t length) {
       "updating rime installation info", "creating installation info",
       "changes detected; starting maintenance", "running deployment tasks",
       "starting work thread for ", "updating workspace.", "updating schemas.",
-      "schema: ", "preparing dictionary '", " is ready.",
+      "schema: ", "compiling unit '", "preparing dictionary '", " is ready.",
       "compiling dictionary for ", "building table: ", "building prism",
       "collecting entries from ", "loading preset vocabulary: ",
       "Pass 1: total ", "Pass 2: total ", "Pass 3: total ",
@@ -53,31 +55,29 @@ bool isEngineProgressLog(const char *message, size_t length) {
   return false;
 }
 
-class RimeProgressLogSink final : public google::LogSink {
- public:
-  void send(google::LogSeverity severity, const char * /* full_filename */,
-            const char *base_filename, int line,
-            const google::LogMessageTime & /* time */, const char *message,
-            size_t message_len) override {
-    if (severity < google::GLOG_INFO || message == nullptr) return;
-    const bool progress = severity >= google::GLOG_ERROR || isEngineProgressLog(message, message_len);
+void sendRimeProgressLog(rime::LogSeverity severity, const char *source_file,
+                         int line, const std::string &message) {
+    if (severity < rime::LogSeverity::Info) return;
+    const auto *message_data = message.data();
+    const auto message_len = message.size();
+    const bool progress = severity >= rime::LogSeverity::Error || isEngineProgressLog(message_data, message_len);
     const auto state = operationResult.load();
     const bool capture = operationId.load() > 0 && (state == Preparing || state == Running);
     if (!progress && !capture) {
       return;
     }
-    // glog holds its internal lock here: the Java receiver only queues UI work,
-    // and must not query the engine or log through glog in this callback.
+    // The Java receiver only queues UI work and must not re-enter the engine.
     auto env = GlobalRef->AttachEnv();
+    if (!env) return;
     if (env->ExceptionCheck()) return;
     try {
       JRef<jobjectArray> args(
           env, env->NewObjectArray(5, GlobalRef->Object, nullptr));
-      JString text(env, std::string(message, message_len));
-      JString error(env, severity >= google::GLOG_ERROR ? "error" : "stage");
-      const char level = severity >= google::GLOG_FATAL ? 'F' : severity >= google::GLOG_ERROR ? 'E'
-                         : severity >= google::GLOG_WARNING ? 'W' : 'I';
-      const std::string source = std::string(1, level) + " " + (base_filename ? base_filename : "native")
+      JString text(env, message);
+      JString error(env, severity >= rime::LogSeverity::Error ? "error" : "stage");
+      const char level = severity >= rime::LogSeverity::Fatal ? 'F' : severity >= rime::LogSeverity::Error ? 'E'
+                         : severity >= rime::LogSeverity::Warning ? 'W' : 'I';
+      const std::string source = std::string(1, level) + " " + (source_file ? source_file : "native")
                                  + ":" + std::to_string(line);
       if (*args && *text && *error) {
         env->SetObjectArrayElement(*args, 0, *text);
@@ -93,13 +93,13 @@ class RimeProgressLogSink final : public google::LogSink {
       // A malformed diagnostic must not interrupt deployment or synchronization.
     }
     if (env->ExceptionCheck()) env->ExceptionClear();
-  }
-};
+}
 
 void installRimeProgressLogSink() {
-  static RimeProgressLogSink sink;
   static std::once_flag installed;
-  std::call_once(installed, [] { google::AddLogSink(&sink); });
+  std::call_once(installed, [] {
+    rime::AddLogSink(sendRimeProgressLog);
+  });
 }
 }  // namespace
 
@@ -124,7 +124,7 @@ class Rime {
     return instance;
   }
 
-  bool startup(bool fullCheck, jlong id,
+  bool startup(bool fullCheck, jlong id, bool compiledOnly,
                const RimeNotificationHandler &notificationHandler) {
     if (!rime) return false;
     // Direct Java/Lua callers must not reassign callbacks while old work is running.
@@ -148,6 +148,14 @@ class Rime {
     installRimeProgressLogSink();
     rime->initialize(&trime_traits);
     rime->set_notification_handler(notificationHandler, GlobalRef->jvm);
+    if (compiledOnly) {
+      // Keep levers and the real installation/sync identity, but never schedule
+      // maintenance against the live build when opening a verified workspace.
+      rime->deployer_initialize(&trime_traits);
+      bool ready = rime->run_task("installation_update");
+      operationResult = ready ? NotStarted : Failure;
+      return ready;
+    }
     bool started = rime->start_maintenance(fullCheck);
     int preparing = Preparing;
     operationResult.compare_exchange_strong(preparing, started ? Running : NotStarted);
@@ -354,7 +362,7 @@ Java_com_osfans_trime_core_Rime_getOpenCCVersion(JNIEnv *env, jclass) {
 
 extern "C" JNIEXPORT jboolean JNICALL Java_com_osfans_trime_core_Rime_startupRimeForOperation(
     JNIEnv *env, jclass clazz, jstring shared_dir, jstring user_dir,
-    jstring version_name, jboolean full_check, jlong id) {
+    jstring version_name, jboolean full_check, jlong id, jboolean compiled_only) {
   // for rime shared data dir
   setenv("RIME_SHARED_DATA_DIR", CString(env, shared_dir), 1);
   // for rime user data dir
@@ -376,6 +384,7 @@ extern "C" JNIEXPORT jboolean JNICALL Java_com_osfans_trime_core_Rime_startupRim
       else if (strcmp(message_value, "success") == 0) operationResult = Success;
       else if (strcmp(message_value, "failure") == 0) operationResult = Failure;
     }
+    if (!env) return;
     auto vararg = JRef<jobjectArray>(
         env, env->NewObjectArray(type == 3 ? 2 : 1, GlobalRef->Object, nullptr));
     env->SetObjectArrayElement(vararg, 0, JString(env, message_value));
@@ -387,7 +396,26 @@ extern "C" JNIEXPORT jboolean JNICALL Java_com_osfans_trime_core_Rime_startupRim
                               type, *vararg);
   };
 
-  return Rime::Instance().startup(full_check, id, notificationHandler);
+  return Rime::Instance().startup(full_check, id, compiled_only, notificationHandler);
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_osfans_trime_core_Rime_workspaceNeedsUpdate(JNIEnv *, jclass) {
+  auto &deployer = rime::Service::instance().deployer();
+  return deployer.RunTask("detect_modifications", std::vector<rime::path>{
+      deployer.user_data_dir, deployer.shared_data_dir});
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_osfans_trime_core_Rime_recordWorkspaceUpdate(JNIEnv *, jclass) {
+  // Mirror WorkspaceUpdate on the live user config without replacing user.yaml
+  // with the deployment process's private copy.
+  auto *api = rime_get_api();
+  RimeConfig config{};
+  if (api->user_config_open("user", &config)) {
+    api->config_set_int(&config, "var/last_build_time", static_cast<int>(std::time(nullptr)));
+    api->config_close(&config);
+  }
 }
 
 extern "C" JNIEXPORT void JNICALL

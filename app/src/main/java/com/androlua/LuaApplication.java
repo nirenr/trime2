@@ -42,9 +42,22 @@ public class LuaApplication extends TrimeApplication implements LuaContext {
     public void onCreate() {
         super.onCreate();
         instance = this;
+        if (isDeploymentProcess()) return;
         LuaUtil.rmDir(getExternalFilesDir("dexfiles"));
         CrashHandler.getInstance().init(this);
         createNotificationChannel();
+    }
+
+    private boolean isDeploymentProcess() {
+        if (Build.VERSION.SDK_INT >= 28) return Application.getProcessName().endsWith(":rime_deploy");
+        android.app.ActivityManager manager = (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
+        java.util.List<android.app.ActivityManager.RunningAppProcessInfo> processes = manager == null ? null : manager.getRunningAppProcesses();
+        if (processes != null) {
+            for (android.app.ActivityManager.RunningAppProcessInfo info : processes) {
+                if (info.pid == android.os.Process.myPid()) return info.processName.endsWith(":rime_deploy");
+            }
+        }
+        return false;
     }
 
     public void createNotificationChannel() {

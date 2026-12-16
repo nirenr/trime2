@@ -96,6 +96,40 @@ import java.util.ArrayList;
  * @see Globals#compiler
  */
 public class LuaClosure extends LuaFunction {
+    // Identity-only internal values, never exposed to Lua code or catch handlers.
+    private static final LuaValue TRY_BREAK_SIGNAL = new LuaUserdata(new Object());
+    private static final LuaValue TRY_CONTINUE_SIGNAL = new LuaUserdata(new Object());
+    private static final LuaValue TRY_FALLTHROUGH_SIGNAL = new LuaUserdata(new Object());
+
+    private static Varargs invokeTry(LuaValue[] stack, int a, int b, int c, Varargs varargs) {
+        // Preserve the existing return and exception semantics, including finally override.
+        LuaValue fallthrough = (c & Lua.TCALL_FALLTHROUGH) != 0 ? TRY_FALLTHROUGH_SIGNAL : NONE;
+        c &= ~Lua.TCALL_FALLTHROUGH;
+        try {
+            Varargs ret = stack[a].invoke(varargs);
+            if (ret != null && ret != fallthrough) return ret;
+        } catch (Exception e) {
+            if (b > 0) {
+                LuaValue handler = stack[b];
+                Varargs args = CoerceJavaToLua.coerce(e.getMessage());
+                if (handler.isclosure() && (handler.checkclosure().p.is_vararg & Lua.VARARG_INHERITED) != 0) {
+                    LuaValue[] params = new LuaValue[handler.checkclosure().p.numparams];
+                    System.arraycopy(NILS, 0, params, 0, params.length);
+                    if (params.length > 0) params[0] = args.arg1();
+                    args = varargsOf(params, varargs);
+                }
+                Varargs ret = handler.invoke(args);
+                if (ret != null && ret != fallthrough) return ret;
+            }
+        } finally {
+            if (c > 0) {
+                Varargs ret = stack[c].invoke(varargs);
+                if (ret != null && ret != fallthrough) return ret;
+            }
+        }
+        return TRY_FALLTHROUGH_SIGNAL;
+    }
+
     private static final UpValue[] NOUPVALUES = new UpValue[0];
 
     public final Prototype p;
@@ -220,6 +254,7 @@ public class LuaClosure extends LuaFunction {
         Varargs v = NONE;
         final int[] code = p.code;
         final double[] istack = new double[stack.length];
+        //final LuaVarDouble[] vstack = new LuaVarDouble[stack.length];
         final DebugLib debuglib = globals.debuglib;
         final LuaValue[] k = p.k;
         // upvalues are only possible when closures create closures
@@ -501,27 +536,22 @@ public class LuaClosure extends LuaFunction {
                             stack[a] = o; // TODO: should be sBx?
                         continue;
 
-                    case Lua.OP_TCALL:
+                    case Lua.OP_TCALL: {
                         b = i >>> 23;
                         c = (i >> 14) & 0x1ff;
-                        try {
-                            Varargs ret = stack[a].invoke();
-                            if (ret != null && ret != NONE)
-                                return ret;
-                        } catch (Exception e) {
-                            if (b > 0) {
-                                Varargs ret = stack[b].invoke(CoerceJavaToLua.coerce(e.getMessage()));
-                                if (ret != null && ret != NONE)
-                                    return ret;
-                            }
-                        } finally {
-                            if (c > 0) {
-                                Varargs ret = stack[c].invoke();
-                                if (ret != null && ret != NONE)
-                                    return ret;
-                            }
+                        boolean dispatch = (b & Lua.TCALL_TRANSFER) != 0;
+                        Varargs ret = invokeTry(stack, a, b & ~Lua.TCALL_TRANSFER, c, varargs);
+                        if (dispatch && ret == TRY_BREAK_SIGNAL) {
+                            // Next instruction is the break dispatch slot.
+                        } else if (dispatch && ret == TRY_CONTINUE_SIGNAL) {
+                            ++pc;
+                        } else if (ret != null && ret != TRY_FALLTHROUGH_SIGNAL) {
+                            return ret;
+                        } else if (dispatch) {
+                            pc += 2;
                         }
                         continue;
+                    }
 
                     case Lua.OP_CALL: /*	A B C	R(A), ... ,R(A+C-2):= R(A)(R(A+1), ... ,R(A+B-1)) */
 
@@ -595,6 +625,10 @@ public class LuaClosure extends LuaFunction {
                         }
 
                     case Lua.OP_RETURN: /*	A B	return R(A), ... ,R(A+B-2)	(see note)	*/
+                        c = (i >> 14) & 0x1ff;
+                        if (c == Lua.TRY_BREAK) return TRY_BREAK_SIGNAL;
+                        if (c == Lua.TRY_CONTINUE) return TRY_CONTINUE_SIGNAL;
+                        if (c == Lua.TRY_FALLTHROUGH) return TRY_FALLTHROUGH_SIGNAL;
                         b = i >>> 23;
                         switch (b) {
                             case 0:

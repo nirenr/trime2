@@ -205,7 +205,7 @@ public class LuaState {
 
     public boolean isInteger(int idx) {
         idx = absid(idx);
-        return mStack.get(idx).isint();
+        return mStack.get(idx).isinttype();
     }
 
     public boolean isString(int idx) {
@@ -297,7 +297,7 @@ public class LuaState {
 
     public long toInteger(int idx) {
         idx = absid(idx);
-        return mStack.get(idx).toint();
+        return mStack.get(idx).tolong();
     }
 
     public boolean toBoolean(int idx) {

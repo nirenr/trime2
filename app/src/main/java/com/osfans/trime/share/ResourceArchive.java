@@ -97,10 +97,12 @@ public final class ResourceArchive {
         public final File directory;
         /** unchanged 为预检时已存在的相同文件数量。 */
         public final int added, unchanged;
-        InstallResult(File directory, int added, int unchanged) {
+        public final String historyId;
+        InstallResult(File directory, int added, int unchanged, String historyId) {
             this.directory = directory;
             this.added = added;
             this.unchanged = unchanged;
+            this.historyId = historyId;
         }
     }
 
@@ -943,10 +945,9 @@ public final class ResourceArchive {
                     importedFiles.add(new ImportHistory.CreatedFile(target, ImportHistory.hex(digest.digest())));
                 }
             }
-            if (history != null) {
-                history.record(type, sourceName, destination, importedFiles, createdDirectories, skipped);
-            }
-            return new InstallResult(destination, createdFiles.size(), unchanged);
+            String historyId = history == null ? null
+                    : history.record(type, sourceName, destination, importedFiles, createdDirectories, skipped);
+            return new InstallResult(destination, createdFiles.size(), unchanged, historyId);
         } catch (IOException | RuntimeException e) {
             // 仅删除本次创建的文件及空目录，绝不删除用户原有配置。
             boolean rollback = true;

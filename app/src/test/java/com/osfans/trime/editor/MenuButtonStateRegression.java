@@ -2,8 +2,20 @@
 package com.osfans.trime.editor;
 
 import com.osfans.trime.keyboard.MenuKeyState;
+import com.osfans.trime.keyboard.MenuOrder;
+import com.osfans.trime.keyboard.MenuStyle;
+import com.osfans.trime.core.MenuSnapshot;
+import com.osfans.trime.core.MenuSwitches;
+import com.osfans.trime.core.RimeSchema;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+import org.luaj.Globals;
+import org.luaj.LoadState;
 import org.luaj.LuaTable;
 import org.luaj.LuaValue;
+import org.luaj.compiler.LuaC;
+import org.luaj.lib.BaseLib;
 
 /** Regression checks for saved menu buttons following updated theme presets. */
 public final class MenuButtonStateRegression {
@@ -42,7 +54,150 @@ public final class MenuButtonStateRegression {
         }
     }
 
-    public static void main(String[] args) {
+    private static Globals evaluate(String text) {
+        Globals globals = new Globals();
+        globals.load(new BaseLib());
+        LoadState.install(globals);
+        LuaC.install(globals);
+        globals.load(text, "menu test").call();
+        return globals;
+    }
+
+    private static void patchFormat(LuaTable presets) throws Exception {
+        String base = "menu = { keys = { { label = \"设置\", send = \"SETTINGS\" } } }\n";
+        PaletteEditSession session = new PaletteEditSession(() -> evaluate(""));
+        String message = "含有 \"引号\" 和 \\ 路径\n第二行";
+        String patch = session.editButtons(base, "", StyleButtonLists.MENU, list -> {
+            MenuButtonConfig.add(list, "sound", presets);
+            MenuButtonConfig.add(list, "date", presets);
+            MenuButtonConfig.add(list, "hint", presets);
+            MenuButtonConfig.configure(list, 5, true, "问候", "问候.png", "text", message, presets);
+            MenuButtonConfig.configure(list, 6, true, "白昼", "@default", "switch_style", "light", presets);
+            MenuButtonConfig.configure(list, 7, true, "脚本", "@default", "script", "clock.lua", presets);
+        }).patch;
+        check(patch.contains("[2] = { click = \"Sound_switch\" }"), "preset is readable at its final slot");
+        check(patch.contains("[3] = { label = \"日期\", icon = \"日期\", command = \"date\", option = \"yyyy-MM-dd\" }"),
+                "short actions keep their label, icon and payload together");
+        check(patch.contains("states = { \"有助记\", \"无助记\" }"), "inline state names retain array order");
+        check(patch.contains("[6] = {\n        label = \"白昼\","), "long actions have indented fields");
+        check(!patch.contains("objects.") && !patch.contains("apply(root.menu.keys["), "no split objects for plain entries");
+        LuaValue keys = session.evaluate(base, patch).get("menu").get("keys");
+        check(keys.length() == 7 && keys.get(1).get("label").tojstring().equals("设置"), "base slots survive");
+        check(keys.get(5).get("commit").tojstring().equals(message), "text escapes round-trip");
+        check(keys.get(6).get("icon_default").toboolean() && keys.get(6).get("select").tojstring().equals("light"),
+                "default icon and selected target survive");
+        check(keys.get(7).get("command").tojstring().equals("clock.lua"), "script action survives");
+        display(keys.get(2), presets, "音效开", "音效关", "saved switch follows preset");
+        String again = session.editButtons(base, patch, StyleButtonLists.MENU, list -> {}).patch;
+        check(again.equals(patch), "formatting a second time is stable");
+        String oldBody = LuaPatchManager.body(patch).split("apply\\(root\\.menu\\.keys,")[0]
+                + "local objects = {}\nobjects.menu_keys_2_ = {}\n"
+                + "apply(root.menu.keys, { [2] = objects.menu_keys_2_ })\n"
+                + "apply(root.menu.keys[2], { click = \"Sound_switch\" })\n";
+        String reformatted = session.editButtons(base, oldBody, StyleButtonLists.MENU,
+                list -> MenuButtonConfig.add(list, "date")).patch;
+        check(reformatted.contains("[2] = { click = \"Sound_switch\" }") && !reformatted.contains("objects."),
+                "editing an older split patch brings existing custom buttons into the new layout");
+        String defaults = session.editButtons("menu = {}\n", "", StyleButtonLists.MENU,
+                list -> MenuButtonConfig.add(list, "sound", presets)).patch;
+        check(defaults.contains("[9] = { click = \"Sound_switch\" }")
+                        && session.evaluate("menu = {}\n", defaults).get("menu").get("keys").length() == 9,
+                "style with implicit default buttons gains one readable custom button");
+        String moved = session.editButtons(base, patch, StyleButtonLists.MENU, list -> {
+            StyleButtonLists.swap(list, 1, 2);
+            StyleButtonLists.remove(list, 3);
+        }).patch;
+        keys = session.evaluate(base, moved).get("menu").get("keys");
+        check(keys.length() == 6 && keys.get(1).get("click").tojstring().equals("Sound_switch")
+                && keys.get(2).get("label").tojstring().equals("设置"), "reorder and remove preserve final slots");
+        LuaSourceMerger.Result merged = LuaSourceMerger.merge(base, moved, MenuButtonStateRegression::evaluate);
+        LuaSourceMerger.verifyEquivalent(base, moved, merged.source, MenuButtonStateRegression::evaluate);
+        check(evaluate(merged.source).get("menu").get("keys").get(4).get("commit").tojstring().equals(message),
+                "merged menu retains escaped payload");
+        String dynamic = patch.replace("click = \"Sound_switch\"", "click = unexpected()");
+        try {
+            LuaSourceMerger.merge(base, dynamic, MenuButtonStateRegression::evaluate);
+            throw new AssertionError("dynamic calls in menu literals must be rejected");
+        } catch (IllegalArgumentException expected) {
+            check(expected.getMessage().contains("补丁值"), "merge rejects calls before executing the patch");
+        }
+
+        Globals edited = evaluate(base);
+        LuaPatchManager.Snapshot before = new LuaPatchManager.Snapshot(edited);
+        edited.load("local buttons = menu.keys\n"
+                + "buttons[2] = { click = 'Sound_switch' }\n"
+                + "buttons[3] = { states = { '甲', '乙' } }\n"
+                + "shared = buttons[3].states\n"
+                + "buttons[4] = setmetatable({}, { __index = buttons[1] })\n"
+                + "buttons[5] = { label = '循环' }\n"
+                + "buttons[5].self = buttons[5]\n"
+                + "buttons[6] = buttons[2]\n", "menu aliases").call();
+        Globals replay = session.evaluate(base, before.delta());
+        keys = replay.get("menu").get("keys");
+        check(keys.get(2) == keys.get(6), "shared button retains identity");
+        check(keys.get(3).get("states") == replay.get("shared"), "external references to nested tables survive");
+        check(keys.get(4).get("label").tojstring().equals("设置"), "inherited action retains metatable");
+        check(keys.get(5).get("self") == keys.get(5), "cyclic button remains cyclic");
+    }
+
+    private static String order(LuaValue keys, List<String> ids, boolean expanded) {
+        List<String> names = new java.util.ArrayList<>();
+        for (MenuOrder.Slot slot : new MenuOrder(keys, ids, expanded).items())
+            names.add(slot.group ? "group" : slot.switchIndex >= 0 ? ids.get(slot.switchIndex) : slot.entry.tojstring());
+        return String.join("/", names);
+    }
+
+    private static void schemaSwitchOrder() throws Exception {
+        String base = "menu = { keys = { 'A', 'B' } }";
+        PaletteEditSession session = new PaletteEditSession(() -> evaluate(""));
+        List<String> ids = Arrays.asList("ascii_mode", "full_shape");
+        LuaValue root = evaluate(base), keys = root.get("menu").get("keys");
+        check(MenuStyle.resolve(root).get("expand_schema_switches").toboolean(), "old styles expand switches by default");
+        check(order(keys, ids, true).equals("ascii_mode/full_shape/A/B"), "old lists display both switch types");
+        check(order(keys, ids, false).equals("group/A/B") && keys.length() == 2, "implicit folder does not mutate old lists");
+        String patch = session.editButtons(base, "", StyleButtonLists.MENU,
+                list -> new MenuOrder(list, ids, true).move(list, 2, 3)).patch;
+        keys = session.evaluate(base, patch).get("menu").get("keys");
+        check(order(keys, ids, true).equals("ascii_mode/A/full_shape/B"), "individual switch can cross a custom button");
+        check(order(keys, ids, false).equals("group/A/B"), "folding hides all individual switches");
+        check(order(keys, Collections.singletonList("full_shape"), true).equals("A/full_shape/B"), "absent switch does not leave a cell");
+        check(order(keys, Collections.singletonList("new"), true).equals("new/A/B"), "new schema contributes its own switches");
+        check(order(keys, Collections.emptyList(), false).equals("group/A/B"), "folded page remains accessible with no switches");
+        check(order(keys, Collections.emptyList(), true).equals("A/B"), "empty schema preserves custom buttons");
+        String moved = session.editButtons(base, patch, StyleButtonLists.MENU,
+                list -> new MenuOrder(list, ids, false).move(list, 1, 2)).patch;
+        keys = session.evaluate(base, moved).get("menu").get("keys");
+        check(order(keys, ids, false).equals("A/group/B"), "folder is sortable");
+        check(new MenuOrder(keys, ids, true).items().stream().filter(s -> s.switchIndex >= 0).count() == 2,
+                "moving the folded folder preserves individual switches");
+        LuaValue off = evaluate("menu = {expand_schema_switches=false, keys={{schema_switch=true},{schema_switch=true},{schema_switch='x'},{schema_switch='x'}}}");
+        check(!MenuStyle.resolve(off).get("expand_schema_switches").toboolean(), "explicit false survives defaults");
+        check(order(off.get("menu").get("keys"), Collections.singletonList("x"), false).equals("group"), "duplicate folders suppressed");
+        check(order(off.get("menu").get("keys"), Collections.singletonList("x"), true).equals("x"), "duplicate switch markers suppressed");
+
+        List<RimeSchema.Switch> schema = Arrays.asList(
+                new RimeSchema.Switch(),
+                new RimeSchema.Switch("ascii_mode", Collections.emptyList(), 0, Arrays.asList("中文","英文")),
+                new RimeSchema.Switch("", Arrays.asList("a","b","c"), 0, Arrays.asList("甲","乙","丙")));
+        java.util.Map<String,Boolean> flags = new java.util.HashMap<>();
+        flags.put("b",true);
+        MenuSnapshot live = new MenuSnapshot("sample", null, schema, name -> Boolean.TRUE.equals(flags.get(name)));
+        List<String> liveIds = MenuSnapshot.switchIds(live.switches);
+        MenuSnapshot.Option choice = live.switches.get(1);
+        check(choice.index == 2 && choice.label.equals("乙") && choice.nextLabel.equals("丙"), "multi-state tile keeps the Rime index");
+        MenuSwitches.toggle(schema.get(choice.index), name -> Boolean.TRUE.equals(flags.get(name)), flags::put);
+        MenuSnapshot next = new MenuSnapshot("sample", null, schema, name -> Boolean.TRUE.equals(flags.get(name)));
+        check(MenuSnapshot.switchIds(next.switches).equals(liveIds) && next.switches.get(1).nextLabel.equals("甲"),
+                "multi-state switch retains its slot when cycling");
+        List<MenuButtonConfig.Item> visible = MenuButtonConfig.orderedItems(keys, LuaValue.NIL, new MenuOrder(keys, liveIds, true), next.switches);
+        check(visible.stream().anyMatch(item -> item.label.equals("丙") && item.kind.equals("schema_switch")),
+                "visual manager displays current schema state");
+        check(new PaletteCapabilities(root).supports("menu.expand_schema_switches") && !new PaletteCapabilities(root).supports("menu.switch.height"),
+                "editor exposes the shared appearance and expansion setting");
+    }
+
+    public static void main(String[] args) throws Exception {
+        schemaSwitchOrder();
         LuaTable presets = new LuaTable();
         presets.set("Sound_switch", action("_disable_sound", "音效开", "音效关"));
         presets.set("Vibration_switch", action("_disable_vibration", "振动开", "振动关"));
@@ -101,11 +256,12 @@ public final class MenuButtonStateRegression {
         check(generated.get("label_auto").toboolean() && generated.get("icon_auto").toboolean(), "editing retains automatic defaults");
 
         LuaTable list = new LuaTable(); MenuButtonConfig.add(list, "sound", presets);
+        patchFormat(presets);
         check(list.get(1).get("click").tojstring().equals("Sound_switch"), "quick-add saves preset reference");
         display(list.get(1), presets, "音效开", "音效关", "new quick-add");
         presets.get("Sound_switch").set("states", states("播放", "静音"));
         display(list.get(1), presets, "播放", "静音", "quick-add follows later theme update");
         check(MenuButtonConfig.items(list, presets).get(0).label.equals("播放"), "editor uses updated preset");
-        System.out.println("PASS " + checks + " menu preset update checks");
+        System.out.println("PASS " + checks + " menu button checks");
     }
 }

@@ -57,7 +57,7 @@ final class MenuButtonEditorView extends LinearLayout {
         section("固定功能",null);
         LinearLayout fixed=column();fixed.setBackground(ui.shape(ui.surface,14,0));addView(fixed,new LayoutParams(-1,-2));
         fixedRow(fixed,"方案组","方案组");fixedRow(fixed,"输入方案","languages");
-        fixedRow(fixed,"主题","主题");fixedRow(fixed,"样式","样式");fixedRow(fixed,"方案开关","toggle");
+        fixedRow(fixed,"主题","主题");fixedRow(fixed,"样式","样式");
         LinearLayout heading=row();heading.setPadding(ui.dp(2),ui.dp(20),ui.dp(2),ui.dp(10));addView(heading);
         count=ui.label("已添加 0",14,ui.ink,true);heading.addView(count,new LayoutParams(0,-2,1));heading.addView(ui.label("选择按钮可调整顺序",11,ui.muted,false));
         grid=column();addView(grid,new LayoutParams(-1,-2));
@@ -103,7 +103,7 @@ final class MenuButtonEditorView extends LinearLayout {
     private Drawable glyph(String name,int size){return new com.osfans.trime.keyboard.MenuIconDrawable(name,ui.accent,ui.dp(size));}
     void update(List<MenuButtonConfig.Item> nextItems){items=nextItems;selected=items.isEmpty()?0:Math.max(1,Math.min(selected,items.size()));renderChoices();}
     private void renderChoices(){
-        grid.removeAllViews();catalog.removeAllViews();count.setText("已添加 "+items.size());
+        grid.removeAllViews();catalog.removeAllViews();count.setText("菜单项目 "+items.size());
         for(int start=0;start<items.size();start+=4){LinearLayout line=row();LayoutParams lineLp=new LayoutParams(-1,-2);lineLp.bottomMargin=ui.dp(10);grid.addView(line,lineLp);
             for(int c=0;c<4;c++){final int index=start+c+1;LayoutParams cellLp=new LayoutParams(0,ui.dp(82),1);if(c<3)cellLp.rightMargin=ui.dp(10);
                 if(index>items.size()){line.addView(new View(getContext()),cellLp);continue;}
@@ -113,10 +113,11 @@ final class MenuButtonEditorView extends LinearLayout {
                 TextView picture=mark(item.defaultIcon?"initial:"+item.label:item.icon,item.label,22);host.bindImage(picture,item.icon,ui.accent,ui.dp(22));face.addView(picture,new LayoutParams(-1,ui.dp(26)));
                 TextView caption=ui.label(item.label,11,ui.ink,false);caption.setSingleLine(true);caption.setEllipsize(TextUtils.TruncateAt.END);caption.setGravity(Gravity.CENTER);LayoutParams cap=new LayoutParams(-1,-2);cap.topMargin=ui.dp(5);face.addView(caption,cap);
                 FrameLayout.LayoutParams faceLp=new FrameLayout.LayoutParams(-1,-1);faceLp.topMargin=ui.dp(5);faceLp.rightMargin=ui.dp(3);cell.addView(face,faceLp);
+                if (item.kind.equals("schema_switch")) continue;
                 Button remove=small("−",()->{if(!allowStructureEdit())return;if(host.remove(index)){selected=index<selected?selected-1:Math.min(selected,items.size()-1);}});remove.setTextSize(20);remove.setContentDescription("移除"+item.label);ui.clickable(remove,ui.surface,18,ui.outline);FrameLayout.LayoutParams deleteLp=new FrameLayout.LayoutParams(ui.dp(32),ui.dp(32),Gravity.TOP|Gravity.RIGHT);cell.addView(remove,deleteLp);
             }
         }
-        boolean has=selected>0;selectedName.setText(has?items.get(selected-1).label:"尚未添加按钮");previous.setEnabled(has&&selected>1);next.setEnabled(has&&selected<items.size());edit.setEnabled(has);
+        boolean has=selected>0;selectedName.setText(has?items.get(selected-1).label:"尚未添加按钮");previous.setEnabled(has&&selected>1);next.setEnabled(has&&selected<items.size());edit.setEnabled(has&&!items.get(selected-1).kind.equals("schema_switch"));
         Set<String> ids=new HashSet<>();for(MenuButtonConfig.Item item:items)if(!item.catalogId.isEmpty())ids.add(item.catalogId);
         List<MenuButtonConfig.Choice> available=new ArrayList<>();for(MenuButtonConfig.Choice item:MenuButtonConfig.CATALOG)if(!ids.contains(item.id))available.add(item);
         for(int start=0;start<available.size();start+=3){LinearLayout line=row();LayoutParams lineLp=new LayoutParams(-1,-2);lineLp.bottomMargin=ui.dp(8);catalog.addView(line,lineLp);
@@ -181,10 +182,22 @@ final class MenuButtonEditorView extends LinearLayout {
     boolean isFormOpen(){return form.getVisibility()==VISIBLE;}
     void collapse(){formSession++;formToggle.setText("展开");form.setVisibility(GONE);formHeading.setText("自定义按钮");editingIndex=-1;clearFocus();InputMethodManager imm=(InputMethodManager)getContext().getSystemService(Context.INPUT_METHOD_SERVICE);if(imm!=null)imm.hideSoftInputFromWindow(getWindowToken(),0);}
     void setBusy(boolean value){busy=value;setAlpha(value?.65f:1f);}
-    android.os.Bundle saveUiState(){android.os.Bundle b=new android.os.Bundle();b.putInt("version",3);b.putInt("selected",selected);b.putInt("index",editingIndex);b.putBoolean("form",isFormOpen());b.putString("name",name.getText().toString());b.putString("content",content.getText().toString());b.putString("iconName",iconName);b.putInt("kind",kind.getSelectedItemPosition());b.putString("initial",initialForm);b.putString("suggestedName",suggestedName);b.putString("suggestedIcon",suggestedIcon);return b;}
+    android.os.Bundle saveUiState(){android.os.Bundle b=new android.os.Bundle();b.putInt("version",3);b.putInt("selected",selected);b.putInt("index",editingIndex);if(isFormOpen() && editingIndex>0 && editingIndex<=items.size())b.putInt("sourceIndex",items.get(editingIndex-1).sourceIndex);b.putBoolean("form",isFormOpen());b.putString("name",name.getText().toString());b.putString("content",content.getText().toString());b.putString("iconName",iconName);b.putInt("kind",kind.getSelectedItemPosition());b.putString("initial",initialForm);b.putString("suggestedName",suggestedName);b.putString("suggestedIcon",suggestedIcon);return b;}
     void restoreUiState(android.os.Bundle b){
         if(b==null)return;selected=Math.max(1,Math.min(items.size(),b.getInt("selected",1)));renderChoices();if(!b.getBoolean("form"))return;
-        filling=true;formSession++;editingIndex=b.getInt("index",-1);suggestedName=b.getString("suggestedName","");suggestedIcon=b.getString("suggestedIcon","");name.setText(b.getString("name",""));content.setText(b.getString("content",""));
+        editingIndex=b.getInt("index",-1);
+        if (editingIndex > 0) {
+            // Old drafts stored the raw menu.keys index, before the grid included schema switches.
+            int sourceIndex = b.getInt("sourceIndex", editingIndex);
+            editingIndex = -1;
+            for (int i = 0; i < items.size(); i++) {
+                if (items.get(i).sourceIndex == sourceIndex) { editingIndex = i + 1; break; }
+            }
+            if (editingIndex < 0) return;
+            selected = editingIndex;
+            renderChoices();
+        }
+        filling=true;formSession++;suggestedName=b.getString("suggestedName","");suggestedIcon=b.getString("suggestedIcon","");name.setText(b.getString("name",""));content.setText(b.getString("content",""));
         int version=b.getInt("version",1);String image=b.getString("iconName",MenuButtonConfig.DEFAULT_ICON);
         if(version<3){String[] legacy={MenuButtonConfig.DEFAULT_ICON,"常用语","日期","收藏","快捷键"};int position=b.getInt("icon")+(version==1?1:0);if(position<legacy.length)image=legacy[Math.max(0,position)];}
         setIcon(image);int action=Math.max(0,Math.min(actionKinds.length-1,b.getInt("kind")));kind.setSelection(action);updateAction(action);

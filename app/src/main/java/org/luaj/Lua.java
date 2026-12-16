@@ -263,7 +263,16 @@ public class Lua {
 	public static final int OP_SETENV = 50; /*	A Bx	Gbl[Kst(Bx)] := R(A)				*/
     public static final int OP_DEFER = 51;
 	public static final int OP_TFOREACH = 52; /* ;	*/
-	public static final int OP_TCALL = 53; /* ;	*/
+	// TCALL B uses a spare bit (register indices are below 250).
+    public static final int TCALL_TRANSFER = 256;
+    // TCALL C marks bodies that distinguish fallthrough from an empty return.
+    public static final int TCALL_FALLTHROUGH = 256;
+    public static final int TRY_BREAK = 1;
+    public static final int TRY_CONTINUE = 2;
+    public static final int TRY_FALLTHROUGH = 3;
+    // Distinguish inherited varargs from an explicit catch(...), which uses 1.
+    public static final int VARARG_INHERITED = 2;
+    public static final int OP_TCALL = 53; /* ;	*/
 	public static final int OP_IMPORT = 54; /* ; */
 	public static final int OP_MODULE = 55; /* ; */
 	public static final int OP_LOADC = 56; /* ; */
@@ -350,7 +359,7 @@ public class Lua {
 		 (1<<7) | (1<<6) | (OpArgR<<4) | (OpArgU<<2) | (iABC),		/* OP_TESTSET */
 		 (0<<7) | (1<<6) | (OpArgU<<4) | (OpArgU<<2) | (iABC),		/* OP_CALL */
 		 (0<<7) | (1<<6) | (OpArgU<<4) | (OpArgU<<2) | (iABC),		/* OP_TAILCALL */
-		 (0<<7) | (0<<6) | (OpArgU<<4) | (OpArgN<<2) | (iABC),		/* OP_RETURN */
+		 (0<<7) | (0<<6) | (OpArgU<<4) | (OpArgU<<2) | (iABC),		/* OP_RETURN */
 		 (0<<7) | (1<<6) | (OpArgR<<4) | (OpArgN<<2) | (iAsBx),		/* OP_FORLOOP */
 		 (0<<7) | (1<<6) | (OpArgR<<4) | (OpArgN<<2) | (iAsBx),		/* OP_FORPREP */
 		 (0<<7) | (0<<6) | (OpArgN<<4) | (OpArgU<<2) | (iABC),		/* OP_TFORCALL */

@@ -78,9 +78,9 @@ final class PaletteProperties {
         str("toolbar.hide","text","▽");str("candidate.key","text","▽");str("candidate.expanded.filter_bar","gravity","left");bool("candidate.expanded.filter_bar","show",true);str("candidate.expanded.tool_bar","gravity","right");bool("toolbar","schema_switches",false);str("preedit","inline","none");str("composition","position","fixed");str("composition","movable","false");num("composition","min_length sticky_lines min_height line_spacing spacing border corner_radius",0);num("composition","max_length",5);num("composition","max_entries cloud_max_entries",-1);num("composition","min_width",10);num("composition","max_width",230);num("composition","max_height",400);num("composition","line_spacing_multiplier",1);bool("composition","all_phrases",false);bool("composition","use_cursor",true);
         for(LuaValue builtin:defaults)collectGlobals(builtin);
         collect("menu",MenuStyle.defaults(new LuaTable()),new IdentityHashMap<LuaValue,Boolean>(),0);
-        for(String part:new String[]{"key","entry","switch","schema","title"})fields.put("menu."+part+".corner_radii",LuaValue.NIL);
+        for(String part:new String[]{"key","entry","schema","title"})fields.put("menu."+part+".corner_radii",LuaValue.NIL);
         glassPerformance("menu");
-        for(String part:new String[]{"key","entry","schema","switch","title"}){
+        for(String part:new String[]{"key","entry","schema","title"}){
             String p="menu."+part;bool(p,"liquid_glass glass_highlight_only",false);glassMaterial(p,false);
             num(p,"press_animation_duration",120);num(p,"release_animation_duration",340);
         }
@@ -90,7 +90,7 @@ final class PaletteProperties {
         fields.putAll(catalog.fields);
         collectGlobals(model);
         collect("menu",MenuStyle.resolve(model),new IdentityHashMap<LuaValue,Boolean>(),0);
-        for(String part:new String[]{"key","entry","switch","schema","title"})fields.putIfAbsent("menu."+part+".corner_radii",LuaValue.NIL);
+        for(String part:new String[]{"key","entry","schema","title"})fields.putIfAbsent("menu."+part+".corner_radii",LuaValue.NIL);
         // 未设置时，液体玻璃按键的建议值应体现原有曲面动画时长。
         PaletteResolver resolver = new PaletteResolver(model);
         for (String path : new ArrayList<>(fields.keySet())) {

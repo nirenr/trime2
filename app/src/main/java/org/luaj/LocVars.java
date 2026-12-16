@@ -27,7 +27,8 @@ package org.luaj;
 public class LocVars {
 	/** The local variable name */
 	public LuaString varname;
-	
+	public boolean _const;
+
 	/** The instruction offset when the variable comes into scope */ 
 	public int startpc;
 	

@@ -85,7 +85,14 @@ class JEnv {
   explicit JEnv(JavaVM *jvm) {
     if (jvm->GetEnv(reinterpret_cast<void **>(&env), JNI_VERSION_1_6) ==
         JNI_EDETACHED) {
-      jvm->AttachCurrentThread(&env, nullptr);
+      // Attach once per native compiler thread, not once per log line.
+      if (jvm->AttachCurrentThread(&env, nullptr) == JNI_OK) {
+        struct DetachOnExit {
+          JavaVM *vm;
+          ~DetachOnExit() { vm->DetachCurrentThread(); }
+        };
+        static thread_local DetachOnExit detach{jvm};
+      }
     }
   }
 

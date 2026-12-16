@@ -199,7 +199,7 @@ public class DumpState {
                             dumpInt(o.toint());
                             break;
                         case NUMBER_FORMAT_NUM_PATCH_INT64:
-                            if (o.isint()) {
+                            if (o.islong()) {
                                 writer.write(LuaValue.TINT);
                                 dumpInt64(o.tolong());
                             } else {

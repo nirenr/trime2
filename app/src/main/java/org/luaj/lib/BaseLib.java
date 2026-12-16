@@ -394,7 +394,7 @@ public class BaseLib extends TwoArgFunction implements ResourceFinder {
 
     static final class tointeger extends LibFunction {
         public LuaValue call(LuaValue e) {
-            return LuaInteger.valueOf(e.tolong());
+            return e.tointeger();
         }
 
         public LuaValue call(LuaValue e, LuaValue base) {
@@ -403,7 +403,7 @@ public class BaseLib extends TwoArgFunction implements ResourceFinder {
             final int b = base.checkint();
             if (b < 2 || b > 36)
                 argerror(2, "base out of range");
-            return call(e.checkstring().tonumber(b));
+            return call(e.checkstring().tointeger(b));
         }
     }
 

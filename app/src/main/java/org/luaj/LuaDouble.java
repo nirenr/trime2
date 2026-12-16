@@ -26,6 +26,9 @@ import android.util.Log;
 
 import org.luaj.lib.MathLib;
 
+import java.text.DecimalFormat;
+import java.util.Locale;
+
 /**
  * Extension of {@link LuaNumber} which can hold a Java double as its value.
  * <p>
@@ -110,11 +113,11 @@ public class LuaDouble extends LuaNumber {
     }
 
     public boolean islong() {
-        return v == (long) v;
+        return v >= -0x1p63 && v < 0x1p63 && v == (long) v;
     }
 
     public boolean isinttype() {
-        return v == (int) v;
+        return false;
     }
 
     public boolean isint() {
@@ -506,6 +509,8 @@ public class LuaDouble extends LuaNumber {
         return 0;
     }
 
+    // 整个类公用一个格式化器
+    private static final DecimalFormat scoreFormat = new DecimalFormat("#.#############");
     public String tojstring() {
 		/*
 		if ( v == 0.0 ) { // never occurs in J2me 
@@ -513,14 +518,14 @@ public class LuaDouble extends LuaNumber {
 			return ( bits >> 63 == 0 ) ? "0" : "-0";
 		}
 		*/
-        int l = (int) v;
+        long l = (long) v;
         if (l == v)
-            return Integer.toString(l);
+            return Long.toString(l);
         if (Double.isNaN(v))
             return JSTR_NAN;
         if (Double.isInfinite(v))
             return (v < 0 ? JSTR_NEGINF : JSTR_POSINF);
-        return Double.toString(v);
+        return scoreFormat.format(v);
     }
 
     public LuaString strvalue() {
@@ -553,6 +558,11 @@ public class LuaDouble extends LuaNumber {
 
     public LuaValue tonumber() {
         return this;
+    }
+
+    @Override
+    public LuaValue tointeger() {
+        return LuaInteger.valueOf(v);
     }
 
     public int checkint() {

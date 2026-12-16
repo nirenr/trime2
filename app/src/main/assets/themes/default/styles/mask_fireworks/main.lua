@@ -124,6 +124,7 @@ height = keyboard.height + candidate.height
 menu = {
     background = 0xFF151D31, column_count = 4, spacing = 4, padding = 6,
     item_height = 48, icon_size = 24, show_labels = true,
+    expand_schema_switches = true,
     key = { background = 0xFF252F45, text_color = 0xFFF4E8D0, text_size = 12,
         corner_radius = 8, elevation = 2, shadow_color = 0x50070C17,
         pressed = { background = 0xFF3A4159, text_color = 0xFFF4E8D0 } },

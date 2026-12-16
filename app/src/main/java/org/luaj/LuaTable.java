@@ -28,6 +28,7 @@ import androidx.annotation.Nullable;
 
 import org.luaj.compiler.DumpState;
 import org.luaj.lib.StringLib;
+import org.luaj.lib.TwoArgFunction;
 import org.luaj.lib.jse.CoerceJavaToLua;
 import org.luaj.lib.jse.CoerceLuaToJava;
 
@@ -35,6 +36,8 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Array;
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -133,7 +136,7 @@ public class LuaTable extends LuaValue implements Metatable {
     }
 
     public LuaTable(LuaTable t) {
-        this(null, t);
+        this(t.globals, t);
     }
 
     public LuaTable(Globals globals, LuaTable t) {
@@ -225,12 +228,113 @@ public class LuaTable extends LuaValue implements Metatable {
         this.globals = globals;
     }
 
+    /**
+     * 将当前 LuaTable 反序列化为指定的 Java 对象 (POJO)。
+     * 支持基本类型转换及嵌套表的递归转换。
+     *
+     * @param clazz 目标类的 Class 对象
+     * @param <T>   目标类型
+     * @return 填充好数据的 Java 对象，若失败则返回 null
+     */
+    public <T> T as(Class<T> clazz) {
+        try {
+            // 1. 利用反射调用无参构造函数创建实例
+            T obj = clazz.getDeclaredConstructor().newInstance();
+
+            // 2. 获取该类声明的所有字段（含 private/protected），不包括父类字段
+            Field[] fs = clazz.getDeclaredFields();
+
+            for (Field f : fs) {
+                int modifiers = f.getModifiers();
+                // 过滤掉常量(static)和不可变字段(final)，避免赋值冲突
+                if (Modifier.isStatic(modifiers) || Modifier.isFinal(modifiers)) {
+                    continue;
+                }
+
+                String name = f.getName(); // 字段名需与 Lua 表中的 Key 一致
+                Class<?> type = f.getType(); // 获取字段的 Java 类型
+
+                // 3. 从 Lua 表中提取对应键值
+                LuaValue luaValue = get(name);
+
+                // 仅处理 Lua 中显式定义了的值，保留 Java 对象的默认值
+                if (!luaValue.isnil()) {
+                    f.setAccessible(true); // 暴力反射：允许访问和修改私有属性
+
+                    if (luaValue.istable()) {
+                        if (type.isArray()) {
+                            // 1. 获取数组的组件类型（例如从 Key[] 中获取 Key.class）
+                            Class<?> componentType = type.getComponentType();
+                            int len = luaValue.length();
+
+                            // 2. 创建指定类型和长度的数组实例
+                            Object array = Array.newInstance(componentType, len);
+
+                            for (int i = 0; i < len; i++) {
+                                LuaValue item = luaValue.get(i + 1); // Lua 索引从 1 开始
+                                Object value;
+                                if (item.istable()) {
+                                    // 3. 如果子项是表，递归调用自定义的 as 方法
+                                    // 注意：这里需要将子项转为你自定义的包装类（假设为 CustomLuaTable）
+                                    value = (item.checktable()).as(componentType);
+                                } else {
+                                    // 4. 如果子项是基本类型，直接强制转换
+                                    value = CoerceLuaToJava.coerce(item, componentType);
+                                }
+
+                                // 5. 将转换后的值存入数组
+                                Array.set(array, i, value);
+                            }
+                            f.set(obj, array);
+                        } else {
+                            /* * 递归逻辑：
+                             * 若当前值为 Table，则将其视为嵌套对象，尝试递归调用 as 方法。
+                             */
+                            Object javaValue = (luaValue.checktable()).as(type);
+                            f.set(obj, javaValue);
+                        }
+                    } else {
+                        /* * 基础转换：
+                         * 利用 Luaj 官方工具将 Lua 基础类型(string/number/bool)
+                         * 强制转换为指定的 Java 类型(String/int/float/boolean等)。
+                         */
+                        Object javaValue = CoerceLuaToJava.coerce(luaValue, type);
+                        f.set(obj, javaValue);
+                    }
+                }
+            }
+            return obj;
+        } catch (Exception e) {
+            // 生产环境建议将堆栈信息写入 Logcat，以便在 Lua 配置出错时排查
+            Log.e("LuaMapping", "Failed to deserialize LuaTable to " + clazz.getSimpleName(), e);
+            return null;
+        }
+    }
+
     public Globals getGlobals() {
         return globals;
     }
 
     public LuaTable clone() {
         return new LuaTable(this);
+    }
+
+    public LuaTable _extends() {
+        LuaTable t = new LuaTable(this.globals);
+        LuaTable mt = new LuaTable();
+        mt.set("__index", new TwoArgFunction() {
+            @Override
+            public LuaValue call(LuaValue table, LuaValue key) {
+                LuaValue value = LuaTable.this.get(key);
+                if (value.istable()) {
+                    value = value.checktable()._extends();
+                }
+                table.rawset(key, value);
+                return value;
+            }
+        });
+        t.setmetatable(mt);
+        return t;
     }
 
     public LuaValue add(LuaValue v) {
@@ -301,12 +405,44 @@ public class LuaTable extends LuaValue implements Metatable {
         return LuaValue.NONE;
     }
 
+    public void foreach(LuaConsumer action) {
+        int i = 0;
+        // check array part
+        for (; i < array.length; ++i) {
+            if (array[i] != null) {
+                LuaValue value = m_metatable == null ? array[i] : m_metatable.arrayget(array, i);
+                if (value != null) {
+                    if (action.accept(LuaInteger.valueOf(i + 1), value))
+                        return;
+                }
+            }
+        }
+
+        // check hash part
+        for (i -= array.length; i < hash.length; ++i) {
+            Slot slot = hash[i];
+            while (slot != null) {
+                StrongSlot first = slot.first();
+                if (first != null) {
+                    Varargs var = first.toVarargs();
+                    if (action.accept(var.arg1(), var.arg(2)))
+                        return;
+                }
+                slot = slot.rest();
+            }
+        }
+    }
+
+    public interface LuaConsumer {
+        boolean accept(LuaValue key, LuaValue value);
+    }
+
     public Varargs foreach(LuaValue key, LuaValue func) {
         int i = 0;
         do {
             // find current key index
             if (!key.isnil()) {
-                if (key.isinttype()) {
+                if (isIntKey(key)) {
                     i = key.toint();
                     if (i > 0 && i <= array.length) {
                         break;
@@ -467,7 +603,7 @@ public class LuaTable extends LuaValue implements Metatable {
     }
 
     public LuaValue rawget(LuaValue key) {
-        if (key.isinttype()) {
+        if (isIntKey(key)) {
             int ikey = key.toint();
             if (ikey > 0 && ikey <= array.length) {
                 LuaValue v = m_metatable == null
@@ -522,7 +658,7 @@ public class LuaTable extends LuaValue implements Metatable {
     public void rawset(LuaValue key, LuaValue value) {
         if (mConst)
             throw new LuaError("can not be set a const table");
-        if (!key.isinttype() || !arrayset(key.toint(), value))
+        if (!isIntKey(key) || !arrayset(key.toint(), value))
             hashset(key, value);
     }
 
@@ -642,7 +778,7 @@ public class LuaTable extends LuaValue implements Metatable {
         do {
             // find current key index
             if (!key.isnil()) {
-                if (key.isinttype()) {
+                if (isIntKey(key)) {
                     i = key.toint();
                     if (i > 0 && i <= array.length) {
                         break;
@@ -728,7 +864,7 @@ public class LuaTable extends LuaValue implements Metatable {
                 }
             }
             if (checkLoadFactor()) {
-                if ((m_metatable == null || !(m_metatable.useWeakValues())) && key.isinttype() && key.toint() > 0) {
+                if ((m_metatable == null || !(m_metatable.useWeakValues())) && isIntKey(key) && key.toint() > 0) {
                     // a rehash might make room in the array portion for this key.
                     rehash(key.toint());
                     if (arrayset(key.toint(), value))
@@ -764,6 +900,9 @@ public class LuaTable extends LuaValue implements Metatable {
     public static int hashSlot(LuaValue key, int hashMask) {
         switch (key.type()) {
             case TNUMBER:
+                if (isIntKey(key))
+                    return hashmod(LuaInteger.hashCode(key.toint()), hashMask);
+                return hashmod(key.hashCode(), hashMask);
             case TTABLE:
             case TTHREAD:
             case TLIGHTUSERDATA:
@@ -1054,8 +1193,12 @@ public class LuaTable extends LuaValue implements Metatable {
         }
     }
 
+    protected static boolean isIntKey(LuaValue key) {
+        return key.type() == TNUMBER && key.isint();
+    }
+
     protected static Entry defaultEntry(LuaValue key, LuaValue value) {
-        return key.isinttype() ? new IntKeyEntry(key.toint(), value) : new NormalEntry(key, value);
+        return isIntKey(key) ? new IntKeyEntry(key.toint(), value) : new NormalEntry(key, value);
         /*if (key.isinttype()) {
             return new IntKeyEntry(key.toint(), value);
         } else if (value.type() == TNUMBER) {

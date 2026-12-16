@@ -207,7 +207,7 @@ public class LuaList extends LuaTable implements Metatable {
         if (key.eq_b(N)) {
             return LuaInteger.valueOf(rawlen());
         }
-        if (!key.isinttype())
+        if (!isIntKey(key))
             throw new LuaError("array key only integer");
 
         int ikey = key.toint();
@@ -255,7 +255,7 @@ public class LuaList extends LuaTable implements Metatable {
             fullList(value.checkint());
             return;
         }
-        if (!key.isinttype())
+        if (!isIntKey(key))
             throw new LuaError("array key only integer");
         arrayset(key.toint(), value);
     }

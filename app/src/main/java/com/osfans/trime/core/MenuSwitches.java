@@ -19,7 +19,7 @@ public final class MenuSwitches {
     public static String label(RimeSchema.Switch item,Predicate<String> read){
         return labelAt(item,index(item,read));
     }
-    private static String labelAt(RimeSchema.Switch item,int index){
+    static String labelAt(RimeSchema.Switch item,int index){
         List<String> states=item.getStates();
         if(index<states.size()&&states.get(index)!=null)return states.get(index);
         return index<item.getOptions().size()?item.getOptions().get(index):item.getName();

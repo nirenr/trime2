@@ -202,31 +202,30 @@ public final class MenuPanelUi {
             return BitmapFactory.decodeFile(file.getAbsolutePath(),options);
         }catch(RuntimeException error){return null;}
     }
-    public void options(LinearLayout parent,String[][] states,Runnable[] clicks,int height,int spacing){
-        int index=0;
-        for(int count:MenuStyle.switchRowSizes(states.length)){
-            LinearLayout row=line();
-            LinearLayout.LayoutParams rowLp=new LinearLayout.LayoutParams(-1,height);rowLp.bottomMargin=spacing;parent.addView(row,rowLp);
-            for(int i=0;i<count;i++,index++){
-                LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-1,1);lp.setMargins(dp(3),0,dp(3),0);
-                if(clicks!=null)row.addView(option(states[index][0],states[index][1],clicks[index]),lp);
-                else{
-                    String current=states[index][0],next=states[index][1];
-                    class Preview implements Runnable {
-                        boolean alternate;View view;
-                        View create(){return option(alternate?next:current,alternate?current:next,this);}
-                        public void run(){if(next.isEmpty())return;alternate=!alternate;int position=row.indexOfChild(view);row.removeViewAt(position);view=create();row.addView(view,position,lp);}
-                    }
-                    Preview preview=new Preview();preview.view=preview.create();row.addView(preview.view,lp);
-                }
+    public View schemaSwitch(String current, String next, Runnable click) {
+        return tile(current, current, "state:" + current, face("key"), current, next, click);
+    }
+
+    public View switchGroup(Runnable open) {
+        return tile("方案开关", "方案开关", face("key"), open);
+    }
+
+    public void grid(LinearLayout parent, java.util.List<View> tiles) {
+        int columns = Math.max(1, Math.min(8, menu.get("column_count").optint(4)));
+        int spacing = dp(Math.max(0, Math.min(32, menu.get("spacing").optint(4))));
+        int height = dp(Math.max(44, Math.min(160, menu.get("item_height").optint(48))));
+        for (int start = 0; start < tiles.size(); start += columns) {
+            LinearLayout row = line();
+            LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(-1, height);
+            rowParams.bottomMargin = spacing;
+            parent.addView(row, rowParams);
+            for (int col = 0; col < columns; col++) {
+                int index = start + col;
+                LinearLayout.LayoutParams cell = new LinearLayout.LayoutParams(0, -1, 1);
+                cell.setMargins(spacing / 2, 0, spacing / 2, 0);
+                row.addView(index < tiles.size() ? tiles.get(index) : new View(context), cell);
             }
         }
-    }
-    public View option(String current,String next,Runnable click){
-        LuaValue f=face("switch");LinearLayout tile=line();tile.setGravity(Gravity.CENTER);tile.setPadding(dp(4),dp(3),dp(4),dp(3));
-        tile.addView(icon(current,"state:"+current,ink(f),18),new LinearLayout.LayoutParams(dp(20),dp(22)));
-        TextView label=text(current,f,number(f,"text_size",14),ink(f));label.setGravity(Gravity.CENTER);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,-2);lp.leftMargin=dp(4);lp.weight=1;tile.addView(label,lp);
-        View target=activate(tile,f,click);target.setContentDescription("方案开关，当前："+current+(next.isEmpty()?"":"，点击切换为："+next));return target;
     }
     public View tile(String label,String image,LuaValue buttonFace,Runnable click){
         return tile(label,image,image,buttonFace,"","",click);

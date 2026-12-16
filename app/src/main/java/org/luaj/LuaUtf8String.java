@@ -482,10 +482,7 @@ public class LuaUtf8String extends LuaValue {
 
     public boolean islong() {
         double d = scannumber();
-        if (Double.isNaN(d))
-            return false;
-        long l = (long) d;
-        return l == d;
+        return d >= -0x1p63 && d < 0x1p63 && d == (long) d;
     }
 
     public byte tobyte() {
@@ -848,6 +845,11 @@ public class LuaUtf8String extends LuaValue {
         return Double.isNaN(d) ? NIL : valueOf(d);
     }
 
+    public LuaValue tointeger() {
+        Long d = scanlong();
+        return d == null ? NIL : valueOf((long)d);
+    }
+
     /**
      * convert to a number using a supplied base, or NIL if it can't be converted
      *
@@ -858,6 +860,56 @@ public class LuaUtf8String extends LuaValue {
     public LuaValue tonumber(int base) {
         double d = scannumber(base);
         return Double.isNaN(d) ? NIL : valueOf(d);
+    }
+
+
+    public LuaValue tointeger(int base) {
+        Long d = scanlong(base);
+        return d == null ? NIL : valueOf((long)d);
+    }
+
+    private Long scanlong(int base) {
+        int start = m_offset, end = m_offset + m_length;
+        while (start < end && m_bytes[start] == ' ') ++start;
+        while (start < end && m_bytes[end - 1] == ' ') --end;
+        if (start >= end)
+            return null;
+        long x = 0;
+        boolean neg = (m_bytes[start] == '-');
+        for (int i = (neg ? start + 1 : start); i < end; i++) {
+            int digit = m_bytes[i] - (base <= 10 || (m_bytes[i] >= '0' && m_bytes[i] <= '9') ? '0' :
+                    m_bytes[i] >= 'A' && m_bytes[i] <= 'Z' ? ('A' - 10) : ('a' - 10));
+            if (digit < 0 || digit >= base)
+                return null;
+            x = x * base + digit;
+            //if (x < 0)
+            //    return null; // overflow
+        }
+        return neg ? -x : x;
+    }
+    private Long scanlong() {
+        int base = 10;
+        int start = m_offset, end = m_offset + m_length;
+        while (start < end && m_bytes[start] == ' ') ++start;
+        while (start < end && m_bytes[end - 1] == ' ') --end;
+        if (start >= end)
+            return null;
+        if (m_bytes[start] == '0' && start + 1 < end && (m_bytes[start + 1] == 'x' || m_bytes[start + 1] == 'X')&& end >2) {
+            base=16;
+            start=start + 2;
+        }
+        long x = 0;
+        boolean neg = (m_bytes[start] == '-');
+        for (int i = (neg ? start + 1 : start); i < end; i++) {
+            int digit = m_bytes[i] - (base <= 10 || (m_bytes[i] >= '0' && m_bytes[i] <= '9') ? '0' :
+                    m_bytes[i] >= 'A' && m_bytes[i] <= 'Z' ? ('A' - 10) : ('a' - 10));
+            if (digit < 0 || digit >= base)
+                return null;
+            x = x * base + digit;
+            //if (x < 0)
+            //    return null; // overflow
+        }
+        return neg ? -x : x;
     }
 
     /**

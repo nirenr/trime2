@@ -62,11 +62,11 @@ public class LuaVarDouble extends LuaNumber {
     }
 
     public boolean islong() {
-        return v == (long) v;
+        return v >= -0x1p63 && v < 0x1p63 && v == (long) v;
     }
 
     public boolean isinttype() {
-        return v == (int) v;
+        return false;
     }
 
     public boolean isint() {

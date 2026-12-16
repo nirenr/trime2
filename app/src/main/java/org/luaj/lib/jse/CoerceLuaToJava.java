@@ -23,8 +23,6 @@ package org.luaj.lib.jse;
 
 import android.util.Log;
 
-import com.osfans.trime.BuildConfig;
-
 import java.lang.reflect.Array;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -40,6 +38,7 @@ import org.luaj.LuaString;
 import org.luaj.LuaTable;
 import org.luaj.LuaValue;
 import org.luaj.Varargs;
+import com.osfans.trime.BuildConfig;
 
 /**
  * Helper class to coerce values from lua to Java within the luajava library.
@@ -151,18 +150,18 @@ public class CoerceLuaToJava {
                 fromStringPenalty = 4;*/
                 return SCORE_UNCOERCIBLE;
             }
-            if (value.isint()) {
+            if (value.islong()) {
                 switch (targetType) {
                     case TARGET_TYPE_BYTE: {
-                        int i = value.toint();
+                        long i = value.tolong();
                         return fromStringPenalty + ((i == (byte) i) ? 0 : SCORE_WRONG_TYPE);
                     }
                     case TARGET_TYPE_CHAR: {
-                        int i = value.toint();
+                        long i = value.tolong();
                         return fromStringPenalty + ((i == (byte) i) ? 1 : (i == (char) i) ? 0 : SCORE_WRONG_TYPE);
                     }
                     case TARGET_TYPE_SHORT: {
-                        int i = value.toint();
+                        long i = value.tolong();
                         return fromStringPenalty +
                                 ((i == (byte) i) ? 1 : (i == (short) i) ? 0 : SCORE_WRONG_TYPE);
                     }
@@ -594,7 +593,8 @@ public class CoerceLuaToJava {
             }
             switch (value.type()) {
                 case LuaValue.TNUMBER:
-                    return inheritanceLevels(targetType, value.isint() ? Integer.class : Double.class);
+                    return inheritanceLevels(targetType, value.isint() ? Integer.class :
+                            value.islong() ? Long.class : Double.class);
                 case LuaValue.TBOOLEAN:
                     return inheritanceLevels(targetType, Boolean.class);
                 case LuaValue.TSTRING:
@@ -621,7 +621,9 @@ public class CoerceLuaToJava {
                 return value;
             switch (value.type()) {
                 case LuaValue.TNUMBER:
-                    return value.isint() ? (Object) new Integer(value.toint()) : (Object) new Double(value.todouble());
+                    if (value.isint()) return Integer.valueOf(value.toint());
+                    if (value.islong()) return Long.valueOf(value.tolong());
+                    return Double.valueOf(value.todouble());
                 case LuaValue.TBOOLEAN:
                     return value.toboolean() ? Boolean.TRUE : Boolean.FALSE;
                 case LuaValue.TSTRING:

@@ -357,9 +357,11 @@ public class LuaValue extends Varargs {
 	 */
 	public boolean isint()               { return false; }
 
-	/** Check if {@code this} is a {@link LuaInteger}
+	/** Check if {@code this} uses the {@link LuaInteger} storage type.
 	 * <p>
-	 * No attempt to convert from string will be made by this call. 
+	 * This does not test the numeric range: a LuaDouble containing 1.0 returns false,
+	 * while a LuaInteger containing any long value returns true.
+	 * No attempt to convert from string will be made by this call.
 	 * @return true if this is a {@code LuaInteger}, 
 	 * otherwise false
 	 * @see #isint()
@@ -610,7 +612,8 @@ public class LuaValue extends Varargs {
 	 * @see #todouble()
 	 */ 
 	public LuaValue    tonumber()     { return NIL; }
-	
+	public LuaValue    tointeger()     { return NIL; }
+
 	/** Conditionally convert to lua string without throwing errors.
 	 * <p> 
 	 * In lua all numbers are strings, so this function will return 
@@ -639,7 +642,7 @@ public class LuaValue extends Varargs {
 	 * @see #isboolean()
 	 * @see #TBOOLEAN
 	 */
-	public boolean     optboolean(boolean defval)          { /*argerror("boolean");*/   return defval; }
+	public boolean     optboolean(boolean defval)          { argerror("boolean");   return false; }
 
 	/** Check that optional argument is a closure and return as {@link LuaClosure}
 	 * <p>
@@ -669,7 +672,7 @@ public class LuaValue extends Varargs {
 	 * @see #isnumber()
 	 * @see #TNUMBER
 	 */
-	public double      optdouble(double defval)            { /*argerror("double");*/    return defval;     }
+	public double      optdouble(double defval)            { argerror("double");    return 0;     }
 
 	/** Check that optional argument is a function and return as {@link LuaFunction}
 	 * <p>
@@ -702,7 +705,7 @@ public class LuaValue extends Varargs {
 	 * @see #isnumber()
 	 * @see #TNUMBER
 	 */
-	public int         optint(int defval)                  { /*argerror("int");*/       return defval;     }
+	public int         optint(int defval)                  { argerror("int");       return 0;     }
 
 	/** Check that optional argument is a number or string convertible to number and return as {@link LuaInteger}
 	 * @param defval {@link LuaInteger} to return if {@code this} is nil or none
@@ -718,7 +721,7 @@ public class LuaValue extends Varargs {
 	 * @see #isnumber()
 	 * @see #TNUMBER
 	 */
-	public LuaInteger  optinteger(LuaInteger defval)       { /*argerror("integer");*/   return defval;  }
+	public LuaInteger  optinteger(LuaInteger defval)       { argerror("integer");   return null;  }
 
 	/** Check that optional argument is a number or string convertible to number and return as long
 	 * @param defval long to return if {@code this} is nil or none
@@ -734,7 +737,7 @@ public class LuaValue extends Varargs {
 	 * @see #isnumber()
 	 * @see #TNUMBER
 	 */
-	public long        optlong(long defval)                { /*argerror("long");*/      return defval;     }
+	public long        optlong(long defval)                { argerror("long");      return 0;     }
 
 	/** Check that optional argument is a number or string convertible to number and return as {@link LuaNumber}
 	 * @param defval {@link LuaNumber} to return if {@code this} is nil or none
@@ -751,7 +754,7 @@ public class LuaValue extends Varargs {
 	 * @see #isnumber()
 	 * @see #TNUMBER
 	 */
-	public LuaNumber   optnumber(LuaNumber defval)         { /*argerror("number");*/    return defval;  }
+	public LuaNumber   optnumber(LuaNumber defval)         { argerror("number");    return null;  }
 
 	/** Check that optional argument is a string or number and return as Java String
 	 * @param defval {@link LuaString} to return if {@code this} is nil or none
@@ -765,7 +768,7 @@ public class LuaValue extends Varargs {
 	 * @see #toString() 
 	 * @see #TSTRING
 	 */
-	public String      optjstring(String defval)           { /*argerror("String");*/    return defval;  }
+	public String      optjstring(String defval)           { argerror("String");    return null;  }
 
 	/** Check that optional argument is a string or number and return as {@link LuaString}
 	 * @param defval {@link LuaString} to return if {@code this} is nil or none
@@ -779,7 +782,7 @@ public class LuaValue extends Varargs {
 	 * @see #toString() 
 	 * @see #TSTRING
 	 */
-	public LuaString   optstring(LuaString defval)         { /*argerror("string");*/    return defval;  }
+	public LuaString   optstring(LuaString defval)         { argerror("string");    return null;  }
 
 	/** Check that optional argument is a table and return as {@link LuaTable}
 	 * @param defval {@link LuaTable} to return if {@code this} is nil or none
@@ -791,7 +794,7 @@ public class LuaValue extends Varargs {
 	 * @see #istable()
 	 * @see #TTABLE
 	 */
-	public LuaTable    opttable(LuaTable defval)           { /*argerror("table");*/     return defval;  }
+	public LuaTable    opttable(LuaTable defval)           { argerror("table");     return null;  }
 
 	/** Check that optional argument is a thread and return as {@link LuaThread}
 	 * @param defval {@link LuaThread} to return if {@code this} is nil or none
@@ -3358,7 +3361,7 @@ public class LuaValue extends Varargs {
 					return res;
 			} else if ((tm = t.metatag(INDEX)).isnil()) {
                 Function.printStackTrace("gettable "+key);
-                t.indexerror();
+				t.indexerror();
             }
 			if (tm.isfunction())
 				return tm.call(t, key);

@@ -63,7 +63,7 @@ public class LexState extends Constants {
             RESERVED_LOCAL_VAR_FOR_STATE,
             RESERVED_LOCAL_VAR_FOR_STEP
     };
-    private static final Hashtable RESERVED_LOCAL_VAR_KEYWORDS_TABLE = new Hashtable();
+    private static final HashMap<String,Boolean> RESERVED_LOCAL_VAR_KEYWORDS_TABLE = new HashMap<>();
 
     static {
         for (int i = 0; i < RESERVED_LOCAL_VAR_KEYWORDS.length; i++)
@@ -264,12 +264,12 @@ public class LexState extends Constants {
     final static int FIRST_RESERVED = TK_AND;
     final static int NUM_RESERVED = TK_WHILE + 1 - FIRST_RESERVED;
 
-    final static Hashtable<LuaString, Integer> RESERVED = new Hashtable<>();
+    final static HashMap<LuaString, Integer> RESERVED = new HashMap<>();
 
     static {
         for (int i = 0; i < NUM_RESERVED; i++) {
             LuaString ts = (LuaString) LuaValue.valueOf(luaX_tokens[i]);
-            RESERVED.put(ts, new Integer(FIRST_RESERVED + i));
+            RESERVED.put(ts, FIRST_RESERVED + i);
         }
 		/*for ( int i=0; i<NUM_RESERVED; i++ ) {
 			LuaString ts = (LuaString) LuaValue.valueOf( luaX_cn_tokens[i] );
@@ -1640,7 +1640,10 @@ public class LexState extends Constants {
     void close_func() {
         FuncState fs = this.fs;
         Prototype f = fs.f;
-        fs.ret(0, 0); /* final return */
+        if (fs.tryScope)
+            fs.codeABC(Lua.OP_RETURN, 0, 1, Lua.TRY_FALLTHROUGH);
+        else
+            fs.ret(0, 0); /* final return */
         fs.leaveblock();
         f.code = realloc(f.code, fs.pc);
         f.lineinfo = realloc(f.lineinfo, fs.pc);
@@ -2005,13 +2008,14 @@ public class LexState extends Constants {
             this.check_match(TK_END, TK_WHEN, line);
     }
 
-    boolean trybody(expdesc e, int token, int line) {
+    boolean trybody(expdesc e, int token, int line, int[] transfers) {
         /* body -> `(' parlist `)' chunk END */
         FuncState new_fs = new FuncState();
         BlockCnt bl = new BlockCnt();
         new_fs.f = addprototype();
         new_fs.f.linedefined = line;
         open_func(new_fs, bl);
+        new_fs.tryScope = true;
         if (token == TK_CATCH) {
             boolean hasarg = this.testnext('(');
             if (hasarg) {
@@ -2019,10 +2023,13 @@ public class LexState extends Constants {
                 this.checknext(')');
             }
         }
+        if (new_fs.f.is_vararg == 0 && new_fs.prev.f.is_vararg != 0)
+            new_fs.f.is_vararg = Lua.VARARG_INHERITED;
         boolean left = Lua.LUA_BLOCK_CURLY && this.testnext('{');
         this.statlist();
         new_fs.f.lastlinedefined = this.linenumber;
         this.codeclosure(e);
+        transfers[0] |= new_fs.tryTransfers;
         this.close_func();
         if (left)
             check_match('}', token, line);
@@ -2228,6 +2235,10 @@ public class LexState extends Constants {
                 this.whenstat(v);
                 //v.init(VCALL, whenstat()); /* stat -> funcstat */
                 return;
+            }
+            case TK_TRY: {
+                this.trystat(v); /* stat -> trystat */
+                break;
             }
             case TK_IMPORT: {
                 this.importstat(v);
@@ -2506,10 +2517,46 @@ public class LexState extends Constants {
         return v.f.i;
     }
 
+
+    // Do not cross a real Lua function boundary, or a nearer local loop.
+    boolean crossesTryLoop(int token) {
+        if (token != TK_BREAK && token != TK_CONTINUE)
+            return false;
+        for (FuncState scope = fs; scope != null; scope = scope.prev) {
+            for (BlockCnt block = scope.bl; block != null; block = block.previous)
+                if (block.isloop)
+                    return scope != fs;
+            if (!scope.tryScope)
+                break;
+        }
+        return false;
+    }
+
+    void emitTryReturn(int transfer) {
+        fs.tryTransfers |= transfer;
+        fs.codeABC(Lua.OP_RETURN, 0, 1, transfer);
+    }
+
+    // Exactly one instruction per slot; normal execution skips both slots.
+    void emitTryDispatch(int mask, int transfer, String label, int skip) {
+        if ((mask & transfer) == 0) {
+            fs.codeAsBx(Lua.OP_JMP, 0, skip);
+        } else if (crossesTryLoop(transfer == Lua.TRY_BREAK ? TK_BREAK : TK_CONTINUE)) {
+            emitTryReturn(transfer);
+        } else {
+            addGoto(LuaString.valueOf(label), linenumber, fs.jump());
+        }
+    }
     void gotostat(int pc) {
         int line = linenumber;
         LuaString label;
-        int g;
+        int token = t.token;
+        if (crossesTryLoop(token)) {
+            next();
+            fs.patchtohere(pc);
+            emitTryReturn(token == TK_BREAK ? Lua.TRY_BREAK : Lua.TRY_CONTINUE);
+            return;
+        }
         if (testnext(TK_GOTO))
             label = str_checkname();
         else if (testnext(TK_CONTINUE))
@@ -2518,7 +2565,11 @@ public class LexState extends Constants {
             next();  /* skip break */
             label = LuaString.valueOf("break");
         }
-        g = newlabelentry(dyd.gt = grow(dyd.gt, dyd.n_gt + 1), dyd.n_gt++, label, line, pc);
+        addGoto(label, line, pc);
+    }
+
+    void addGoto(LuaString label, int line, int pc) {
+        int g = newlabelentry(dyd.gt = grow(dyd.gt, dyd.n_gt + 1), dyd.n_gt++, label, line, pc);
         findlabel(g);  /* close it if label already defined */
     }
 
@@ -2773,7 +2824,8 @@ public class LexState extends Constants {
         if (!left) {
             this.testnext(TK_THEN);
         }
-        if (t.token == TK_GOTO || t.token == TK_BREAK || t.token == TK_CONTINUE) {
+        if ((t.token == TK_GOTO || t.token == TK_BREAK || t.token == TK_CONTINUE)
+                && !crossesTryLoop(t.token)) {
             fs.goiffalse(v); /* will jump to label if condition is true */
             fs.enterblock(bl, false); /* must enter block before 'goto' */
             gotostat(v.t.i); /* handle goto/break */
@@ -2921,6 +2973,10 @@ public class LexState extends Constants {
                 //v.init(VCALL, whenstat()); /* stat -> funcstat */
                 return;
             }
+            case TK_TRY: {
+                this.trystat(v); /* stat -> trystat */
+                break;
+            }
             case TK_IMPORT: {
                 this.importstat(v);
                 return;
@@ -3036,7 +3092,8 @@ public class LexState extends Constants {
         int line = this.linenumber;
         this.next(); /* skip IF or ELSEIF */
         expr(v);  /* read expression */
-        if (t.token == TK_GOTO || t.token == TK_BREAK || t.token == TK_CONTINUE) {
+        if ((t.token == TK_GOTO || t.token == TK_BREAK || t.token == TK_CONTINUE)
+                && !crossesTryLoop(t.token)) {
             fs.goiffalse(v); /* will jump to label if condition is true */
             fs.enterblock(bl, false); /* must enter block before 'goto' */
             gotostat(v.t.i); /* handle goto/break */
@@ -3094,7 +3151,8 @@ public class LexState extends Constants {
         leavelevel();
         this.testnext(TK_THEN);
 
-        if (t.token == TK_GOTO || t.token == TK_BREAK || t.token == TK_CONTINUE) {
+        if ((t.token == TK_GOTO || t.token == TK_BREAK || t.token == TK_CONTINUE)
+                && !crossesTryLoop(t.token)) {
             fs.goiffalse(control); /* will jump to label if condition is true */
             fs.enterblock(bl, false); /* must enter block before 'goto' */
             gotostat(control.t.i); /* handle goto/break */
@@ -3302,6 +3360,64 @@ public class LexState extends Constants {
         //fs.getlocvar(fs.nactvar - 1).startpc = fs.pc;
     }
 
+    private void whenexp(expdesc v) {
+        next();
+        FuncState fs = this.fs;
+        checknext('(');
+        expdesc control_v = new expdesc();
+        expr(control_v);
+        checknext(')');
+
+        // 确保 x 被保存在一个稳固的寄存器中
+        fs.exp2nextreg(control_v);
+        int expr_reg = control_v.u.info;
+
+        // 结果寄存器必须在 expr_reg 之后分配，或者确保它们不冲突
+        int target_reg = fs.freereg;
+        fs.reserveregs(1);
+
+        int escape_list = NO_JUMP;
+        checknext('{');
+
+        while (t.token != '}' && t.token != TK_ELSE) {
+            expdesc case_v = new expdesc();
+            expr(case_v);
+            checknext(TK_LET);
+
+            // 这里的比较指令会引用 expr_reg
+            fs.exp2RK(case_v);
+            fs.codeABC(Lua.OP_EQ, 1, expr_reg, case_v.u.info);
+            int jmp_to_next = fs.jump();
+
+            expdesc ret_v = new expdesc();
+            expr(ret_v);
+            fs.exp2reg(ret_v, target_reg); // 强制写入结果
+
+            fs.concat(new IntPtr(escape_list), fs.jump());
+            fs.patchtohere(jmp_to_next);
+
+            // 注意：不要在这里随意手动释放 freereg
+        }
+
+        // 表达式模式必须有 else
+        checknext(TK_ELSE);
+        checknext(TK_LET);
+        expdesc else_v = new expdesc();
+        expr(else_v);
+        fs.exp2reg(else_v, target_reg);
+
+        fs.patchlist(escape_list, fs.pc);
+        checknext('}');
+
+        // 【关键修复点】
+        // 只有在整个 when 结束后，才释放 control_v 占用的那个寄存器
+        // 并且要确保释放的是正确的寄存器位置
+        if (expr_reg >= fs.nactvar) { // 只有不是局部变量时才释放
+            fs.freereg = (short) target_reg; // 回退到 target_reg 的位置
+        }
+
+        v.init(VNONRELOC, target_reg);
+    }
     int whenstat() {
         this.next();
         FuncState fs = this.fs;
@@ -3328,6 +3444,7 @@ public class LexState extends Constants {
 
     void trystat() {
         int ra = 0, rb = 0, rc = 0;
+        int[] transfers = {0};
         boolean left = false;
         int line = this.linenumber;
         this.next();
@@ -3336,7 +3453,7 @@ public class LexState extends Constants {
         //ra = fs.freereg;
         //this.new_localvarliteral("(try)");
         //this.adjustlocalvars(1);
-        left = this.trybody(b, TK_TRY, this.linenumber);
+        left = this.trybody(b, TK_TRY, this.linenumber, transfers);
         /* debug information will only see the variable after this point! */
         //fs.getlocvar(fs.nactvar - 1).startpc = fs.pc;
         ra = b.u.info;
@@ -3344,14 +3461,14 @@ public class LexState extends Constants {
 			/*rb = fs.freereg;
 			this.new_localvarliteral("(catch)");
 			this.adjustlocalvars(1);*/
-            left = this.trybody(b, TK_CATCH, this.linenumber);
+            left = this.trybody(b, TK_CATCH, this.linenumber, transfers);
             /* debug information will only see the variable after this point! */
             //fs.getlocvar(fs.nactvar - 1).startpc = fs.pc;
             rb = b.u.info;
         }
 
         if (this.testnext(TK_FINALLY)) {
-            left = this.trybody(b, TK_FINALLY, this.linenumber);
+            left = this.trybody(b, TK_FINALLY, this.linenumber, transfers);
             /* debug information will only see the variable after this point! */
             //fs.getlocvar(fs.nactvar - 1).startpc = fs.pc;
             rc = b.u.info;
@@ -3360,8 +3477,39 @@ public class LexState extends Constants {
         if (!left)
             check_match(TK_END, TK_TRY, line);
 
-        fs.codeABC(Lua.OP_TCALL, ra, rb, rc);
+        // Only calls that can transfer control need the two dispatch slots.
+        fs.codeABC(Lua.OP_TCALL, ra, rb | (transfers[0] != 0 ? Lua.TCALL_TRANSFER : 0), rc | Lua.TCALL_FALLTHROUGH);
+        if (transfers[0] != 0) {
+            emitTryDispatch(transfers[0], Lua.TRY_BREAK, "break", 1);
+            emitTryDispatch(transfers[0], Lua.TRY_CONTINUE, "continue", 0);
+        }
     }
+
+    void trybody(expdesc e, int line) {
+        /* body -> `(' parlist `)' chunk END */
+        FuncState new_fs = new FuncState();
+        BlockCnt bl = new BlockCnt();
+        new_fs.f = addprototype();
+        new_fs.f.linedefined = line;
+        if (t.seminfo.ts != null)
+            new_fs.f.name = t.seminfo.ts.tojstring();
+        open_func(new_fs, bl);
+        this.statlist();
+        new_fs.f.lastlinedefined = this.linenumber;
+        this.codeclosure(e);
+        this.close_func();
+    }
+
+
+    void trystat(expdesc b) {
+        FuncState fs = this.fs;
+        //this.new_localvarliteral("(when)");
+        //this.adjustlocalvars(1);
+        this.trybody(b, this.linenumber);
+        /* debug information will only see the variable after this point! */
+        //fs.getlocvar(fs.nactvar - 1).startpc = fs.pc;
+        b.init(VCALL, fs.codeABC(Lua.OP_CALL, b.u.info, 0, 2));
+     }
 
     void loadlist(int n) {
         LocVars[] ls = fs.f.locvars;
