@@ -4,7 +4,7 @@
 
 find_package(Opencc REQUIRED)
 
-aux_source_directory(. RIME_JNI_SOURCES)
+file(GLOB RIME_JNI_SOURCES CONFIGURE_DEPENDS "*.cc")
 add_library(rime_jni SHARED ${RIME_JNI_SOURCES})
 target_link_libraries(rime_jni rime-static ${Opencc_LIBRARY} log)
 target_compile_definitions(rime_jni PRIVATE

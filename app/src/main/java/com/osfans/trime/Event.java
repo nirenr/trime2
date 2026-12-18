@@ -346,12 +346,12 @@ public class Event {
     }
 
     public String getLabel() {
-        if (!TextUtils.isEmpty(toggle)&&states!=null) return states.get(Rime.getRimeOption(toggle) ? 1 : 0);
+        if (!TextUtils.isEmpty(toggle)&&states!=null) return states.get(optionValue(toggle) ? 1 : 0);
         return adjustCase(label);
     }
 
     public String getUnToggleLabel() {
-        if (!TextUtils.isEmpty(toggle)) return states.get(Rime.getRimeOption(toggle) ? 0 : 1);
+        if (!TextUtils.isEmpty(toggle)) return states.get(optionValue(toggle) ? 0 : 1);
         return null;
     }
 
@@ -379,6 +379,12 @@ public class Event {
         return "ascii_mode";
     }
 
+    private static boolean optionValue(String name) {
+        return Config.CLOUD_INPUT_OPTION.equals(name) ? Config.isCloudInput()
+                : Config.AI_CLOUD_INPUT_OPTION.equals(name) ? Config.isAiCloudInput()
+                : Config.CLOUD_HISTORY_OPTION.equals(name) ? Config.isCloudHistory() : Rime.getRimeOption(name);
+    }
+
     private void parseLabel() {
         if (!TextUtils.isEmpty(label)) return;
         int c = code;
@@ -402,7 +408,7 @@ public class Event {
         if (!TextUtils.isEmpty(description))
             return description;
         if (!TextUtils.isEmpty(toggle)) {
-            boolean t = Rime.getRimeOption(toggle);
+            boolean t = optionValue(toggle);
             return "当前为" + states.get(t ? 1 : 0) + ",切换到" + states.get(t ? 0 : 1);
         }
         return adjustCase(label);

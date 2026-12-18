@@ -30,6 +30,32 @@ public class AiClient {
     private String mSystemPrompt;
     private String mPrompt;
     private String mExtraParams;
+    private final String cloudCacheId = java.util.UUID.randomUUID().toString();
+
+    public String cloudInputCacheKey() {
+        return "configured:" + cloudCacheId + ":" + mModel + ":" + (mExtraParams == null ? 0 : mExtraParams.hashCode());
+    }
+
+    /** Builds an independent short IME request without modifying the normal chat client's settings. */
+    public Call cloudInputCall(OkHttpClient client, String system, String prompt) {
+        JsonObject json = new JsonObject();
+        if (mExtraParams != null && !mExtraParams.trim().isEmpty())
+            mergeJsonObject(json, JsonParser.parseString(mExtraParams).getAsJsonObject());
+        json.addProperty("model", mModel); json.addProperty("stream", false); json.addProperty("n", 1);
+        if (!json.has("max_tokens") && !json.has("max_completion_tokens")) json.addProperty("max_tokens", 192);
+        JsonArray messages=new JsonArray();
+        JsonObject instruction=new JsonObject();instruction.addProperty("role","system");instruction.addProperty("content",system);messages.add(instruction);
+        JsonObject input=new JsonObject();input.addProperty("role","user");input.addProperty("content",prompt);messages.add(input);
+        json.add("messages",messages);
+        HttpUrl address=HttpUrl.parse(baseUrl);
+        if(address==null)throw new IllegalArgumentException("Invalid AI URL");
+        HttpUrl.Builder url=address.newBuilder();
+        if(!address.encodedPath().endsWith("/chat/completions"))url.addPathSegment("chat").addPathSegment("completions");
+        if(address.host().endsWith("googleapis.com"))url.addQueryParameter("key",apiKey);
+        Request request=new Request.Builder().url(url.build()).header("Authorization","Bearer "+apiKey)
+                .post(RequestBody.create(json.toString(),MediaType.get("application/json; charset=utf-8"))).build();
+        return client.newCall(request);
+    }
 
     public void setModel(String model) {
         mModel = model;

@@ -26,6 +26,15 @@ import java.io.FilenameFilter;
 import java.io.IOException;
 
 public class Config {
+    public static final String CLOUD_INPUT_OPTION = "cloud_input";
+    public static boolean isCloudInput() { return Function.loadBoolean(LuaApplication.getInstance(), CLOUD_INPUT_OPTION, false); }
+    public static void setCloudInput(boolean enabled) { Function.saveBoolean(LuaApplication.getInstance(), CLOUD_INPUT_OPTION, enabled); }
+    public static final String AI_CLOUD_INPUT_OPTION = "ai_cloud_input";
+    public static boolean isAiCloudInput() { return Function.loadBoolean(LuaApplication.getInstance(), AI_CLOUD_INPUT_OPTION, false); }
+    public static void setAiCloudInput(boolean enabled) { Function.saveBoolean(LuaApplication.getInstance(), AI_CLOUD_INPUT_OPTION, enabled); }
+    public static final String CLOUD_HISTORY_OPTION = "cloud_history";
+    public static boolean isCloudHistory() { return Function.loadBoolean(LuaApplication.getInstance(), CLOUD_HISTORY_OPTION, false); }
+    public static void setCloudHistory(boolean enabled) { Function.saveBoolean(LuaApplication.getInstance(), CLOUD_HISTORY_OPTION, enabled); }
 
     private static String mGroup = null;
     public static final String PREF_FORCE_RIME_STATE = "force_rime_state_management";

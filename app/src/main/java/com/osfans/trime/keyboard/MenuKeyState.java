@@ -49,6 +49,9 @@ public final class MenuKeyState {
             case "_hide_key_hint":return text.equals(index==0?"有助记":"无助记");
             case "small_mode":return text.equals(index==0?"单手关":"单手开");
             case "float_mode":return text.equals(index==0?"悬浮关":"悬浮开");
+            case "cloud_input":return text.equals(index==0?"云输入关":"云输入开");
+            case "ai_cloud_input":return text.equals(index==0?"AI云输入关":"AI云输入开");
+            case "cloud_history":return text.equals(index==0?"云词历史关":"云词历史开");
             default:return false;
         }
     }
@@ -88,7 +91,7 @@ public final class MenuKeyState {
         String send=string(action,"send"),select=string(action,"select"),option=string(action,"option"),toggle=string(action,"toggle");
         if(send.equals("SETTINGS")){
             if(!select.isEmpty())return select;
-            switch(option){case "theme":return "主题";case "color":return "样式";case "schema":return "输入方案";case "group":return "方案组";case "keyboard":return "键盘";case "scripts":return "脚本";case "tools":return "工具";default:return "设置";}
+            switch(option){case "theme":return "主题";case "color":return "样式";case "schema":return "输入方案";case "group":return "方案组";case "keyboard":return "键盘";case "scripts":return "脚本";case "tools":return "工具";case "cloud":return "云输入设置";default:return "设置";}
         }
         if(send.equals("Eisu_toggle")){switch(select){case "clipboard":return "剪贴板";case "phrase":return "常用语";case "symbols":return "符号";default:if(!select.isEmpty())return select;}}
         if(toggle.equals("small_mode"))return "单手";if(toggle.equals("float_mode"))return "悬浮";

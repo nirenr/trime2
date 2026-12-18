@@ -83,6 +83,7 @@ public class PrefLauncher extends Activity {
     private static final int MENU_LOGS = 8;
     private static final int MENU_FORCE_RIME_STATE = 9;
     private static final int MENU_RESET_KEYBOARD_SIZE = 10;
+    private static final int MENU_CLOUD_INPUT = 11;
 
     private static IBinder mToken;
     private static final String RELEASES = ReleaseChecker.RELEASES;
@@ -823,6 +824,7 @@ public class PrefLauncher extends Activity {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) items.setGroupDividerEnabled(true);
         // 工具与维护。
         items.add(0, MENU_TOOLS, 0, "工具管理");
+        items.add(0, MENU_CLOUD_INPUT, 0, "云输入设置");
         items.add(0, MENU_SYNC_USER_DATA, 1, "同步用户词库");
         items.add(0, MENU_LOGS, 2, "查看日志");
         // 键盘与外观。
@@ -847,6 +849,10 @@ public class PrefLauncher extends Activity {
             switch (item.getItemId()) {
                 case MENU_TOOLS:
                     startActivity(new Intent(this, ToolActivity.class));
+                    return true;
+
+                case MENU_CLOUD_INPUT:
+                    com.osfans.trime.cloud.CloudInputActivity.open(this);
                     return true;
 
                 case MENU_SYNC_USER_DATA:

@@ -72,6 +72,8 @@ public class RootInputView extends FrameLayout implements KeyPreviewLayer.Host {
     private SymbolsKeyboardView mSymbolsKeyboardView;
     private Composition mPreedit;
     private RoundedLayout.Text mCloud;
+    private com.osfans.trime.cloud.CloudCandidateView mOnlineCandidates;
+    private final android.view.ViewTreeObserver.OnPreDrawListener mPositionOnline = () -> { positionOnlineCandidates(); return true; };
     private RoundedLayout.Frame mCenterLayout;
     private final RectF mResizeCenter = new RectF(), mResizeRoot = new RectF();
     private final Matrix mResizeMatrix = new Matrix();
@@ -120,6 +122,7 @@ public class RootInputView extends FrameLayout implements KeyPreviewLayer.Host {
         if (mBackgroundBlur != null) { mBackgroundBlur.dispose(); mBackgroundBlur = null; }
         if (mPreedit != null) mPreedit.disposeBackgroundBlur();
         if (mCloud != null) mCloud.disposeBackgroundBlur();
+        if (mOnlineCandidates != null) mOnlineCandidates.disposeBackgroundBlur();
         if (mPreviewLayer != null) {
             mPreviewLayer.clear();
             if (mPreviewLayer.getParent() instanceof ViewGroup)
@@ -161,6 +164,7 @@ public class RootInputView extends FrameLayout implements KeyPreviewLayer.Host {
         if (mBackgroundBlur != null) { mBackgroundBlur.dispose(); mBackgroundBlur = null; }
         if (mPreedit != null) mPreedit.disposeBackgroundBlur();
         if (mCloud != null) mCloud.disposeBackgroundBlur();
+        if (mOnlineCandidates != null) mOnlineCandidates.disposeBackgroundBlur();
         if (mPreviewLayer != null) {
             mPreviewLayer.clear();
             if (mPreviewLayer.getParent() instanceof ViewGroup)
@@ -464,6 +468,8 @@ public class RootInputView extends FrameLayout implements KeyPreviewLayer.Host {
         mBackgroundBlur = new ImeBackgroundBlur(serviceWindow, mRoot, color);
         mPreedit.configureBackgroundBlur(serviceWindow, preeditColor);
         mCloud.configureBackgroundBlur(serviceWindow, preeditColor);
+        mOnlineCandidates = new com.osfans.trime.cloud.CloudCandidateView(context, preeditColor,
+                serviceWindow, mService::pickOnlineCandidate);
         View decor = serviceWindow == null ? null : serviceWindow.getDecorView();
         if (decor instanceof ViewGroup) {
             ViewGroup host = (ViewGroup) decor;
@@ -475,6 +481,7 @@ public class RootInputView extends FrameLayout implements KeyPreviewLayer.Host {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         addView(mPreedit, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.LEFT));
         addView(mCloud, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.RIGHT));
+        addView(mOnlineCandidates, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.LEFT));
         showToolbarView(true);
 
         mRoot.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
@@ -807,6 +814,47 @@ public class RootInputView extends FrameLayout implements KeyPreviewLayer.Host {
         }
     }
 
+    @Override protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        getViewTreeObserver().addOnPreDrawListener(mPositionOnline);
+    }
+    @Override protected void onDetachedFromWindow() {
+        if (getViewTreeObserver().isAlive()) getViewTreeObserver().removeOnPreDrawListener(mPositionOnline);
+        super.onDetachedFromWindow();
+    }
+    private final RectF mOnlineBounds = new RectF();
+    private final Matrix mOnlineMatrix = new Matrix();
+    private final Matrix mOnlineAnchorMatrix = new Matrix();
+    private void positionOnlineCandidates() {
+        if (!isActive() || mOnlineCandidates == null || mOnlineCandidates.getVisibility() != VISIBLE) return;
+        if (isMenuVisible()) { mOnlineCandidates.showResults(false); return; }
+        View anchor = mCandidatesOnly ? mHardwareBar : mCenterLayout;
+        if (anchor == null) return;
+        com.osfans.trime.ui.ViewCoordinates.toGlobal(this, mOnlineMatrix);
+        if (!mOnlineMatrix.invert(mOnlineMatrix)) return;
+        com.osfans.trime.ui.ViewCoordinates.toGlobal(anchor, mOnlineAnchorMatrix);
+        mOnlineAnchorMatrix.postConcat(mOnlineMatrix);
+        mOnlineBounds.set(0, 0, anchor.getWidth(), anchor.getHeight()); mOnlineAnchorMatrix.mapRect(mOnlineBounds);
+        int maxWidth = Math.max(1, Math.round(mOnlineBounds.width()));
+        if (mOnlineCandidates.getMaxWidth() != maxWidth) mOnlineCandidates.setMaxWidth(maxWidth);
+        float top = mOnlineBounds.top;
+        if (mPreedit.getVisibility() == VISIBLE) top = Math.min(top, mPreedit.getY());
+        if (mCloud.getVisibility() == VISIBLE) top = Math.min(top, mCloud.getY());
+        mOnlineCandidates.setX(Math.max(0, Math.min(getWidth() - mOnlineCandidates.getWidth(), mOnlineBounds.left)));
+        mOnlineCandidates.setY(Math.max(0, top - mOnlineCandidates.getHeight() - ThemeManager.dp2px(2)));
+    }
+    public View getOnlineCandidates() { return mOnlineCandidates; }
+    public void setCloudCandidates(String key, java.util.List<String> words) {
+        if (!isActive() || mOnlineCandidates == null) return;
+        mOnlineCandidates.setCandidates(key, words);
+        mOnlineCandidates.showResults(!isMenuVisible());
+    }
+    public void setAiCloudCandidates(String key, java.util.List<String> words) {
+        if (!isActive() || mOnlineCandidates == null) return;
+        mOnlineCandidates.setAiCandidates(key, words);
+        mOnlineCandidates.showResults(!isMenuVisible());
+    }
+
     private void positionHardwarePreedit() {
         if (mHardwareBar == null || mPreedit == null || getWidth() == 0) return;
         int maxX = Math.max(0, getWidth() - mPreedit.getWidth());
@@ -854,6 +902,8 @@ public class RootInputView extends FrameLayout implements KeyPreviewLayer.Host {
         mHandler.removeCallbacks(mCloudRunnable);
         mLastComposingText = "";
         mLastCloudText = "";
+        if (mOnlineCandidates != null) mOnlineCandidates.setCandidates("", java.util.Collections.emptyList());
+        if (mOnlineCandidates != null) mOnlineCandidates.setAiCandidates("", java.util.Collections.emptyList());
         mStartIdx = 0;
         mPreedit.setVisibility(INVISIBLE);
         mCloud.setVisibility(INVISIBLE);
@@ -912,6 +962,7 @@ public class RootInputView extends FrameLayout implements KeyPreviewLayer.Host {
             mCandidateView.setVisibility(GONE);
         }else showCustomView(mMenuView);
         mPreedit.setVisibility(INVISIBLE);mCloud.setVisibility(INVISIBLE);
+        if (mOnlineCandidates != null) mOnlineCandidates.showResults(false);
         if(schemes)mMenuView.showSchemes();
     }
 
@@ -924,6 +975,7 @@ public class RootInputView extends FrameLayout implements KeyPreviewLayer.Host {
         if(mCustomView==view){mCustomView=null;mInputViewRoot.setVisibility(VISIBLE);}
         if(mCandidatesOnly&&mCandidateView!=null)mCandidateView.setVisibility(VISIBLE);
         if(mPreedit!=null){mHandler.post(mComposingRunnable);mHandler.post(mCloudRunnable);}
+        if (mOnlineCandidates != null) mOnlineCandidates.showResults(true);
     }
 
     public void refreshMenu(){if(isMenuVisible())mMenuView.requestRefresh();}

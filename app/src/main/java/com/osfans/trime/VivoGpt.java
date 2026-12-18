@@ -50,6 +50,24 @@ public class VivoGpt {
     private static final String appId = BuildConfig.API_ID;
     private static final String appKey = BuildConfig.API_KEY;
 
+    /** Quiet, cancellable request for the IME; do not use the chat path's long timeout or debug output. */
+    public static Call cloudInputCall(OkHttpClient client, String system, String prompt) throws Exception {
+        if (TextUtils.isEmpty(appId) || TextUtils.isEmpty(appKey)) throw new IllegalStateException("BlueLM not configured in this build");
+        String path="/vivogpt/completions";
+        String query="requestId="+UUID.randomUUID();
+        JSONObject data=new JSONObject();data.put("prompt",prompt);data.put("model","BlueLM-Vision-Aid");
+        data.put("sessionId",UUID.randomUUID().toString());
+        JSONArray messages=new JSONArray();
+        messages.put(new JSONObject().put("role","system").put("content",system));
+        messages.put(new JSONObject().put("role","user").put("content",prompt));data.put("messages",messages);
+        data.put("extra",new JSONObject().put("enable_thinking",false));
+        HashMap<String,String> headers=generateAuthHeaders(appId,appKey,"POST",path,query);
+        headers.put("Content-Type","application/json");
+        return client.newCall(new Request.Builder().url("https://api-ai.vivo.com.cn"+path+"?"+query)
+                .headers(Headers.of(headers))
+                .post(RequestBody.create(okhttp3.MediaType.parse("application/json"),data.toString())).build());
+    }
+
     private static String generateRandomString(int len) {
         String chars = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
         Random rnd = new Random();

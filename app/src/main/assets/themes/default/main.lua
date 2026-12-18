@@ -161,6 +161,10 @@ preset_keys = {
     Hint_switch = { toggle = "_hide_key_hint", send = "Mode_switch", states = { "有助记", "无助记" } },
     Vibration_switch = { toggle = "_disable_vibration", send = "Mode_switch", states = { "振动开", "振动关" } },
     Sound_switch = { toggle = "_disable_sound", send = "Mode_switch", states = { "音效开", "音效关" } },
+    Cloud_switch = { toggle = "cloud_input", send = "Mode_switch", states = { "云输入关", "云输入开" } },
+    AI_cloud_switch = { toggle = "ai_cloud_input", send = "Mode_switch", states = { "AI云输入关", "AI云输入开" } },
+    Cloud_history_switch = { toggle = "cloud_history", send = "Mode_switch", states = { "云词历史关", "云词历史开" } },
+    Cloud_settings = { label = "云输入设置", send = "SETTINGS", option = "cloud" },
 
     --候选过滤
     Filter_h = { label = "一", command = "filter", option = "h" },

@@ -1,120 +1,108 @@
-/*
- * SPDX-FileCopyrightText: 2015 - 2026 Rime community
- * SPDX-License-Identifier: GPL-3.0-or-later
- */
-
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 package com.osfans.trime.util;
 
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
-
-import org.json.JSONArray;
-import org.json.JSONException;
-
+import com.osfans.trime.cloud.CloudInputController;
+import com.osfans.trime.cloud.CloudResponse;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
+import java.util.Collections;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Future;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 
-/**
- * Created by nirenr on 2019/1/1.
- */
-
-public class Cloud {
-    private static final String url = "https://olime.baidu.com/py?inputtype=py&bg=0&ed=20&result=hanzi&resultcoding=utf-8&ch_en=0&clientinfo=web&version=1&input=";
-    private static final String url2 = "https://www.google.cn/inputtools/request?ime=pinyin&text=";
-    private static final String url3 = "http://suggestion.baidu.com/su?p=3&cb=window.bdsug.sug&wd=";
-    private static final Pattern p = Pattern.compile("\\[\"([^\"]*)");
-    private static final Pattern p2 = Pattern.compile("\"([^\",:]*)\"");
-    private static HttpUtil.HttpTask sTask;
-    private static HttpUtil.HttpTask sTask2;
-    private static HashMap<String, String> cache = new HashMap<>();
-
-    public static void get(final String py, final CloudCallback callback) {
-        if (sTask != null)
-            sTask.cancel();
-        if (sTask2 != null)
-            sTask2.cancel();
-        sTask = null;
-        sTask2 = null;
-        final ArrayList<String> ss = new ArrayList<>();
-       /*Rime.RimeCandidate[] cs = Rime.getCandidates();
-        for (Rime.RimeCandidate c : cs) {
-            ss.add(c.text);
-        }*/
-        sTask = HttpUtil.get(url2 + py, new HttpUtil.HttpCallback() {
-            @Override
-            public void onDone(HttpUtil.HttpResult result) {
-                final ArrayList<String> list = new ArrayList<>();
-                if (result.code == 200) {
-                    try {
-                        //JSONArray cs = new JSONArray(result.text).getJSONArray(1).getJSONArray(0);
-                        String sText = new JSONArray(result.text).getJSONArray(1).getJSONArray(0).getJSONArray(1).getString(0);
-                        //String sComment = cs.getString(0);
-                        if (sText.length() > 1) {
-                            if(!ss.contains(sText)) {
-                                list.add(sText);
-                                //callback.onDone(sText);
+/** Cancellable cloud spelling lookup. No input contents or response words are written to logs. */
+public final class Cloud implements AutoCloseable {
+    private static final String ENDPOINT = "https://www.google.cn/inputtools/request?itc=zh-t-i0-pinyin&num=8&cp=0&cs=1&ie=utf-8&oe=utf-8&app=demopage&text=";
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final ThreadPoolExecutor workers = new ThreadPoolExecutor(2, 2, 15, TimeUnit.SECONDS,
+            new LinkedBlockingQueue<>(4), work -> { Thread t = new Thread(work, "cloud-input"); t.setDaemon(true); return t; });
+    private final Set<Query> active = Collections.newSetFromMap(new ConcurrentHashMap<>());
+    public Cloud() { workers.allowCoreThreadTimeOut(true); }
+    private final class Query implements CloudInputController.Cancel {
+        volatile boolean cancelled;
+        volatile HttpURLConnection connection;
+        Future<?> future;
+        @Override public void cancel() {
+            cancelled = true;
+            if (future != null) future.cancel(true);
+            // disconnect can wait for a socket read on some devices; leave cleanup to the worker.
+            active.remove(this); workers.purge();
+        }
+    }
+    public CloudInputController.Cancel request(String query, Consumer<List<String>> callback) {
+        Query task = new Query(); active.add(task); workers.purge();
+        try {
+            task.future = workers.submit(() -> {
+                List<String> words = Collections.emptyList();
+                try {
+                    if (task.cancelled) return;
+                    HttpURLConnection conn = (HttpURLConnection) new URL(ENDPOINT + URLEncoder.encode(query, "UTF-8")).openConnection();
+                    task.connection = conn;
+                    conn.setConnectTimeout(4000); conn.setReadTimeout(4000);
+                    conn.setRequestProperty("Accept", "application/json");
+                    if (!task.cancelled && conn.getResponseCode() == 200) {
+                        try (InputStream input = conn.getInputStream(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+                            byte[] buffer = new byte[2048]; int read;
+                            long deadline = android.os.SystemClock.elapsedRealtime() + 6000;
+                            while (!task.cancelled && (read = input.read(buffer)) != -1) {
+                                if (android.os.SystemClock.elapsedRealtime() > deadline) throw new java.net.SocketTimeoutException();
+                                if (out.size() + read > 64 * 1024) throw new java.io.IOException("Response too large");
+                                out.write(buffer, 0, read);
                             }
-                            /*Rime.RimeCandidate rc = new Rime.RimeCandidate();
-                            rc.comment=sComment;
-                            rc.text=sText;*/
-                         }
-                    } catch (JSONException e) {
-                        e.printStackTrace();
-                    }
-                }
-                sTask = null;
-                sTask2 = HttpUtil.get(url + py, new HttpUtil.HttpCallback() {
-                    @Override
-                    public void onDone(HttpUtil.HttpResult result) {
-                        //Log.i("rime", "onDone: " + result.text);
-                        if (result.code == 200) {
-                            Matcher m = p.matcher(result.text);
-                            while (m.find()) {
-                                String g = m.group(1);
-                                Log.i("rime", "onDone:3 "+g);
-                                //Log.i("rime", "onDone:4 "+ss.contains(g));
-                                if(ss.contains(g))
-                                    continue;
-                                if (!list.contains(g))
-                                    list.add(g);
-                            }
+                            if (!task.cancelled) words = CloudResponse.google(new String(out.toByteArray(), StandardCharsets.UTF_8), query);
                         }
-                        callback.onDone(list);
-                        sTask2 = null;
                     }
-                });
-            }
-        });
-    }
-
-    public static void sug(String py, final CloudCallback callback) {
-        Log.i("rime", "onDone:sug1 " + py);
-        sTask2 = HttpUtil.get(url3 + py, new HttpUtil.HttpCallback() {
-            @Override
-            public void onDone(HttpUtil.HttpResult result) {
-                Log.i("rime", "onDone:sug " + result.text);
-                final ArrayList<String> list = new ArrayList<>();
-                if (result.code == 200) {
-                    Matcher m = p2.matcher(result.text);
-                    while (m.find()) {
-                        String g = m.group(1);
-                        Log.i("rime", "onDone:3 "+g);
-                        Log.i("rime", "onDone:4 "+list.contains(g));
-                        if(list.contains(g))
-                            continue;
-                        list.add(g);
-                    }
+                } catch (Exception e) {
+                    if (!task.cancelled) Log.w("CloudInput", "Cloud lookup unavailable (" + e.getClass().getSimpleName() + ")");
+                } finally {
+                    if (task.connection != null) task.connection.disconnect();
+                    active.remove(task);
                 }
-                callback.onDone(list);
-                sTask2 = null;
-            }
-        });
+                List<String> result = words;
+                if (!task.cancelled) main.post(() -> { if (!task.cancelled) callback.accept(result); });
+            });
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            active.remove(task); main.post(() -> { if (!task.cancelled) callback.accept(Collections.emptyList()); });
+        }
+        return task;
     }
-
-    public static interface CloudCallback {
-        public void onDone(ArrayList<String> list);
-
-        public void onDone(String text);
+    @Override public void close() {
+        for (Query task : active) task.cancel();
+        workers.shutdownNow();
     }
+    private static final class Legacy { static final Cloud client = new Cloud(); static CloudInputController.Cancel request; }
+    /** Preserve the Java/Lua extension API while routing it through the maintained spelling provider. */
+    public static synchronized void get(String spelling, CloudCallback callback) {
+        if (Legacy.request != null) Legacy.request.cancel();
+        String query = CloudInputController.normalize(spelling);
+        if (query.isEmpty()) { Legacy.client.main.post(() -> callback.onDone(new ArrayList<>())); return; }
+        Legacy.request = Legacy.client.request(query, list -> callback.onDone(new ArrayList<>(list)));
+    }
+    /** Legacy search suggestions are separate from spelling lookup. */
+    public static void sug(String text, CloudCallback callback) {
+        try {
+            HttpUtil.get("https://suggestion.baidu.com/su?p=3&cb=window.bdsug.sug&wd=" + URLEncoder.encode(text, "UTF-8"), response -> {
+                ArrayList<String> words = new ArrayList<>();
+                if (response.code == 200) {
+                    java.util.regex.Matcher m = java.util.regex.Pattern.compile("\"([^\",:]*)\"").matcher(response.text);
+                    while (m.find()) if (!words.contains(m.group(1))) words.add(m.group(1));
+                }
+                callback.onDone(words);
+            });
+        } catch (java.io.UnsupportedEncodingException impossible) { throw new AssertionError(impossible); }
+    }
+    public interface CloudCallback { void onDone(ArrayList<String> list); void onDone(String text); }
 }

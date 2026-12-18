@@ -55,6 +55,7 @@ public class Rime implements RimeApi, RimeLifecycleOwner {
     private final TrimeApplication appContext = LuaApplication.getInstance();
     private static volatile boolean isComposing = false;
     private static volatile boolean hasMenu = false;
+    private static volatile boolean cloudHistoryPrivate = true;
     private static volatile boolean paging = false;
     private static final RimeOperationController<RimeOperationNotifications> operations = new RimeOperationController<>();
     // Keep in sync with OperationResult in rime_jni.cc.
@@ -756,7 +757,10 @@ public class Rime implements RimeApi, RimeLifecycleOwner {
             String id=getCurrentRimeSchema();
             RimeSchema schema=schemaCached;
             if(schema==null||!id.equals(schema.getSchemaId()))schema=new RimeSchema(id);
-            return new MenuSnapshot(id,getRimeSchemaList(),schema.getSwitches(),names,Rime::getRimeOption);
+            return new MenuSnapshot(id,getRimeSchemaList(),schema.getSwitches(),names,
+                    name -> Config.CLOUD_INPUT_OPTION.equals(name) ? Config.isCloudInput()
+                            : Config.AI_CLOUD_INPUT_OPTION.equals(name) ? Config.isAiCloudInput()
+                            : Config.CLOUD_HISTORY_OPTION.equals(name) ? Config.isCloudHistory() : getRimeOption(name));
         });
     }
 
@@ -771,6 +775,142 @@ public class Rime implements RimeApi, RimeLifecycleOwner {
             emitResponse();return true;
         }));
     }
+
+    public com.osfans.trime.cloud.CloudInputSnapshot cloudInputSnapshot() {
+        return cloudInputSnapshot(false);
+    }
+    public com.osfans.trime.cloud.CloudInputSnapshot cloudInputSnapshot(boolean includeAiCandidates) {
+        return withRimeContext(() -> {
+            RimeProto.Context context = getRimeContext();
+            return context == null ? null : new com.osfans.trime.cloud.CloudInputSnapshot(
+                    Config.getGroup(), getCurrentRimeSchema(), statusCached.getSchemaName(), context,
+                    getRimeOption("ascii_mode"), includeAiCandidates ? getRimeCandidates(0,24) : null);
+        });
+    }
+
+    /** Select an AI-ranked local candidate only while its exact input and index still match. */
+    public boolean selectAiCloudCandidate(String inputKey, int index, String text) {
+        return Boolean.TRUE.equals(withRimeContext(() -> {
+            RimeProto.Context context = getRimeContext();
+            if (context == null || index < 0 || index >= 24) return false;
+            com.osfans.trime.cloud.CloudInputSnapshot current = new com.osfans.trime.cloud.CloudInputSnapshot(
+                    Config.getGroup(),getCurrentRimeSchema(),context,getRimeOption("ascii_mode"));
+            if (!current.eligible || !current.key.equals(inputKey)) return false;
+            CandidateItem[] items = getRimeCandidates(index,1);
+            if (items == null || items.length != 1 || !text.equals(items[0].getText())) return false;
+            boolean learnedByTranslator = isCloudHistoryCandidate(index);
+            String selectedInput = getCloudHistoryCandidateInput(index);
+            boolean selected=selectRimeCandidate(index);
+            if (selected) {
+                // A local suggestion may consume only a prefix; do not associate
+                // its text with the unused suffix of the original composition.
+                if (!learnedByTranslator && !selectedInput.isEmpty()) saveCloudHistoryWord(current.schema, selectedInput, text);
+                else com.osfans.trime.cloud.CloudHistoryUpdates.changed();
+                emitResponse();
+            }
+            return selected;
+        }));
+    }
+
+    private static void applyCloudHistoryOptions() {
+        if (getRimeOption(Config.CLOUD_HISTORY_OPTION) != Config.isCloudHistory())
+            setRimeOption(Config.CLOUD_HISTORY_OPTION, Config.isCloudHistory());
+        // Session scoped so schema changes cannot clear the editor's privacy
+        // restriction; an uninitialized native session denies history by default.
+        if (getRimeOption("cloud_history_allowed") == cloudHistoryPrivate)
+            setRimeOption("cloud_history_allowed", !cloudHistoryPrivate);
+    }
+    public void refreshCloudHistoryOptions() {
+        withRimeContext(() -> { applyCloudHistoryOptions(); emitResponse(); return true; });
+    }
+    public void setCloudHistoryPrivate(boolean value) {
+        cloudHistoryPrivate = value;
+        withRimeContext(() -> { applyCloudHistoryOptions(); return true; });
+    }
+    /** Exact input validation and learning share the same engine dispatch. */
+    public void rememberCloudCandidate(String inputKey, String word) {
+        if (!Config.isCloudHistory() || cloudHistoryPrivate) return;
+        withRimeContext(() -> {
+            if (!Config.isCloudHistory() || cloudHistoryPrivate) return false;
+            RimeProto.Context context = getRimeContext();
+            if (context == null) return false;
+            com.osfans.trime.cloud.CloudInputSnapshot current = new com.osfans.trime.cloud.CloudInputSnapshot(
+                    Config.getGroup(), getCurrentRimeSchema(), context, getRimeOption("ascii_mode"));
+            if (!current.eligible || !current.key.equals(inputKey)) return false;
+            return saveCloudHistoryWord(current.schema, current.raw, word);
+        });
+    }
+    private boolean saveCloudHistoryWord(String schema, String raw, String word) {
+        if (!Config.isCloudHistory() || cloudHistoryPrivate) return false;
+        try {
+            if (updateCloudHistoryEntries(schema, new String[]{raw, word, "0"})) {
+                com.osfans.trime.cloud.CloudHistoryUpdates.changed();
+                return true;
+            }
+        } catch (Exception e) { Log.e("CloudHistory", "保存云词失败，方案：" + schema, e); }
+        Log.w("CloudHistory", "未能保存选中的云词，方案：" + schema);
+        new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> android.widget.Toast.makeText(
+                appContext, "云词保存失败，请检查存储权限、可用空间和运行日志", android.widget.Toast.LENGTH_LONG).show());
+        return false;
+    }
+    private void requireCloudHistoryGroup(String groupPath) {
+        if (runningGroup == null || !runningGroup.getAbsolutePath().equals(groupPath)
+                || !Config.getUserDataDir().equals(groupPath))
+            throw new IllegalStateException("方案组已切换，请刷新云词库");
+    }
+    public SchemaItem[] cloudHistorySchemas(String groupPath) {
+        SchemaItem[] result = withRimeContext(() -> {
+            requireCloudHistoryGroup(groupPath);
+            Map<String, SchemaItem> schemas = new LinkedHashMap<>();
+            String current = getCurrentRimeSchema();
+            if (!current.startsWith(".")) schemas.put(current, new SchemaItem(current, statusCached.getSchemaName()));
+            for (SchemaItem item : getRimeSchemaList()) schemas.putIfAbsent(item.getId(), item);
+            for (String id : getCloudHistorySchemas()) schemas.putIfAbsent(id, new SchemaItem(id, id));
+            return schemas.values().toArray(new SchemaItem[0]);
+        });
+        if (result == null) throw new IllegalStateException("输入引擎尚未就绪或正在同步，请稍后刷新");
+        return result;
+    }
+    public List<com.osfans.trime.cloud.CloudHistoryDocument.Entry> cloudHistoryEntries(String groupPath, String schema) {
+        List<com.osfans.trime.cloud.CloudHistoryDocument.Entry> result = withRimeContext(() -> {
+            requireCloudHistoryGroup(groupPath);
+            return com.osfans.trime.cloud.CloudHistoryDocument.fromNative(getCloudHistoryEntries(schema));
+        });
+        if (result == null) throw new IllegalStateException("无法读取云词库，请确认引擎就绪且未在同步");
+        return result;
+    }
+    public boolean editCloudHistory(String groupPath, String schema,
+            com.osfans.trime.cloud.CloudHistoryDocument.Entry before,
+            com.osfans.trime.cloud.CloudHistoryDocument.Entry after) {
+        java.util.ArrayList<String> changes = new java.util.ArrayList<>();
+        if (before != null && (after == null || !before.code.equals(after.code) || !before.text.equals(after.text)))
+            java.util.Collections.addAll(changes, before.code, before.text, "-1");
+        if (after != null) java.util.Collections.addAll(changes, after.code, after.text, String.valueOf(after.count));
+        return mutateCloudHistory(groupPath, schema, changes.toArray(new String[0]));
+    }
+    public boolean importCloudHistory(String groupPath, String schema, List<com.osfans.trime.cloud.CloudHistoryDocument.Entry> entries) {
+        if (entries.size() > com.osfans.trime.cloud.CloudHistoryDocument.MAX_ENTRIES) return false;
+        java.util.ArrayList<String> changes = new java.util.ArrayList<>();
+        for (com.osfans.trime.cloud.CloudHistoryDocument.Entry entry : entries)
+            java.util.Collections.addAll(changes, entry.code, entry.text, String.valueOf(entry.count));
+        return mutateCloudHistory(groupPath, schema, changes.toArray(new String[0]));
+    }
+    private boolean mutateCloudHistory(String groupPath, String schema, String[] changes) {
+        return Boolean.TRUE.equals(withRimeContext(() -> {
+            requireCloudHistoryGroup(groupPath);
+            boolean saved = updateCloudHistoryEntries(schema, changes);
+            if (saved) {
+                com.osfans.trime.cloud.CloudHistoryUpdates.changed();
+                emitResponse();
+            }
+            return saved;
+        }));
+    }
+    private static synchronized native String[] getCloudHistorySchemas();
+    private static synchronized native String[] getCloudHistoryEntries(String schema);
+    private static synchronized native boolean updateCloudHistoryEntries(String schema, String[] entries);
+    private static synchronized native boolean isCloudHistoryCandidate(int index);
+    private static synchronized native String getCloudHistoryCandidateInput(int index);
 
     @Override
     public boolean commitComposition() {
@@ -1052,6 +1192,7 @@ public class Rime implements RimeApi, RimeLifecycleOwner {
 
     public void handleRimeMessage(RimeMessage<?> message) {
         if (message instanceof RimeMessage.SchemaMessage) {
+            applyCloudHistoryOptions();
             RimeProto.Status status = getRimeStatus();
             if (status != null) cacheInitialStatus(status);
         } else if (message instanceof RimeMessage.OptionMessage) {
@@ -1203,6 +1344,7 @@ public class Rime implements RimeApi, RimeLifecycleOwner {
 
     private static RimeProto.Status readCurrentStatus() {
         try {
+            applyCloudHistoryOptions();
             return getRimeStatus();
         } catch (RuntimeException e) {
             Log.w("rime", "Unable to read initial schema status", e);

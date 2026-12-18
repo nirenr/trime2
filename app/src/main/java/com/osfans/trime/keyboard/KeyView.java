@@ -1246,10 +1246,19 @@ public class KeyView extends FrameLayout implements View.OnClickListener {
             }
 
             if (event.getAction() == MotionEvent.ACTION_UP || event.getAction() == MotionEvent.ACTION_CANCEL) {
-                popupKeyboard.dispatchTouchEvent(event);
-                if (previewLayer != null) previewLayer.remove(this);
-                else removeView(popupKeyboard);
-                popupKeyboard = null;
+                FloatKeyboard popup = popupKeyboard;
+                try {
+                    popup.dispatchTouchEvent(event);
+                } finally {
+                    // 回调可能已移除当前弹层或更换键盘，不能再清理新的弹层。
+                    if (popupKeyboard == popup) {
+                        popupKeyboard = null;
+                        if (previewLayer != null) previewLayer.remove(this);
+                    }
+                    // 独立/自定义键盘可能把弹层直接放在按键内；即使按键已
+                    // detach，也要移除捕获的旧弹层，避免重新显示时残留。
+                    if (popup.getParent() == this) removeView(popup);
+                }
                 return true;
             }
         }

@@ -67,6 +67,12 @@ import com.osfans.trime.keyboard.ModifierState;
 import com.osfans.trime.theme.ThemeManager;
 import com.osfans.trime.util.Function;
 import com.osfans.trime.util.HttpUtil;
+import com.osfans.trime.util.Cloud;
+import com.osfans.trime.cloud.CloudInputController;
+import com.osfans.trime.cloud.CloudInputSnapshot;
+import com.osfans.trime.cloud.CloudCandidateFilter;
+import com.osfans.trime.cloud.AiCloudInput;
+import com.osfans.trime.cloud.AiCloudRequest;
 
 import org.luaj.Globals;
 import org.luaj.LuaTable;
@@ -151,6 +157,15 @@ public class TrimeService extends InputMethodService {
     private Configuration mLastConfiguration;
     private String mLastInputClass;
     private Globals globals;
+    private Cloud mCloudClient;
+    private CloudInputController mCloudInput;
+    private CloudInputSnapshot mCloudSnapshot;
+    private AiCloudInput mAiCloudClient;
+    private CloudInputController mAiCloudInput;
+    private CloudInputSnapshot mAiCloudSnapshot;
+    private String mAiCloudBackend = "";
+    private List<String> mAiCloudWords = java.util.Collections.emptyList();
+    private final Runnable mRefreshCloud = this::refreshCloudInput;
     private Speech mSpeech;
     private boolean mShowComposingText;
     private int mCurrSelEnd;
@@ -184,6 +199,17 @@ public class TrimeService extends InputMethodService {
         });
         Rime.registerRimeMessageHandler(mMessageHandler);
         mRime.startup();
+        mCloudClient = new Cloud();
+        CloudInputController.Scheduler cloudScheduler = new CloudInputController.Scheduler() {
+            @Override public CloudInputController.Cancel later(Runnable work, long delay) {
+                mHandler.postDelayed(work, delay); return () -> mHandler.removeCallbacks(work);
+            }
+            @Override public long now() { return SystemClock.elapsedRealtime(); }
+        };
+        mCloudInput = new CloudInputController(cloudScheduler, mCloudClient::request, this::displayCloudCandidates);
+        mAiCloudClient = new AiCloudInput();
+        mAiCloudInput = new CloudInputController(cloudScheduler, mAiCloudClient::request, this::displayAiCloudCandidates,
+                text -> text == null ? "" : text, 800);
         registerClipEvents();
         //String id = Function.getPref(this).getString("select_schema_id", "");
         //if(!TextUtils.isEmpty(id))
@@ -235,6 +261,10 @@ public class TrimeService extends InputMethodService {
     public void onDestroy() {
         // 先阻止新回调，再清理两套 Handler；已取出的回调也会检查实例归属。
         mDestroyed = true;
+        if (mCloudInput != null) mCloudInput.dispose();
+        if (mCloudClient != null) mCloudClient.close();
+        if (mAiCloudInput != null) mAiCloudInput.dispose();
+        if (mAiCloudClient != null) mAiCloudClient.close();
         if (mInputManager != null) mInputManager.unregisterInputDeviceListener(mKeyboardDevices);
         Rime.unregisterRimeMessageHandler(mMessageHandler);
         if (mRootInputView != null) mRootInputView.dispose();
@@ -277,6 +307,8 @@ public class TrimeService extends InputMethodService {
     @Override
     public void onFinishInput() {
         mInputSessionActive = false;
+        if (mRime != null) mRime.setCloudHistoryPrivate(true);
+        clearCloudInput();
         mHardwareInput = false;
         mHardwareBarDismissed = false;
         mHardwareReleaseKeys.clear();
@@ -298,6 +330,7 @@ public class TrimeService extends InputMethodService {
 
     @Override
     public void onWindowHidden() {
+        clearCloudInput();
         if(mRootInputView!=null)mRootInputView.hideMenu();
         mHardwareInput = false;
         boolean hadHardwareCandidates = mHardwareCandidatesShown;
@@ -673,6 +706,7 @@ public class TrimeService extends InputMethodService {
             }
         }
         outInsets.touchableInsets = Insets.TOUCHABLE_INSETS_REGION;
+        addTouchableView(outInsets, mRootInputView.getOnlineCandidates());
     }
 
     /** 候选窗口不压缩应用高度，也不能让全屏透明区域吞掉应用的点击。 */
@@ -690,6 +724,7 @@ public class TrimeService extends InputMethodService {
             addTouchableView(outInsets, bar);
             addTouchableView(outInsets, mRootInputView.getPreedit());
             addTouchableView(outInsets, mRootInputView.getCloud());
+            addTouchableView(outInsets, mRootInputView.getOnlineCandidates());
         }
         if (decor.getWidth() > 0)
             outInsets.touchableRegion.op(new Rect(0, 0, decor.getWidth(), height), android.graphics.Region.Op.INTERSECT);
@@ -733,6 +768,7 @@ public class TrimeService extends InputMethodService {
             android.util.Log.w(TAG, "onStartInput: " + attribute + ":" + restarting);
         super.onStartInput(attribute, restarting);
         if (!isActive()) return;
+        clearCloudInput();
         if (!restarting) {
             mHardwareBarDismissed = false;
             mHardwareInput = false;
@@ -839,6 +875,7 @@ public class TrimeService extends InputMethodService {
         mLastInputClass = keyboard;
         // canCompose 只描述编辑框类型，引擎就绪和当前方案在实体按键到达时检查。
         ThemeManager.callFunction("onStartInput", attribute, restarting);
+        if (mRime != null) mRime.setCloudHistoryPrivate(!cloudEditorAllowed());
         scheduleHardwareCandidates();
     }
 
@@ -875,6 +912,18 @@ public class TrimeService extends InputMethodService {
             int code = event.getCode();
             switch (code) {
                 case KeyEvent.KEYCODE_SWITCH_CHARSET:
+                    if (Config.CLOUD_INPUT_OPTION.equals(event.getToggle())) {
+                        setCloudInputEnabled(!Config.isCloudInput());
+                        break;
+                    }
+                    if (Config.AI_CLOUD_INPUT_OPTION.equals(event.getToggle())) {
+                        setAiCloudInputEnabled(!Config.isAiCloudInput());
+                        break;
+                    }
+                    if (Config.CLOUD_HISTORY_OPTION.equals(event.getToggle())) {
+                        setCloudHistoryEnabled(!Config.isCloudHistory());
+                        break;
+                    }
                     commitText();
                     mRime.toggleRuntimeOption(event.getToggle());
                     break;
@@ -926,6 +975,9 @@ public class TrimeService extends InputMethodService {
                     break;
                 case KeyEvent.KEYCODE_SETTINGS:
                     switch (event.getOption()) {
+                        case "cloud":
+                            com.osfans.trime.cloud.CloudInputActivity.open(this);
+                            break;
                         case "theme":
                             if (!TextUtils.isEmpty(event.getSelect()))
                                 setTheme(event.getSelect());
@@ -1242,6 +1294,7 @@ public class TrimeService extends InputMethodService {
 
     private void handleRimeMessage(RimeMessage<?> message) {
         if (!isActive()) return;
+        scheduleCloudInput();
         Log.w("rime", "handleRimeMessage:1 " + message.getClass() + ":" + message.getData());
         if (message instanceof RimeMessage.CommitTextMessage) {
             commitText(((RimeMessage.CommitTextMessage) message).data.getText());
@@ -2211,6 +2264,128 @@ public class TrimeService extends InputMethodService {
 
     public void addCloud(String index, String comment) {
 
+    }
+
+    public void setCloudInputEnabled(boolean enabled) {
+        if (!isActive()) return;
+        Config.setCloudInput(enabled);
+        mCloudSnapshot = null;
+        if (mCloudInput != null) mCloudInput.reset();
+        mRootInputView.refreshMenu();
+        mRootInputView.invalidateComposingKeys();
+        if (enabled) {
+            Toast.makeText(this, "云输入已开启：拼音会发送至 Google 输入工具查询", Toast.LENGTH_LONG).show();
+            scheduleCloudInput();
+        }
+    }
+    public void setAiCloudInputEnabled(boolean enabled) {
+        if (!isActive()) return;
+        Config.setAiCloudInput(enabled);
+        mAiCloudSnapshot = null;
+        if (mAiCloudInput != null) mAiCloudInput.reset();
+        mRootInputView.refreshMenu();
+        mRootInputView.invalidateComposingKeys();
+        if (enabled) {
+            String source = ThemeManager.getAiClient() == null ? "蓝心小V" : "已配置的AI";
+            Toast.makeText(this, "AI云输入已开启：当前编码和候选将发送至" + source + "查询", Toast.LENGTH_LONG).show();
+            scheduleCloudInput();
+        }
+    }
+    public void setCloudHistoryEnabled(boolean enabled) {
+        Config.setCloudHistory(enabled);
+        if (!isActive()) return;
+        if (mRime != null) mRime.refreshCloudHistoryOptions();
+        mRootInputView.refreshMenu();
+        mRootInputView.invalidateComposingKeys();
+    }
+    private void scheduleCloudInput() {
+        if (!Config.isCloudInput() && !Config.isAiCloudInput()) return;
+        mHandler.removeCallbacks(mRefreshCloud);
+        mHandler.postDelayed(mRefreshCloud, 20);
+    }
+    private void clearCloudInput() {
+        mHandler.removeCallbacks(mRefreshCloud);
+        mCloudSnapshot = null;
+        if (mCloudInput != null) mCloudInput.reset();
+        mAiCloudSnapshot = null;
+        mAiCloudWords = java.util.Collections.emptyList();
+        if (mAiCloudInput != null) mAiCloudInput.reset();
+    }
+    private boolean cloudEditorAllowed() {
+        EditorInfo info = getCurrentInputEditorInfo();
+        if (info == null || !mInputSessionActive || !canCompose) return false;
+        int variation = info.inputType & InputType.TYPE_MASK_VARIATION;
+        return (info.inputType & InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_TEXT
+                && variation != InputType.TYPE_TEXT_VARIATION_PASSWORD
+                && variation != InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                && variation != InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
+                && (info.imeOptions & EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) == 0;
+    }
+    private void refreshCloudInput() {
+        if (!isActive() || mCloudInput == null) return;
+        if ((!Config.isCloudInput() && !Config.isAiCloudInput()) || !cloudEditorAllowed() || mRime == null || !mRime.isReady()
+                || mRootInputView.getWindowVisibility() != View.VISIBLE || !mRootInputView.isShown()) {
+            clearCloudInput(); return;
+        }
+        CloudInputSnapshot snapshot = mRime.cloudInputSnapshot(Config.isAiCloudInput());
+        if (snapshot == null) { clearCloudInput(); return; }
+        if (Config.isCloudInput()) {
+            mCloudSnapshot = snapshot;
+            mCloudInput.update(snapshot.key, snapshot.preedit, snapshot.eligible);
+        }
+        if (Config.isAiCloudInput() && mAiCloudInput != null) {
+            mAiCloudSnapshot = snapshot; mAiCloudBackend = AiCloudInput.backendKey();
+            try {
+                mAiCloudInput.update(snapshot.key, AiCloudRequest.payload(snapshot, mAiCloudBackend),
+                        snapshot.eligible && snapshot.raw.length() >= 2);
+            } catch (org.json.JSONException e) { mAiCloudInput.reset(); }
+        }
+    }
+    private void displayCloudCandidates(List<String> words) {
+        if (!isActive() || mRootInputView == null) return;
+        CloudInputSnapshot owner = mCloudSnapshot;
+        ArrayList<String> visible = new ArrayList<>();
+        if (owner != null && !words.isEmpty() && Config.isCloudInput() && cloudEditorAllowed() && mRime.isReady()) {
+            CloudInputSnapshot current = mRime.cloudInputSnapshot();
+            if (current != null && current.eligible && current.key.equals(owner.key))
+                visible.addAll(CloudCandidateFilter.visible(words, current.local, 8));
+        }
+        mRootInputView.setCloudCandidates(owner == null ? "" : owner.key, visible);
+    }
+    public void pickCloudCandidate(String key, String word) {
+        if (!isActive() || !Config.isCloudInput() || !cloudEditorAllowed() || !mRime.isReady()) return;
+        CloudInputSnapshot current = mRime.cloudInputSnapshot();
+        if (current == null || !current.eligible || !current.key.equals(key)) { clearCloudInput(); return; }
+        mRime.rememberCloudCandidate(key, word);
+        clearCloudInput();
+        commitTextAndClearComposition(word);
+    }
+
+    private void displayAiCloudCandidates(List<String> words) {
+        if (!isActive() || mRootInputView == null) return;
+        CloudInputSnapshot owner=mAiCloudSnapshot;
+        mAiCloudWords=java.util.Collections.emptyList();
+        if(owner!=null&&!words.isEmpty()&&Config.isAiCloudInput()&&cloudEditorAllowed()
+                &&mRime.isReady()&&mAiCloudBackend.equals(AiCloudInput.backendKey())){
+            CloudInputSnapshot current=mRime.cloudInputSnapshot();
+            if(current!=null&&current.eligible&&current.key.equals(owner.key))
+                mAiCloudWords=CloudCandidateFilter.visible(words,current.local,8);
+        }
+        mRootInputView.setAiCloudCandidates(owner==null?"":owner.key,mAiCloudWords);
+    }
+    public void pickOnlineCandidate(boolean ai,String key,String word) {
+        if(ai)pickAiCloudCandidate(key,word);else pickCloudCandidate(key,word);
+    }
+    public void pickAiCloudCandidate(String key,String word) {
+        if(!isActive()||!Config.isAiCloudInput()||!cloudEditorAllowed()||!mRime.isReady()
+                ||!mAiCloudWords.contains(word)||!mAiCloudBackend.equals(AiCloudInput.backendKey()))return;
+        CloudInputSnapshot current=mRime.cloudInputSnapshot(true);
+        if(current==null||!current.eligible||!current.key.equals(key)){clearCloudInput();return;}
+        for(CloudInputSnapshot.Choice item:current.choices)if(item.text.equals(word)){
+            clearCloudInput(); mRime.selectAiCloudCandidate(key,item.index,word); return;
+        }
+        mRime.rememberCloudCandidate(key,word);
+        clearCloudInput();commitTextAndClearComposition(word);
     }
 
     public Rime getRime() {

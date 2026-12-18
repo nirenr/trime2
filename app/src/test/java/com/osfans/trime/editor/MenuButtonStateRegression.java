@@ -262,6 +262,29 @@ public final class MenuButtonStateRegression {
         presets.get("Sound_switch").set("states", states("播放", "静音"));
         display(list.get(1), presets, "播放", "静音", "quick-add follows later theme update");
         check(MenuButtonConfig.items(list, presets).get(0).label.equals("播放"), "editor uses updated preset");
+        presets.set("Cloud_switch", action("cloud_input", "云输入关", "云输入开"));
+        LuaTable cloud = new LuaTable(); MenuButtonConfig.add(cloud, "cloud", presets);
+        check(cloud.get(1).get("click").tojstring().equals("Cloud_switch"), "cloud quick-add uses preset reference");
+        display(cloud.get(1), presets, "云输入关", "云输入开", "cloud menu state");
+        check(MenuButtonConfig.isStateToggle("preset", "Cloud_switch", presets), "cloud caption follows live state");
+        LuaTable oldTheme = new LuaTable(), inlineCloud = new LuaTable();
+        MenuButtonConfig.add(inlineCloud, "cloud", oldTheme);
+        display(inlineCloud.get(1), oldTheme, "云输入关", "云输入开", "cloud quick-add works with an existing custom theme");
+        presets.set("AI_cloud_switch", action("ai_cloud_input", "AI云输入关", "AI云输入开"));
+        LuaTable aiCloud = new LuaTable(); MenuButtonConfig.add(aiCloud, "ai_cloud", presets);
+        check(aiCloud.get(1).get("click").tojstring().equals("AI_cloud_switch"), "AI cloud quick-add uses its own preset");
+        display(aiCloud.get(1), presets, "AI云输入关", "AI云输入开", "AI cloud menu state");
+        LuaTable inlineAi = new LuaTable();MenuButtonConfig.add(inlineAi,"ai_cloud",oldTheme);
+        display(inlineAi.get(1), oldTheme, "AI云输入关", "AI云输入开", "AI cloud works in existing custom themes");
+        presets.set("Cloud_history_switch", action("cloud_history", "云词历史关", "云词历史开"));
+        LuaTable history = new LuaTable(); MenuButtonConfig.add(history, "cloud_history", presets);
+        check(history.get(1).get("click").tojstring().equals("Cloud_history_switch"), "history quick-add uses its preset");
+        display(history.get(1), presets, "云词历史关", "云词历史开", "history translator menu state");
+        LuaTable inlineHistory = new LuaTable(); MenuButtonConfig.add(inlineHistory, "cloud_history", oldTheme);
+        display(inlineHistory.get(1), oldTheme, "云词历史关", "云词历史开", "history works with existing custom themes");
+        LuaTable settings = new LuaTable(); MenuButtonConfig.add(settings, "cloud_settings", oldTheme);
+        LuaValue settingsAction = com.osfans.trime.keyboard.MenuKeyState.action(settings.get(1), oldTheme);
+        check(settingsAction.get("send").tojstring().equals("SETTINGS") && settingsAction.get("option").tojstring().equals("cloud"), "cloud settings action retained");
         System.out.println("PASS " + checks + " menu button checks");
     }
 }

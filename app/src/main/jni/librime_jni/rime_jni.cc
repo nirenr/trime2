@@ -5,6 +5,8 @@
 #include <rime_api.h>
 #include <rime/service.h>
 #include <rime/logging.h>
+#include <rime/context.h>
+#include <rime/menu.h>
 #include <lua.h>
 
 #include <atomic>
@@ -18,6 +20,7 @@
 #include "objconv.h"
 #include "proto.h"
 #include "session.h"
+#include "cloud_history.h"
 
 #define MAX_BUFFER_LENGTH 2048
 
@@ -147,6 +150,7 @@ class Rime {
     rime->setup(&trime_traits);
     installRimeProgressLogSink();
     rime->initialize(&trime_traits);
+    trime::RegisterCloudHistory();
     rime->set_notification_handler(notificationHandler, GlobalRef->jvm);
     if (compiledOnly) {
       // Keep levers and the real installation/sync identity, but never schedule
@@ -218,6 +222,31 @@ class Rime {
 
   bool selectSchema(std::string_view schemaId) {
     return rime->select_schema(session(), schemaId.data());
+  }
+
+  void refreshCloudHistory() {
+    if (auto current = rime::Service::instance().GetSession(session(false)))
+      current->context()->RefreshNonConfirmedComposition();
+  }
+
+  bool isCloudHistoryCandidate(size_t index) {
+    auto current = rime::Service::instance().GetSession(session(false));
+    if (!current || current->context()->composition().empty()) return false;
+    auto menu = current->context()->composition().back().menu;
+    if (!menu) return false;
+    for (const auto& candidate : rime::Candidate::GetGenuineCandidates(menu->GetCandidateAt(index)))
+      if (candidate && candidate->type() == "cloud_history") return true;
+    return false;
+  }
+
+  std::string candidateInput(size_t index) {
+    auto current = rime::Service::instance().GetSession(session(false));
+    if (!current || current->context()->composition().empty()) return {};
+    auto menu = current->context()->composition().back().menu;
+    auto candidate = menu ? menu->GetCandidateAt(index) : nullptr;
+    const auto& input = current->context()->input();
+    if (!candidate || candidate->start() >= candidate->end() || candidate->end() > input.size()) return {};
+    return input.substr(candidate->start(), candidate->end() - candidate->start());
   }
 
   std::string rawInput() {
@@ -613,4 +642,115 @@ Java_com_osfans_trime_core_Rime_getRimeCandidates(JNIEnv *env, jclass clazz,
                                                   jint limit) {
   return rimeCandidateListToJObjectArray(
       env, Rime::Instance().getCandidates(start_index, limit));
+}
+
+namespace {
+// JNI's modified UTF-8 encodes emoji differently; cloud words use standard UTF-8.
+std::string cloudString(JNIEnv* env, jstring value) {
+  if (!value) return {};
+  const jchar* chars = env->GetStringChars(value, nullptr);
+  if (!chars) throw std::runtime_error("Cannot read cloud dictionary entry");
+  std::u16string text(reinterpret_cast<const char16_t*>(chars), env->GetStringLength(value));
+  env->ReleaseStringChars(value, chars);
+  return utf8::utf16to8(text);
+}
+jobjectArray cloudStrings(JNIEnv* env, const std::vector<std::string>& values) {
+  JRef<jclass> cls(env, env->FindClass("java/lang/String"));
+  auto array = env->NewObjectArray(values.size(), *cls, nullptr);
+  for (size_t i = 0; i < values.size(); ++i)
+    env->SetObjectArrayElement(array, i, JString(env, values[i]));
+  return array;
+}
+}
+
+extern "C" JNIEXPORT jobjectArray JNICALL
+Java_com_osfans_trime_core_Rime_getCloudHistorySchemas(JNIEnv* env, jclass) {
+  try { return cloudStrings(env, trime::CloudHistorySchemas()); }
+  catch (const std::exception& e) { throwJavaException(env, e.what()); return nullptr; }
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_osfans_trime_core_Rime_isCloudHistoryCandidate(JNIEnv* env, jclass, jint index) {
+  return index >= 0 && Rime::Instance().isCloudHistoryCandidate(index);
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_osfans_trime_core_Rime_getCloudHistoryCandidateInput(JNIEnv* env, jclass, jint index) {
+  auto input = index >= 0 ? Rime::Instance().candidateInput(index) : std::string();
+  auto utf16 = utf8::utf8to16(input);
+  return env->NewString(reinterpret_cast<const jchar*>(utf16.data()), utf16.size());
+}
+
+extern "C" JNIEXPORT jobjectArray JNICALL
+Java_com_osfans_trime_core_Rime_getCloudHistoryEntries(JNIEnv* env, jclass, jstring schema) {
+  try {
+    auto dict = trime::OpenCloudHistory(cloudString(env, schema));
+    if (!dict) throw std::runtime_error("无法打开云词库");
+    rime::UserDictEntryIterator entries;
+    dict->LookupWords(&entries, "", true);
+    std::vector<std::string> values;
+    for (; !entries.exhausted(); entries.Next()) {
+      auto entry = entries.Peek();
+      if (!entry) continue;
+      auto code = entry->custom_code;
+      if (!code.empty() && code.back() == ' ') code.pop_back();
+      if (!trime::ValidCloudEntry(code, entry->text)) continue;
+      values.insert(values.end(), {code, entry->text, std::to_string(entry->commit_count)});
+    }
+    return cloudStrings(env, values);
+  } catch (const std::exception& e) { throwJavaException(env, e.what()); return nullptr; }
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_osfans_trime_core_Rime_updateCloudHistoryEntries(JNIEnv* env, jclass,
+                                                         jstring schema, jobjectArray rows) {
+  try {
+    if (!rows) return false;
+    const auto size = env->GetArrayLength(rows);
+    if (size % 3 || size > 30003) return false;
+    struct Change { std::string code, text; int count; };
+    std::vector<Change> changes;
+    for (int i = 0; i < size; i += 3) {
+      JRef<jstring> code(env, env->GetObjectArrayElement(rows, i));
+      JRef<jstring> text(env, env->GetObjectArrayElement(rows, i + 1));
+      JRef<jstring> count(env, env->GetObjectArrayElement(rows, i + 2));
+      Change change{cloudString(env, *code), cloudString(env, *text), std::stoi(cloudString(env, *count))};
+      if (!trime::ValidCloudEntry(change.code, change.text) || change.count < -1 || change.count > 1000000)
+        return false;
+      changes.push_back(std::move(change));
+    }
+    auto dict = trime::OpenCloudHistory(cloudString(env, schema));
+    if (!dict || !dict->NewTransaction()) return false;
+    struct Rollback {
+      rime::UserDictionary* dict;
+      ~Rollback() { if (dict) dict->AbortPendingTransaction(); }
+    } rollback{dict.get()};
+    for (const auto& change : changes) {
+      rime::DictEntry entry;
+      entry.custom_code = change.code; entry.text = change.text;
+      int count = change.count;
+      // Imports merge by maximum frequency, so importing the same file twice
+      // never duplicates entries or doubles their learning weight.
+      if (count > 0) {
+        rime::UserDictEntryIterator existing;
+        dict->LookupWords(&existing, change.code, false);
+        for (; !existing.exhausted(); existing.Next()) {
+          auto old = existing.Peek();
+          if (old && old->custom_code == change.code + " " && old->text == change.text) {
+            count = std::max(0, count - old->commit_count); break;
+          }
+        }
+        if (!count) continue;
+      } else if (!count) count = 1;  // Selecting a cloud result learns once.
+      if (!dict->UpdateEntry(entry, count)) {
+        return false;
+      }
+    }
+    bool ok = dict->CommitPendingTransaction();
+    if (ok) rollback.dict = nullptr;
+    if (ok) {
+      Rime::Instance().refreshCloudHistory();
+    }
+    return ok;
+  } catch (const std::exception& e) { throwJavaException(env, e.what()); return false; }
 }

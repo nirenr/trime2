@@ -95,6 +95,10 @@ final class MenuButtonConfig {
         all.add(stateChoice("hint","助记开关","_hide_key_hint","有助记","无助记"));
         all.add(stateChoice("vibration","振动开关","_disable_vibration","振动开","振动关"));
         all.add(stateChoice("sound","音效开关","_disable_sound","音效开","音效关"));
+        all.add(stateChoice("cloud","云输入开关","cloud_input","云输入关","云输入开"));
+        all.add(stateChoice("ai_cloud","AI云输入开关","ai_cloud_input","AI云输入关","AI云输入开"));
+        all.add(stateChoice("cloud_history","云词历史翻译器开关","cloud_history","云词历史关","云词历史开"));
+        all.add(choice("cloud_settings","云输入设置","云输入设置","SETTINGS","cloud",null,null));
         all.add(choice("symbols","符号","符号","Eisu_toggle",null,"symbols",null));
         all.add(choice("scripts","脚本","脚本","SETTINGS","scripts",null,null));
         all.add(choice("tools","工具","工具","SETTINGS","tools",null,null));

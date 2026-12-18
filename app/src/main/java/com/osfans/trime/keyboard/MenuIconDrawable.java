@@ -66,6 +66,21 @@ public final class MenuIconDrawable extends Drawable {
                     Path waves=new Path();waves.moveTo(4,7);waves.lineTo(2,10);waves.lineTo(4,13);waves.lineTo(2,16);waves.moveTo(20,7);waves.lineTo(22,10);waves.lineTo(20,13);waves.lineTo(22,16);c.drawPath(waves,paint);
                 }else c.drawLine(3,3,21,21,paint);break;
             }
+            case "云输入设置":case "云输入":case "云输入开":case "云输入关":{
+                Path cloud=new Path();cloud.moveTo(6,18);cloud.cubicTo(0,18,0,10,6,10);cloud.cubicTo(6,2,17,2,18,10);cloud.cubicTo(24,10,24,18,18,18);cloud.close();c.drawPath(cloud,paint);
+                if(glyph.equals("云输入关")){c.drawLine(3,3,21,21,paint);}else{c.drawLine(8,12,11,15,paint);c.drawLine(11,15,16,10,paint);}break;
+            }
+            case "云词历史开":case "云词历史关":{
+                c.drawArc(4,4,21,21,-140,310,false,paint);c.drawLine(3,4,3,10,paint);c.drawLine(3,10,9,10,paint);
+                c.drawLine(12,7,12,13,paint);c.drawLine(12,13,16,15,paint);
+                if(glyph.equals("云词历史关"))c.drawLine(3,3,21,21,paint);break;
+            }
+            case "AI云输入":case "AI云输入开":case "AI云输入关":{
+                Path cloud=new Path();cloud.moveTo(5,18);cloud.cubicTo(0,18,0,10,5,10);cloud.cubicTo(5,2,17,2,18,10);cloud.cubicTo(24,10,24,18,19,18);c.drawPath(cloud,paint);
+                paint.setStyle(Paint.Style.FILL);paint.setTextAlign(Paint.Align.CENTER);paint.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));paint.setTextSize(7);c.drawText("AI",12,15,paint);paint.setStyle(Paint.Style.STROKE);
+                if(glyph.equals("AI云输入关"))c.drawLine(3,3,21,21,paint);
+                else {c.drawLine(17,21,19,23,paint);c.drawLine(19,23,23,19,paint);}break;
+            }
             case "state-off":case "state-on":c.drawRoundRect(2,6,22,18,6,6,paint);if(name.equals("state-on"))paint.setStyle(Paint.Style.FILL);c.drawCircle(name.equals("state-on")?16:8,12,3,paint);paint.setStyle(Paint.Style.STROKE);break;
             case "脚本":c.drawRoundRect(3,3,21,21,3,3,paint);c.drawLine(9,8,6,12,paint);c.drawLine(6,12,9,16,paint);c.drawLine(15,8,18,12,paint);c.drawLine(18,12,15,16,paint);break;
             case "工具":c.drawRoundRect(3,7,21,21,2,2,paint);c.drawRoundRect(8,3,16,7,1,1,paint);c.drawLine(3,12,21,12,paint);c.drawLine(10,11,10,15,paint);c.drawLine(14,11,14,15,paint);c.drawLine(10,15,14,15,paint);break;
