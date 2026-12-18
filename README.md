@@ -216,6 +216,34 @@ key = {
 
 常见样式属性包括 `background`、`text_color`、`text_size`、`font`、`corner_radius`、`stroke_color`、`stroke_width`、`elevation`、`shadow_color`、`padding` 和 `margins`。不同组件实际读取的属性并不完全相同，不应将普通按键的全部属性套用到候选文字或工具栏按钮。
 
+在配色根节点设置 `corner_radius = 16`，可按圆角裁剪整个输入区域的背景、候选栏、键盘和菜单；单手模式的中间面板同时使用该圆角。`corner_radii = {16, 16, 16, 16, 0, 0, 0, 0}` 可分别设置左上、右上、右下、左下四角的 X/Y 半径（dp），优先于统一圆角。未设置时保持直角。样式编辑器的“基本信息”提供“整体圆角”和“整体高级圆角”编辑入口；按键预览与长按弹出面板在独立层显示，可以越出圆角边界。
+
+根节点还可设置跨应用背景模糊，仅作用于整个 `mRoot` 区域（单手模式包含侧边区域），悬浮时随键盘移动。需要 Android 12+ 且系统启用窗口模糊；关闭或不支持时使用不透明回退底色。候选栏、键盘及共享背景应按需要设为透明或半透明，不透明背景会遮住该效果；各组件原有的液体玻璃属性仍独立配置。系统窗口模糊只支持统一圆角，根节点使用八值圆角时，模糊区域采用最大半径向内收圆，内容仍按八值精确裁剪。
+
+```lua
+background = 0x66F0F3F8
+background_blur = true
+background_blur_radius = 24             -- dp，最终最多 150 px
+background_blur_fallback_color = 0xFFF0F3F8
+```
+
+这几个属性位于“样式编辑器 → 基本信息”，编辑器显示配置与背景预览，跨应用模糊需在实际输入法窗口查看。
+
+悬浮预编辑窗口及独立云候选窗口使用 `composition` 节点的圆角，同时裁剪背景、文字高亮与候选内容。它们的毛玻璃独立于根节点配置，编辑入口位于“样式编辑器 → 悬浮窗口（composition）”：
+
+```lua
+composition = {
+    -- 保留原有 window 等设置，在此节点添加以下属性
+    corner_radius = 16,                 -- 也可用 corner_radii 设置八值圆角
+    background = 0x66F0F3F8,
+    background_blur = true,             -- 默认关闭，需要 Android 12+ 系统支持
+    background_blur_radius = 24,
+    background_blur_fallback_color = 0xFFF0F3F8,
+}
+```
+
+模糊区域随悬浮窗口移动、增减候选和换行而更新，窗口隐藏时移除；不支持时使用回退底色。八值圆角的模糊区域限制与根节点相同。
+
 ### 长按文字、助记与弹出提示
 
 ```lua

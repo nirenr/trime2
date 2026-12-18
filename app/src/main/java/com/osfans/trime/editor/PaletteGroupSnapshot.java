@@ -26,13 +26,17 @@ final class PaletteGroupSnapshot {
                 if(!direct.istable()){direct=LuaValue.NIL;break;}
                 direct=direct.get(PaletteProperties.luaKey(part));
             }
-            if(direct.istable()&&!p.endsWith(".corner_radii"))continue;
+            if(direct.istable()&&!PaletteProperties.isCornerRadii(p))continue;
             PaletteResolver.Result r=resolver.resolve(p);
             List<String> paths=r.value.isnil()?Collections.emptyList():index!=null?index.paths(r.owner):aliases.computeIfAbsent(r.owner,resolver::paths);
             Field row=new Field(p,r.value,resolver.origin(p,r,paths));
             fields.put(p,row);full.add(row);
-            boolean isDefined=!r.value.isnil();
-            if(!isDefined&&p.endsWith(".corner_radii")){
+            boolean isDefined=!r.value.isnil()||p.equals("corner_radius")||p.equals("corner_radii")||p.equals("background_blur")||p.equals("composition.background_blur");
+            if(!isDefined&&(p.endsWith("background_blur_radius")||p.endsWith("background_blur_fallback_color"))){
+                int last=p.lastIndexOf('.');
+                isDefined=resolver.value((last<0?"":p.substring(0,last+1))+"background_blur").optboolean(false);
+            }
+            if(!isDefined&&PaletteProperties.isCornerRadii(p)){
                 String owner=p.substring(0,p.length()-"corner_radii".length());
                 isDefined=!resolver.value(owner+"corner_radius").isnil()||!resolver.value(owner+"round_corner").isnil();
             }

@@ -17,6 +17,7 @@ final class PaletteProperties {
     private static final java.util.regex.Pattern GLOBAL_NAME=java.util.regex.Pattern.compile("[A-Za-z_][A-Za-z0-9_]*");
     private static final java.util.regex.Pattern PATH_PART=java.util.regex.Pattern.compile("[A-Za-z_][A-Za-z0-9_]*|[1-9][0-9]*");
     static boolean validPathPart(String name){return PATH_PART.matcher(name).matches();}
+    static boolean isCornerRadii(String path){return path.equals("corner_radii")||path.endsWith(".corner_radii");}
     private static final Set<String> IGNORED_GLOBALS=new HashSet<>(Arrays.asList("_G","_VERSION","math","string","table","coroutine","bit32","package","io","os","debug","luajava"));
     private void add(String p, String names, LuaValue v) { for(String n:names.split(" ")) fields.put(p.isEmpty()?n:p+"."+n,v); }
     private void num(String p,String names,double v){add(p,names,LuaValue.valueOf(v));}
@@ -56,6 +57,8 @@ final class PaletteProperties {
     }
     private PaletteProperties(List<LuaValue> defaults){
         str("","name author version description","");num("","background",0xffddddddL);num("","height",288);bool("","shared_background",false);str("","shared_background_image","");
+        num("","corner_radius",0);fields.put("corner_radii",LuaValue.NIL);
+        bool("","background_blur",false);num("","background_blur_radius",24);num("","background_blur_fallback_color",0xffddddddL);
         box("keyboard");num("keyboard","height",240);str("keyboard","font","");
         for(String p:new String[]{"key","space","enter","enter2","functional","popup.key","symbol.key","symbol.text","candidate.key","candidate.expanded.key","clipboard.key","clipboard.item","clipboard.phrase","symbol.tool_bar.key","clipboard.tool_bar.key","candidate.expanded.tool_bar.key","candidate.expanded.filter_bar.key","toolbar.key","toolbar.hide"})key(p);
         num("popup.key","width",10);num("popup.key","height",15);
@@ -74,6 +77,7 @@ final class PaletteProperties {
         background("preedit");num("preedit","text_size",18);num("preedit","text_color",0xff000000L);
         // The window and text spans have separate fields; keep its existing documented layout settings.
         basic("composition");num("composition.pressed","text_color",0xff000000L);num("composition.pressed","background",0xffffffffL);
+        bool("composition","background_blur",false);num("composition","background_blur_radius",24);num("composition","background_blur_fallback_color",0xffddddddL);
         num("composition.key.hint","text_size",12);num("composition.key.hint","text_color",0xff000000L);str("composition.key.hint","font","");num("composition.key.pressed.hint","text_color",0xff000000L);
         str("toolbar.hide","text","▽");str("candidate.key","text","▽");str("candidate.expanded.filter_bar","gravity","left");bool("candidate.expanded.filter_bar","show",true);str("candidate.expanded.tool_bar","gravity","right");bool("toolbar","schema_switches",false);str("preedit","inline","none");str("composition","position","fixed");str("composition","movable","false");num("composition","min_length sticky_lines min_height line_spacing spacing border corner_radius",0);num("composition","max_length",5);num("composition","max_entries cloud_max_entries",-1);num("composition","min_width",10);num("composition","max_width",230);num("composition","max_height",400);num("composition","line_spacing_multiplier",1);bool("composition","all_phrases",false);bool("composition","use_cursor",true);
         for(LuaValue builtin:defaults)collectGlobals(builtin);
@@ -116,7 +120,7 @@ final class PaletteProperties {
     private void collect(String p,LuaValue v,IdentityHashMap<LuaValue,Boolean> seen,int depth){
         if(depth>16||StyleButtonLists.contains(p))return;
         if(v.istable()){
-            if(p.endsWith(".corner_radii")){fields.put(p,v);return;}
+            if(isCornerRadii(p)){fields.put(p,v);return;}
             fields.remove(p);if(seen.put(v,true)!=null)return;for(LuaValue k:((LuaTable)v).keys()){String n=k.tojstring();if(validPathPart(n))collect(p+"."+n,v.rawget(k),seen,depth+1);}seen.remove(v);
         }
         else if(v.type()==LuaValue.TNUMBER||v.type()==LuaValue.TSTRING||v.isboolean())fields.put(p,v);

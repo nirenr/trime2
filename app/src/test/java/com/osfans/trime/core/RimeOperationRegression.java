@@ -118,6 +118,51 @@ public final class RimeOperationRegression {
     }
 
     private static void notifications() {
+        String asciiBindings = RimeOperationLog.advisoryForEngineError("Missing ascii bindings.");
+        check(asciiBindings != null && asciiBindings.contains("不影响部署"),
+                "missing ASCII bindings is a diagnostic, not a deployment failure");
+        check(RimeOperationLog.advisoryForEngineError("Error deploying: invalid config") == null,
+                "unknown engine errors are not silently downgraded");
+        String workspace = "/storage/emulated/0/Documents/rime/schemas/test/.trime-deploy/"
+                + "job-2fecd26d-0309-4dd3-b25f-b29ee69534f6/user/";
+        for (String probe : new String[]{"build/default.yaml", "build/test.schema.yaml", "installation.yaml",
+                "user.yaml", "grammar.yaml"}) {
+            check(RimeOperationLog.isExpectedWorkspaceConfigProbe("nonexistent config file '" + workspace + probe + "'."),
+                    "normal workspace probe is kept out of the task dialog: " + probe);
+        }
+        check(!RimeOperationLog.isExpectedWorkspaceConfigProbe(
+                        "nonexistent config file '" + workspace + "missing_rules.yaml'."),
+                "missing source dependency in the private workspace keeps its warning severity");
+        check(!RimeOperationLog.isExpectedWorkspaceConfigProbe(
+                        "Error parsing YAML \"" + workspace + "build/default.yaml\" : invalid map"),
+                "invalid generated config is not hidden as a cache probe");
+        check(!RimeOperationLog.isExpectedWorkspaceConfigProbe(
+                        "nonexistent config file '/storage/emulated/0/Documents/rime/default.yaml'."),
+                "missing config outside an isolated deployment workspace keeps its warning severity");
+        String unresolvedPatch = RimeOperationLog.advisoryForEngineError(
+                "unresolved dependency: Patch(wanxiang_algebra:/mixed/乱序17)");
+        check(unresolvedPatch != null && unresolvedPatch.contains("wanxiang_algebra.yaml → /mixed/乱序17")
+                        && unresolvedPatch.contains("可能未生效"),
+                "unresolved patch describes the missing reference and possible effect");
+        String unresolvedNode = RimeOperationLog.advisoryForEngineError(
+                "unresolved dependency: PendingChild(wanxiang_mixedcode.custom:/patch/speller/algebra)");
+        check(unresolvedNode != null && unresolvedNode.contains("wanxiang_mixedcode.custom.yaml → /patch/speller/algebra"),
+                "pending patch child is a configuration advisory");
+        check(RimeOperationLog.advisoryForEngineError("unresolved dependency: Include(required:/rules)") == null,
+                "required includes retain their error severity");
+        check(RimeOperationLog.advisoryForEngineError("error building config: test.schema") == null,
+                "actual config build failures retain their error severity");
+        RimeOperationLog log = new RimeOperationLog("test", "default", false, 0, 0);
+        log.stage("编译方案词典", RimeOperationLog.Kind.RUNNING, 10);
+        log.event(asciiBindings, RimeOperationLog.Kind.WARNING, 20);
+        RimeOperationLog.Snapshot snapshot = log.snapshot(30);
+        check("编译方案词典".equals(snapshot.stage), "warning does not replace current deployment stage");
+        check(snapshot.entries.get(snapshot.entries.size() - 1).kind == RimeOperationLog.Kind.WARNING,
+                "configuration advisory is recorded as a warning");
+        log.stage("引擎错误：测试错误", RimeOperationLog.Kind.ERROR, 40);
+        snapshot = log.snapshot(50);
+        check(snapshot.entries.get(snapshot.entries.size() - 1).kind == RimeOperationLog.Kind.ERROR,
+                "engine errors use a separate severity from terminal task failure");
         RimeOperationNoticeState shortTask = new RimeOperationNoticeState(); shortTask.finish(4999);
         check(shortTask.removeResult(), "short result auto-removes");
         RimeOperationNoticeState background = new RimeOperationNoticeState(); background.finish(5000);

@@ -8,6 +8,7 @@ package com.osfans.trime;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.graphics.RectF;
+import android.graphics.Matrix;
 import android.graphics.drawable.Drawable;
 import com.osfans.trime.keyboard.LiquidGlassFrameLayout;
 import android.os.Build;
@@ -41,19 +42,23 @@ import com.osfans.trime.enums.WindowsPositionType;
 import com.osfans.trime.keyboard.ClipboardKeyboardView;
 import com.osfans.trime.keyboard.FloatKeyboard;
 import com.osfans.trime.keyboard.KeyView;
+import com.osfans.trime.keyboard.KeyPreviewLayer;
 import com.osfans.trime.keyboard.MenuKeyboardView;
 import com.osfans.trime.keyboard.SymbolsKeyboardView;
 import com.osfans.trime.theme.Style;
 import com.osfans.trime.theme.ThemeManager;
 import com.osfans.trime.util.Function;
 import com.osfans.trime.ui.ImeNavigationBackground;
+import com.osfans.trime.ui.ImeBackgroundBlur;
+import com.osfans.trime.ui.RoundedLayout;
 
 import java.util.ArrayList;
 
-public class RootInputView extends FrameLayout {
+public class RootInputView extends FrameLayout implements KeyPreviewLayer.Host {
 
     // 2. 成员变量 - UI 根布局与框架
-    private LinearLayout mRoot;
+    private RoundedLayout.Linear mRoot;
+    private KeyPreviewLayer mPreviewLayer;
     private LinearLayout mInputViewRoot;
     private FrameLayout mLeftLayout;
     private FrameLayout mRightLayout;
@@ -66,8 +71,10 @@ public class RootInputView extends FrameLayout {
     private ExpandedCandidateView mExpandedCandidateView;
     private SymbolsKeyboardView mSymbolsKeyboardView;
     private Composition mPreedit;
-    private TextView mCloud;
-    private FrameLayout mCenterLayout;
+    private RoundedLayout.Text mCloud;
+    private RoundedLayout.Frame mCenterLayout;
+    private final RectF mResizeCenter = new RectF(), mResizeRoot = new RectF();
+    private final Matrix mResizeMatrix = new Matrix();
     private View mCustomView;
     private MenuKeyboardView mMenuView;
     private boolean mShowExtractedCandidatesView;
@@ -88,6 +95,7 @@ public class RootInputView extends FrameLayout {
     private boolean mSoftNavigationActive;
     private int mOriginalNavigationBarColor;
     private ImeNavigationBackground mNavigationBackground;
+    private ImeBackgroundBlur mBackgroundBlur;
     private FrameLayout mHardwareBar;
     private int mSoftCandidateVisibility;
     private int mBottomInset;
@@ -109,6 +117,15 @@ public class RootInputView extends FrameLayout {
 
     /** 服务销毁不等同于 View 暂时离开窗口；这里只在服务真正销毁时调用。 */
     public void dispose() {
+        if (mBackgroundBlur != null) { mBackgroundBlur.dispose(); mBackgroundBlur = null; }
+        if (mPreedit != null) mPreedit.disposeBackgroundBlur();
+        if (mCloud != null) mCloud.disposeBackgroundBlur();
+        if (mPreviewLayer != null) {
+            mPreviewLayer.clear();
+            if (mPreviewLayer.getParent() instanceof ViewGroup)
+                ((ViewGroup) mPreviewLayer.getParent()).removeView(mPreviewLayer);
+            mPreviewLayer = null;
+        }
         if(mMenuView!=null)mMenuView.dispose();
         updateNavigationBar(false);
         mDisposed = true;
@@ -141,6 +158,14 @@ public class RootInputView extends FrameLayout {
     @SuppressLint({"ClickableViewAccessibility", "AppCompatCustomView"})
     private void initView(@NonNull Context context) {
         if (!isActive()) return;
+        if (mBackgroundBlur != null) { mBackgroundBlur.dispose(); mBackgroundBlur = null; }
+        if (mPreedit != null) mPreedit.disposeBackgroundBlur();
+        if (mCloud != null) mCloud.disposeBackgroundBlur();
+        if (mPreviewLayer != null) {
+            mPreviewLayer.clear();
+            if (mPreviewLayer.getParent() instanceof ViewGroup)
+                ((ViewGroup) mPreviewLayer.getParent()).removeView(mPreviewLayer);
+        }
         setSelected(false);
         if(mMenuView!=null)mMenuView.dispose();
         mMenuView=null;
@@ -163,7 +188,8 @@ public class RootInputView extends FrameLayout {
         mSymbolsKeyboardView = null;
         TrimeService trime = mService;
 
-        mRoot = new LinearLayout(context);
+        mRoot = new RoundedLayout.Linear(context);
+        mRoot.roundedClip().configure(ThemeManager.getStyle());
 
         mRoot.setClipChildren(false);
         mRoot.setClipToPadding(false);
@@ -213,6 +239,7 @@ public class RootInputView extends FrameLayout {
                                 mCenterLayout.setScaleX(mWidth / mLastW);
                                 mCenterLayout.setTranslationX(-(mWidth - mLastW) / 2);
                                 mLeftButton.setTranslationX(-(mWidth - mLastW));
+                                updateResizeClipping(0);
                             }
                             break;
                         case MotionEvent.ACTION_UP:
@@ -268,6 +295,7 @@ public class RootInputView extends FrameLayout {
                                 mCenterLayout.setScaleX(mWidth / mLastW);
                                 mCenterLayout.setTranslationX((mWidth - mLastW) / 2);
                                 mRightButton.setTranslationX((mWidth - mLastW));
+                                updateResizeClipping(0);
                             }
                             break;
                         case MotionEvent.ACTION_UP:
@@ -285,7 +313,8 @@ public class RootInputView extends FrameLayout {
         }
 
 
-        mCenterLayout = new FrameLayout(context);
+        mCenterLayout = new RoundedLayout.Frame(context);
+        if (Config.isSmallMode()) mCenterLayout.roundedClip().configure(ThemeManager.getStyle());
         mCenterLayout.setClipChildren(false);
         mCenterLayout.setClipToPadding(false);
         if (Config.isSmallMode())
@@ -414,20 +443,36 @@ public class RootInputView extends FrameLayout {
         Style preeditColor = ThemeManager.getStyle().getStyle("composition", ThemeManager.getStyle().getStyle("preedit"));
         mPreedit.setTextColor(preeditColor.getTextColor(0xffaaaaaa));
         mPreedit.setBackground(preeditColor.getBackground(0xff888888));
+        mPreedit.roundedClip().configure(preeditColor);
         mPreedit.setTextSize(TypedValue.COMPLEX_UNIT_DIP, preeditColor.getTextSize(18));
         int pd = ThemeManager.dp2px(4);
         mPreedit.setPadding(pd, pd, pd, pd);
         mPreedit.setVisibility(View.INVISIBLE);
         //mPreedit.setText(" ");
 
-        mCloud = new TextView(context);
+        mCloud = new RoundedLayout.Text(context);
         mCloud.setTextColor(preeditColor.getTextColor(0xffaaaaaa));
         mCloud.setBackground(preeditColor.getBackground(0xff888888));
+        mCloud.roundedClip().configure(preeditColor);
         mCloud.setTextSize(TypedValue.COMPLEX_UNIT_DIP, preeditColor.getTextSize(18));
         mCloud.setPadding(pd, pd, pd, pd);
         mCloud.setVisibility(View.INVISIBLE);
         mCloud.setText(" ");
+        mPreviewLayer = new KeyPreviewLayer(context);
         addView(mRoot, new FrameLayout.LayoutParams(floatMode ? ViewGroup.LayoutParams.WRAP_CONTENT : ViewGroup.LayoutParams.MATCH_PARENT, ThemeManager.getHeight(), Gravity.BOTTOM));
+        Window serviceWindow = mService.getWindow() == null ? null : mService.getWindow().getWindow();
+        mBackgroundBlur = new ImeBackgroundBlur(serviceWindow, mRoot, color);
+        mPreedit.configureBackgroundBlur(serviceWindow, preeditColor);
+        mCloud.configureBackgroundBlur(serviceWindow, preeditColor);
+        View decor = serviceWindow == null ? null : serviceWindow.getDecorView();
+        if (decor instanceof ViewGroup) {
+            ViewGroup host = (ViewGroup) decor;
+            if (mPreviewLayer.getParent() instanceof ViewGroup)
+                ((ViewGroup) mPreviewLayer.getParent()).removeView(mPreviewLayer);
+            host.addView(mPreviewLayer, new ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        } else addView(mPreviewLayer, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         addView(mPreedit, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.LEFT));
         addView(mCloud, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.RIGHT));
         showToolbarView(true);
@@ -516,6 +561,7 @@ public class RootInputView extends FrameLayout {
                                     mCenterLayout.setScaleX(mWidth / mLastW);
                                     mCenterLayout.setTranslationX((mWidth - mLastW) / 2);
                                     mRightButton.setTranslationX((mWidth - mLastW));
+                                    updateResizeClipping(mLastH - mHeight);
                                 } else {
                                     mRoot.setTranslationX(mX + event.getRawX() - mLastX);
                                     mRoot.setTranslationY(mY + event.getRawY() - mLastY);
@@ -591,6 +637,7 @@ public class RootInputView extends FrameLayout {
                                     mCenterLayout.setTranslationX((mWidth - mLastW) / 2);
                                     mRightButton.setTranslationX((mWidth - mLastW));
                                 }
+                                updateResizeClipping(mLastH - mHeight);
                             }
                             break;
                         case MotionEvent.ACTION_UP:
@@ -625,6 +672,21 @@ public class RootInputView extends FrameLayout {
         return Math.max(minimum, Math.min(available, width));
     }
 
+    private void updateResizeClipping(float contentTop) {
+        float clipTop = Math.min(0, contentTop);
+        // Height previews keep the keyboard's bottom anchored while moving its top.
+        mResizeCenter.set(0, clipTop, mCenterLayout.getWidth(), mCenterLayout.getHeight());
+        mCenterLayout.roundedClip().setPreviewBounds(mResizeCenter);
+        mResizeMatrix.set(mCenterLayout.getMatrix());
+        mResizeMatrix.postTranslate(mCenterLayout.getLeft(), mCenterLayout.getTop());
+        mResizeMatrix.mapRect(mResizeCenter);
+        mResizeRoot.set(0, 0, mRoot.getWidth(), mRoot.getHeight());
+        mResizeRoot.union(mResizeCenter);
+        mRoot.roundedClip().setPreviewBounds(mResizeRoot);
+    }
+
+    @Override public KeyPreviewLayer keyPreviewLayer() { return mPreviewLayer; }
+
     private void clampFloatPosition() {
         if (mRoot == null || mCenterLayout == null) return;
         int availableWidth = mMaxWidth > 0 ? mMaxWidth : mService.getMaxWidth();
@@ -642,6 +704,7 @@ public class RootInputView extends FrameLayout {
 
     /** 仅虚拟键盘可见时使用主题导航栏色；进入候选模式时还原此前的颜色。 */
     void updateNavigationBar(boolean softKeyboard) {
+        if (mBackgroundBlur != null) mBackgroundBlur.setActive(softKeyboard && !mCandidatesOnly);
         Window win = mService == null || mService.getWindow() == null
                 ? null : mService.getWindow().getWindow();
         if (win == null) return;
@@ -663,6 +726,7 @@ public class RootInputView extends FrameLayout {
     /** 仅移动现有候选控件，不复制 Adapter，也不修改主题的虚拟键盘尺寸。 */
     public void setCandidatesOnly(boolean candidatesOnly) {
         if (!isActive() || mCandidatesOnly == candidatesOnly) return;
+        if (mPreviewLayer != null) mPreviewLayer.clear();
         hideMenu();
         // 先关闭展开面板，确保候选数据和父容器一致。
         if (mShowExtractedCandidatesView) showExtractedCandidatesView(false);
@@ -865,6 +929,7 @@ public class RootInputView extends FrameLayout {
     public void refreshMenu(){if(isMenuVisible())mMenuView.requestRefresh();}
 
     public void showCustomView(View keyboardView) {
+        if (mPreviewLayer != null) mPreviewLayer.clear();
         if (mCandidatesOnly && keyboardView != null) return;
         if(keyboardView!=mMenuView)hideMenu();
         if (mCustomView != null) {

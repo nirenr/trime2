@@ -16,9 +16,9 @@
         }
       ],
       "attributes": [],
-      "versionCode": 105,
-      "versionName": "1.0.5",
-      "outputFile": "com.nirenr.trime-1.0.5-armeabi-v7a-release.apk"
+      "versionCode": 106,
+      "versionName": "1.0.6",
+      "outputFile": "com.nirenr.trime-1.0.6-armeabi-v7a-release.apk"
     },
     {
       "type": "ONE_OF_MANY",
@@ -29,22 +29,9 @@
         }
       ],
       "attributes": [],
-      "versionCode": 105,
-      "versionName": "1.0.5",
-      "outputFile": "com.nirenr.trime-1.0.5-x86_64-release.apk"
-    },
-    {
-      "type": "ONE_OF_MANY",
-      "filters": [
-        {
-          "filterType": "ABI",
-          "value": "arm64-v8a"
-        }
-      ],
-      "attributes": [],
-      "versionCode": 105,
-      "versionName": "1.0.5",
-      "outputFile": "com.nirenr.trime-1.0.5-arm64-v8a-release.apk"
+      "versionCode": 106,
+      "versionName": "1.0.6",
+      "outputFile": "com.nirenr.trime-1.0.6-x86_64-release.apk"
     },
     {
       "type": "ONE_OF_MANY",
@@ -55,9 +42,22 @@
         }
       ],
       "attributes": [],
-      "versionCode": 105,
-      "versionName": "1.0.5",
-      "outputFile": "com.nirenr.trime-1.0.5-x86-release.apk"
+      "versionCode": 106,
+      "versionName": "1.0.6",
+      "outputFile": "com.nirenr.trime-1.0.6-x86-release.apk"
+    },
+    {
+      "type": "ONE_OF_MANY",
+      "filters": [
+        {
+          "filterType": "ABI",
+          "value": "arm64-v8a"
+        }
+      ],
+      "attributes": [],
+      "versionCode": 106,
+      "versionName": "1.0.6",
+      "outputFile": "com.nirenr.trime-1.0.6-arm64-v8a-release.apk"
     }
   ],
   "elementType": "File",

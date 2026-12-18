@@ -2,6 +2,8 @@
 package com.osfans.trime.core;
 
 import java.io.*;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -41,8 +43,46 @@ final class DeploymentWorkspace {
         if (!dir.mkdir() && !dir.isDirectory()) throw new IOException("无法创建目录：" + dir);
     }
 
+    private static String state(File file) {
+        if (file == null) return "不存在";
+        return file.getAbsolutePath() + " {存在=" + file.exists()
+                + ", 目录=" + file.isDirectory() + ", 可写=" + file.canWrite() + "}";
+    }
+
+    private static IOException moveFailure(File src, File dst, String reason, Throwable cause) {
+        File parent = dst == null ? null : dst.getParentFile();
+        String detail = "无法移动 " + src + " → " + dst + "：" + reason
+                + "；源状态：" + state(src)
+                + "；目标状态：" + state(dst)
+                + "；目标父目录状态：" + state(parent);
+        return cause == null ? new IOException(detail) : new IOException(detail, cause);
+    }
+
     private static void move(File src, File dst) throws IOException {
-        if (dst.exists() || !src.renameTo(dst)) throw new IOException("无法移动 " + src + " → " + dst);
+        if (dst.exists()) throw moveFailure(src, dst, "目标已存在", null);
+        if (!src.exists()) throw moveFailure(src, dst, "源文件不存在", null);
+        File parent = dst.getParentFile();
+        if (parent == null || !parent.isDirectory())
+            throw moveFailure(src, dst, "目标目录不存在", null);
+        try {
+            // File.renameTo() hides the OS error on Android, which makes storage failures
+            // indistinguishable from collisions. Os.rename preserves the same atomic move
+            // semantics while exposing errno (for example EACCES, EBUSY or EXDEV).
+            Class<?> os = Class.forName("android.system.Os");
+            Method rename = os.getMethod("rename", String.class, String.class);
+            rename.invoke(null, src.getAbsolutePath(), dst.getAbsolutePath());
+        } catch (ClassNotFoundException | NoSuchMethodException | IllegalAccessException unavailable) {
+            if (!src.renameTo(dst))
+                throw moveFailure(src, dst,
+                        "系统拒绝重命名（可能是目录权限或文件系统限制）", unavailable);
+        } catch (InvocationTargetException failure) {
+            Throwable cause = failure.getCause() == null ? failure : failure.getCause();
+            String reason = cause.getClass().getSimpleName() + ": " + cause.getMessage();
+            throw moveFailure(src, dst, reason, cause);
+        } catch (SecurityException failure) {
+            throw moveFailure(src, dst,
+                    failure.getClass().getSimpleName() + ": " + failure.getMessage(), failure);
+        }
     }
 
     private static void remove(File file) throws IOException {
@@ -148,7 +188,8 @@ final class DeploymentWorkspace {
         String sourceStamp = stamp(user);
         File build = child(group, "build"), staged = new File(user, "build");
         mkdir(staged);
-        // Keep binary-only dictionaries, models and plugin assets. Regenerate compiled YAML.
+        // Reuse compiled configs and binary assets. Rime checks source dependency
+        // timestamps to rebuild changed configs; the live build remains isolated.
         if (build.isDirectory()) copyBuildAssets(build, staged);
         return sourceStamp;
     }
@@ -156,7 +197,7 @@ final class DeploymentWorkspace {
     private static void copyBuildAssets(File build, File staged) throws IOException {
         for (File file : children(build)) {
             String name = file.getName();
-            if (!source(name) || name.endsWith(".yaml")) continue;
+            if (!source(name)) continue;
             child(build, name);
             File target = new File(staged, name);
             if (file.isDirectory()) { mkdir(target); copyBuildAssets(file, target); }

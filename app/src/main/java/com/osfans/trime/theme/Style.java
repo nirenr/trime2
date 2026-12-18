@@ -124,6 +124,18 @@ public class Style {
                 mTable.get("round_corner").optdouble(defaultRadiusDp)));
     }
 
+    /** Resolved container geometry, in pixels; advanced radii override the scalar. */
+    public float[] getCornerRadii(float defaultRadiusDp) {
+        float density = LuaApplication.getInstance().getResources().getDisplayMetrics().density;
+        float[] radii = readCornerRadii(mTable.get("corner_radii"), density);
+        if (radii != null) return radii;
+        float radius = getCornerRadius(defaultRadiusDp);
+        if (Float.isNaN(radius) || Float.isInfinite(radius) || radius < 0) radius = 0;
+        radii = new float[8];
+        java.util.Arrays.fill(radii, radius);
+        return radii;
+    }
+
     /** Read Android GradientDrawable's eight-value order: TL, TR, BR, BL (X/Y pairs), in dp. */
     public static float[] readCornerRadii(LuaValue value, float density) {
         if (!value.istable() || value.length() < 8) return null;

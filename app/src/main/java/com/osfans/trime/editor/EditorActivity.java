@@ -221,7 +221,9 @@ private Parsed parse(String input,boolean show,String base){Parsed r=new Parsed(
         LiquidGlassFrameLayout.configureSharedBackdrop(target,GlassFields.style(previewResolver(),"keyboard"));
     }
     private void rootPreviewBackground(View target) {
-        target.setBackground(ui.shape(color("background",Color.LTGRAY),14,0));
+        android.graphics.drawable.GradientDrawable surface=new android.graphics.drawable.GradientDrawable();
+        surface.setColor(color("background",Color.LTGRAY));surface.setCornerRadii(new Style(palette).getCornerRadii(0));
+        target.setBackground(surface);
         LuaValue background=value(palette,"background");
         if(background.type()==LuaValue.TSTRING)loadBackground(target,background.tojstring());
     }
@@ -808,6 +810,9 @@ private Parsed parse(String input,boolean show,String base){Parsed r=new Parsed(
             case "swipe_down": return "下滑"; case "width": return "宽度";
             case "height": return "高度"; case "grow": return "布局权重";
             case "shared_background": return "候选栏与键盘共享背景"; case "shared_background_image": return "共享背景图片或动图"; case "phrase": return "短语列表项"; case "background": return "背景"; case "key": return "按键";
+            case "background_blur":return "透视应用背景模糊（Android 12+）";
+            case "background_blur_radius":return "背景模糊半径（dp）";
+            case "background_blur_fallback_color":return "模糊不可用时的底色";
             case "text_color": return "文字颜色"; case "corner_radius": return "圆角";case "corner_radii":return "高级圆角（四角独立）";
             case "text_size": return "字号"; case "pressed": return "按下状态";
             case "functional": return "功能键"; case "enter": return "回车键";
@@ -818,6 +823,8 @@ private Parsed parse(String input,boolean show,String base){Parsed r=new Parsed(
         }
     }
     private String propertyTitle(String path) {
+        if(path.equals("corner_radius"))return "整体圆角";
+        if(path.equals("corner_radii"))return "整体高级圆角（四角独立）";
         if(path.startsWith("composition.window.")){
             String[] parts=path.split("\\.");StringBuilder title=new StringBuilder("悬浮窗口");
             if(parts.length>2)title.append(" · 第 ").append(parts[2]).append(" 个内容组件");
@@ -859,11 +866,11 @@ private Parsed parse(String input,boolean show,String base){Parsed r=new Parsed(
         LuaValue old=mode==1&&actual.isnil()?paletteSchema.fields.getOrDefault(p,LuaValue.NIL):actual;
         String propertyOrigin=mode==1?(cached==null?new PaletteResolver(model).origin(p):cached.origin):"";
         LinearLayout item=new LinearLayout(this); item.setGravity(android.view.Gravity.CENTER_VERTICAL); item.setPadding(dp(14),dp(12),dp(14),dp(12)); item.setMinimumHeight(dp(68)); ui.clickable(item,ui.surface,14,ui.outline); LinearLayout.LayoutParams itemLp=new LinearLayout.LayoutParams(-1,-2); itemLp.setMargins(0,dp(4),0,dp(4)); l.addView(item,position,itemLp);if(mode==1)item.setTag(p);
-        String shownValue=p.endsWith(".corner_radii")?cornerRadiiDisplay(old,p):display(old,color);
+        String shownValue=PaletteProperties.isCornerRadii(p)?cornerRadiiDisplay(old,p):display(old,color);
         LinearLayout labels=column();labels.setPadding(0,0,dp(8),0);item.addView(labels,new LinearLayout.LayoutParams(0,-2,1)); labels.addView(ui.label(propertyTitle(name),15,ui.ink,true)); labels.addView(ui.label(shownValue,13,ui.muted,false)); if(mode==1)labels.addView(ui.label(propertyOrigin,12,ui.muted,false));
         if(color&&old.type()==LuaValue.TNUMBER){View chip=new View(this);chip.setBackground(ui.shape((int)old.tolong(),10,ui.outline));item.addView(chip,new LinearLayout.LayoutParams(dp(34),dp(34)));} TextView arrow=ui.label("  ›",23,ui.muted,false);item.addView(arrow); item.setContentDescription(propertyTitle(name)+"，"+shownValue); item.setOnClickListener(v->{
             if(busy||destroyed)return;
-            if(p.endsWith(".corner_radii")){editCornerRadii(p,old);return;}
+            if(PaletteProperties.isCornerRadii(p)){editCornerRadii(p,old);return;}
             // 版本号是文本标识，说明允许换行；这些字段无需实时键盘预览。
             boolean metadata = p.equals("name") || p.equals("author") || p.equals("version") || p.equals("description");
             boolean image = mode == 1 && (p.equals("background") || p.endsWith(".background") || p.equals("shared_background_image"));
@@ -950,7 +957,7 @@ private Parsed parse(String input,boolean show,String base){Parsed r=new Parsed(
             new AlertDialog.Builder(this).setTitle(resolver.origin(p)).setItems(new String[]{"编辑当前属性（共享表同步修改）","编辑来源属性","解除共享并保留当前值","清除当前覆盖"},(d,n)->{
                 if(n==0)item.performClick();
                 if(n==1){if(origin==null||origin.equals(p))item.performClick();else {LinearLayout hidden=column();field(hidden,origin,origin,PaletteProperties.color(origin));hidden.getChildAt(0).performClick();}}
-                if(n==2){if(p.endsWith(".corner_radii")&&old.istable()){changePalette(p,cornerRadiiLiteral(old),true);return;}if(old.istable()||old.isnil()){Toast.makeText(this,"请先设置标量值",Toast.LENGTH_SHORT).show();return;}String lit=old.type()==LuaValue.TSTRING?quote(old.tojstring()):old.tojstring();changePalette(p,lit,true);}
+                if(n==2){if(PaletteProperties.isCornerRadii(p)&&old.istable()){changePalette(p,cornerRadiiLiteral(old),true);return;}if(old.istable()||old.isnil()){Toast.makeText(this,"请先设置标量值",Toast.LENGTH_SHORT).show();return;}String lit=old.type()==LuaValue.TSTRING?quote(old.tojstring()):old.tojstring();changePalette(p,lit,true);}
                 if(n==3&&!resolver.rawPath(p).isnil())changePalette(p,"nil",true);
             }).show();return true;
         });
@@ -1057,17 +1064,18 @@ private Parsed parse(String input,boolean show,String base){Parsed r=new Parsed(
                 try{
                     switch(stage++){
                         case 0:
+                            compositionSample(replacement,true);
+                            sharedContent=rootPreviewPanel(replacement);
                             if(sharedPreviewEnabled()){
-                                compositionSample(replacement,true);sharedContent=column();sharedPreviewBackground(sharedContent);replacement.addView(sharedContent);
                                 if(inGroup(previewPath,"candidate"))candidateBarSample(sharedContent);else toolbarSample(sharedContent);
-                            }else{rootPreviewBackground(replacement);compositionSample(replacement,true);toolbarSample(replacement);}
+                            }else{toolbarSample(sharedContent);}
                             break;
                         case 1:
-                            if(sharedContent==null)previewOverviewCandidates(replacement);
-                            keyboard=sampleKeyboardContainer(sharedContent==null?replacement:sharedContent);sampleKeyboardRow(keyboard,"QWERTYUIOP","key",false);break;
+                            if(!sharedPreviewEnabled())previewOverviewCandidates(sharedContent);
+                            keyboard=sampleKeyboardContainer(sharedContent);sampleKeyboardRow(keyboard,"QWERTYUIOP","key",false);break;
                         case 2:sampleKeyboardRow(keyboard,"ASDFGHJKL","key",false);break;
                         case 3:sampleKeyboardRow(keyboard,"ZXCVBNM","key",false);break;
-                        default:finishSampleKeyboard(sharedContent==null?replacement:sharedContent,keyboard,"key",false);target.removeAllViews();target.addView(replacement);paletteOverviewFrame=null;return;
+                        default:finishSampleKeyboard(sharedContent,keyboard,"key",false);target.removeAllViews();target.addView(replacement);paletteOverviewFrame=null;return;
                     }
                 }catch(Exception e){target.removeAllViews();text(target,"无法生成预览："+e.getMessage());paletteOverviewFrame=null;return;}
                 finally{previewPath=old;}
@@ -1716,7 +1724,7 @@ private Parsed parse(String input,boolean show,String base){Parsed r=new Parsed(
         LuaValue radius=inherited(style,"corner_radius");if(radius.isnil())radius=inherited(style,"round_corner");
         drawable.setCornerRadius(dp((float)Math.max(0,Math.min(100,radius.isnumber()?radius.todouble():fallback))));
     }
-    private TextView keyView(String label,String style){TextView t=new TextView(this);iconLabel(t,label,style,18);t.setGravity(com.osfans.trime.theme.Style.parse(inherited(style,"gravity").optjstring("center"),17));t.setTextColor(tint(style,"text_color",Color.BLACK));t.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP,Math.max(1,Math.min(80,metric(style,"text_size",18))));GradientDrawable bg=new GradientDrawable();bg.setColor(tint(style,"background",Color.WHITE));applyCornerRadii(bg,style,0);bg.setStroke(size(style,"stroke_width",0,30),tint(style,"stroke_color",0));t.setBackground(bg);LuaValue image=inherited(style,"background");if(image.type()==LuaValue.TSTRING){loadBackground(t,image.tojstring());}t.setElevation(size(style,"elevation",0,40));if(Build.VERSION.SDK_INT>=28){t.setOutlineAmbientShadowColor(tint(style,"shadow_color",0));t.setOutlineSpotShadowColor(tint(style,"shadow_color",0));}t.setScaleX(Math.max(0,Math.min(3,metric(style,"scale_x",1))));t.setScaleY(Math.max(0,Math.min(3,metric(style,"scale_y",1))));t.setTranslationX(dp(metric(style,"translation_x",0)+metric(style,"offset_x",0)));t.setTranslationY(dp(metric(style,"translation_y",0)+metric(style,"offset_y",0)));t.setTranslationZ(dp(metric(style,"translation_z",0)));t.setPadding(size(style,"padding.left",0,40),size(style,"padding.top",0,40),size(style,"padding.right",0,40),size(style,"padding.bottom",0,40));LuaValue font=inherited(style,"font");if(font.istable())font=font.get(1);if(font.type()==LuaValue.TSTRING){try{loadFont(t,font.tojstring());}catch(Exception ignored){}}LuaValue show=inherited(style,"show");if(!show.isnil()&&!show.toboolean())t.setVisibility(View.INVISIBLE);return t;}
+    private TextView keyView(String label,String style){TextView t=style.equals("composition")?new com.osfans.trime.ui.RoundedLayout.Text(this):new TextView(this);iconLabel(t,label,style,18);t.setGravity(com.osfans.trime.theme.Style.parse(inherited(style,"gravity").optjstring("center"),17));t.setTextColor(tint(style,"text_color",Color.BLACK));t.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP,Math.max(1,Math.min(80,metric(style,"text_size",18))));GradientDrawable bg=new GradientDrawable();bg.setColor(tint(style,"background",Color.WHITE));applyCornerRadii(bg,style,0);bg.setStroke(size(style,"stroke_width",0,30),tint(style,"stroke_color",0));t.setBackground(bg);LuaValue image=inherited(style,"background");if(image.type()==LuaValue.TSTRING){loadBackground(t,image.tojstring());}t.setElevation(size(style,"elevation",0,40));if(Build.VERSION.SDK_INT>=28){t.setOutlineAmbientShadowColor(tint(style,"shadow_color",0));t.setOutlineSpotShadowColor(tint(style,"shadow_color",0));}t.setScaleX(Math.max(0,Math.min(3,metric(style,"scale_x",1))));t.setScaleY(Math.max(0,Math.min(3,metric(style,"scale_y",1))));t.setTranslationX(dp(metric(style,"translation_x",0)+metric(style,"offset_x",0)));t.setTranslationY(dp(metric(style,"translation_y",0)+metric(style,"offset_y",0)));t.setTranslationZ(dp(metric(style,"translation_z",0)));t.setPadding(size(style,"padding.left",0,40),size(style,"padding.top",0,40),size(style,"padding.right",0,40),size(style,"padding.bottom",0,40));LuaValue font=inherited(style,"font");if(font.istable())font=font.get(1);if(font.type()==LuaValue.TSTRING){try{loadFont(t,font.tojstring());}catch(Exception ignored){}}LuaValue show=inherited(style,"show");if(!show.isnil()&&!show.toboolean())t.setVisibility(View.INVISIBLE);return t;}
     // KeyView.initView sets text size, font, padding and gravity once. applyStateAnimation
     // changes only background, colors and transforms; ImageSpan is not rebuilt on press.
     private void previewBackground(View v,String style,int fallback){
@@ -1947,6 +1955,7 @@ private Parsed parse(String input,boolean show,String base){Parsed r=new Parsed(
         LuaValue style=new PaletteResolver(palette).value("composition"); if(!style.istable())style=new org.luaj.LuaTable();
         if(!style.get("show").optboolean(true)){if(!compact)text(parent,"悬浮窗口已关闭");return;}
         TextView window=keyView("","composition");window.setGravity(android.view.Gravity.START|android.view.Gravity.TOP);
+        ((com.osfans.trime.ui.RoundedLayout.Text)window).roundedClip().configure(new Style(style));
         if(value(palette,"composition.background").type()!=LuaValue.TSTRING){GradientDrawable bg=new GradientDrawable();bg.setColor(tint("composition","background",Color.WHITE));applyCornerRadii(bg,"composition",8);bg.setStroke(size("composition","border",0,30),tint("composition","stroke_color",0));window.setBackground(bg);}
         window.setMinWidth(size("composition","min_width",40,600));window.setMaxWidth(Math.max(dp(1),size("composition","max_width",230,800)));window.setMinHeight(size("composition","min_height",0,600));window.setMaxHeight(Math.max(dp(1),size("composition","max_height",400,800)));
         float multiplier=metric("composition","line_spacing_multiplier",1);window.setLineSpacing(metric("composition","line_spacing",0),multiplier>0?multiplier:1);
@@ -2075,7 +2084,7 @@ private Parsed parse(String input,boolean show,String base){Parsed r=new Parsed(
     private int animationDuration(String style,String field,int fallback) {
         return com.osfans.trime.theme.Style.normalizeAnimationDuration(metric(style,field,fallback),fallback);
     }
-    private void previewFocused(LinearLayout l){if(inGroup(previewPath,"menu")){menuSample(l);return;}if(animationSample(l))return;if(inGroup(previewPath,"symbol.tool_bar")||inGroup(previewPath,"clipboard.tool_bar")){if(buttonFocus(l,previewPath))return;styleButtonPreview(l,previewPath.startsWith("symbol")?"symbol.tool_bar.keys":"clipboard.tool_bar.keys");return;}String popup=previewStyle(previewPath);if(popup!=null){popupSample(l,popup,popup.equals("space")?"空格":"G");return;}if(inGroup(previewPath,"toolbar")){if(previewPath.startsWith("toolbar.key.")||previewPath.startsWith("toolbar.hide.")){if(buttonFocus(l,previewPath))return;}toolbarSample(l);return;}if(inGroup(previewPath,"candidate")&&!inGroup(previewPath,"candidate.expanded")){if(previewPath.startsWith("candidate.key.")&&buttonFocus(l,previewPath))return;candidateBarSample(l);return;}if(previewPath.startsWith("key.glass_")||previewPath.equals("key.liquid_glass")){keyboardSample(l,"key",false);return;}if(buttonFocus(l,previewPath))return;if(inGroup(previewPath,"symbol")||inGroup(previewPath,"clipboard")){extraPanelSample(l,inGroup(previewPath,"symbol")?"symbol":"clipboard");return;}if(inGroup(previewPath,"candidate.expanded")){expandedCandidateSample(l);return;}if(inGroup(previewPath,"composition")){compositionSample(l);return;}if(inGroup(previewPath,"preedit")){LinearLayout pre=new LinearLayout(this);l.addView(pre);sample(pre,"ni hao","preedit");return;}if(hintFocus(l,previewPath))return;String focus=previewPath;int dot=focus.lastIndexOf('.');if(dot>=0)focus=focus.substring(0,dot);while(focus.contains(".")&&(focus.endsWith(".padding")||focus.endsWith(".margins")||!value(palette,focus).istable()))focus=focus.substring(0,focus.lastIndexOf('.'));if(focus.equals("keyboard")||focus.equals("height")||focus.equals("background")||focus.equals("shared_background")||focus.equals("shared_background_image")){previewSample(l);return;}text(l,"实时预览 · "+propertyTitle(focus));LinearLayout row=new LinearLayout(this);l.addView(row);sample(row,"示例 Aa",focus);sample(row,"按下",focus+".pressed");}
+    private void previewFocused(LinearLayout l){if(previewPath.startsWith("composition.background_blur")){text(l,"仅模糊悬浮预编辑与云候选窗口下方的应用区域，随窗口移动和大小变化；需使用透明或半透明背景。Android 12 以下或系统关闭模糊时使用回退底色，实际效果需在输入法中查看。");compositionSample(l);return;}if(previewPath.startsWith("background_blur")){text(l,"模糊范围为整个键盘根区域，实际效果需在输入法中查看。候选栏、键盘或共享背景如果不透明，会遮住透视效果；Android 12 以下或系统关闭模糊时使用回退底色。");previewKeyboardOverview(l);return;}if(inGroup(previewPath,"menu")){menuSample(l);return;}if(animationSample(l))return;if(inGroup(previewPath,"symbol.tool_bar")||inGroup(previewPath,"clipboard.tool_bar")){if(buttonFocus(l,previewPath))return;styleButtonPreview(l,previewPath.startsWith("symbol")?"symbol.tool_bar.keys":"clipboard.tool_bar.keys");return;}String popup=previewStyle(previewPath);if(popup!=null){popupSample(l,popup,popup.equals("space")?"空格":"G");return;}if(inGroup(previewPath,"toolbar")){if(previewPath.startsWith("toolbar.key.")||previewPath.startsWith("toolbar.hide.")){if(buttonFocus(l,previewPath))return;}toolbarSample(l);return;}if(inGroup(previewPath,"candidate")&&!inGroup(previewPath,"candidate.expanded")){if(previewPath.startsWith("candidate.key.")&&buttonFocus(l,previewPath))return;candidateBarSample(l);return;}if(previewPath.startsWith("key.glass_")||previewPath.equals("key.liquid_glass")){keyboardSample(l,"key",false);return;}if(buttonFocus(l,previewPath))return;if(inGroup(previewPath,"symbol")||inGroup(previewPath,"clipboard")){extraPanelSample(l,inGroup(previewPath,"symbol")?"symbol":"clipboard");return;}if(inGroup(previewPath,"candidate.expanded")){expandedCandidateSample(l);return;}if(inGroup(previewPath,"composition")){compositionSample(l);return;}if(inGroup(previewPath,"preedit")){LinearLayout pre=new LinearLayout(this);l.addView(pre);sample(pre,"ni hao","preedit");return;}if(hintFocus(l,previewPath))return;String focus=previewPath;int dot=focus.lastIndexOf('.');if(dot>=0)focus=focus.substring(0,dot);while(focus.contains(".")&&(focus.endsWith(".padding")||focus.endsWith(".margins")||!value(palette,focus).istable()))focus=focus.substring(0,focus.lastIndexOf('.'));if(focus.equals("corner_radius")||focus.equals("corner_radii")||focus.equals("keyboard")||focus.equals("height")||focus.equals("background")||focus.equals("shared_background")||focus.equals("shared_background_image")){previewSample(l);return;}text(l,"实时预览 · "+propertyTitle(focus));LinearLayout row=new LinearLayout(this);l.addView(row);sample(row,"示例 Aa",focus);sample(row,"按下",focus+".pressed");}
     private void previewSample(LinearLayout l){previewKeyboardOverview(l);previewGroupDetail(l);}
     // CandidateView and ToolbarView occupy the same slot at runtime. This sample
     // deliberately renders only CandidateView, never Composition or inline preedit.
@@ -2152,13 +2161,21 @@ private Parsed parse(String input,boolean show,String base){Parsed r=new Parsed(
         candidateBarSample(b);
     }
     private void previewKeyboardOverview(LinearLayout l){
+        compositionSample(l,true);
+        LinearLayout b=rootPreviewPanel(l);
         if(sharedPreviewEnabled()){
             // 实际两栏互斥；此处只绘制一套完整的共享底板，避免预览重复解码 GIF。
-            compositionSample(l,true);
-            LinearLayout b=column();sharedPreviewBackground(b);l.addView(b);
             if(inGroup(previewPath,"candidate"))candidateBarSample(b);else toolbarSample(b);
             keyboardSample(b,"key",false);
-        }else{LinearLayout b=column();rootPreviewBackground(b);l.addView(b);compositionSample(b,true);toolbarSample(b);previewOverviewCandidates(b);keyboardSample(b,"key",false);}
+        }else{toolbarSample(b);previewOverviewCandidates(b);keyboardSample(b,"key",false);}
+    }
+    private LinearLayout rootPreviewPanel(LinearLayout parent){
+        com.osfans.trime.ui.RoundedLayout.Linear b=new com.osfans.trime.ui.RoundedLayout.Linear(this);
+        b.setOrientation(LinearLayout.VERTICAL);b.setPadding(dp(12),dp(8),dp(12),dp(8));
+        b.setClipChildren(false);b.setClipToPadding(false);
+        b.roundedClip().configure(new Style(palette));parent.addView(b);
+        if(sharedPreviewEnabled())sharedPreviewBackground(b);else rootPreviewBackground(b);
+        return b;
     }
     /** 符号、剪贴板和短语共用面板示例；按键材质继续使用真实渲染器。 */
     private void extraPanelSample(LinearLayout parent,String style){
@@ -2294,7 +2311,7 @@ private Parsed parse(String input,boolean show,String base){Parsed r=new Parsed(
         copy.setmetatable(meta);
         return copy;
     }
-    private void previewGroupDetail(LinearLayout l){if(inGroup(previewPath,"menu")){menuSample(l);return;}if(inGroup(previewPath,"symbol")||inGroup(previewPath,"clipboard")){extraPanelSample(l,inGroup(previewPath,"symbol")?"symbol":"clipboard");return;}if(inGroup(previewPath,"candidate")){if(inGroup(previewPath,"candidate.expanded"))expandedCandidateSample(l);else candidateBarSample(l);return;}String focus=previewPath;while(focus.contains(".")&&!value(palette,focus).istable())focus=focus.substring(0,focus.lastIndexOf('.'));if(!focus.equals("基本信息")&&!inGroup(focus,"toolbar")&&!inGroup(focus,"composition")&&value(palette,focus).istable()){if(hintFocus(l,previewPath))return;text(l,"属性样例 · "+propertyTitle(focus));LinearLayout detail=new LinearLayout(this);l.addView(detail);if(PaletteCapabilities.isButton(focus)){applyKeyboardBackground(detail,"keyboard",0xffdddddd);markBackdrop(detail,"keyboard");}sample(detail,"示例 Aa",focus);sample(detail,"按下",focus+".pressed");} }
+    private void previewGroupDetail(LinearLayout l){if(previewPath.equals("corner_radius")||previewPath.equals("corner_radii"))return;if(inGroup(previewPath,"menu")){menuSample(l);return;}if(inGroup(previewPath,"symbol")||inGroup(previewPath,"clipboard")){extraPanelSample(l,inGroup(previewPath,"symbol")?"symbol":"clipboard");return;}if(inGroup(previewPath,"candidate")){if(inGroup(previewPath,"candidate.expanded"))expandedCandidateSample(l);else candidateBarSample(l);return;}String focus=previewPath;while(focus.contains(".")&&!value(palette,focus).istable())focus=focus.substring(0,focus.lastIndexOf('.'));if(!focus.equals("基本信息")&&!focus.equals("corner_radii")&&!inGroup(focus,"toolbar")&&!inGroup(focus,"composition")&&value(palette,focus).istable()){if(hintFocus(l,previewPath))return;text(l,"属性样例 · "+propertyTitle(focus));LinearLayout detail=new LinearLayout(this);l.addView(detail);if(PaletteCapabilities.isButton(focus)){applyKeyboardBackground(detail,"keyboard",0xffdddddd);markBackdrop(detail,"keyboard");}sample(detail,"示例 Aa",focus);sample(detail,"按下",focus+".pressed");} }
     private void sample(LinearLayout r,String label,String style){int h=style.equals("candidate")||style.equals("candidate.pressed")||style.equals("candidate.comment")?size("candidate","height",42,100):style.equals("key")||style.equals("key.pressed")||style.equals("space")||style.equals("functional")||style.equals("enter")?Math.max(dp(20),size("keyboard","height",240,600)/4):size(style,"height",42,180);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,Math.max(dp(12),h),1);lp.setMargins(size(style,"margins.left",1,24),size(style,"margins.top",2,24),size(style,"margins.right",1,24),size(style,"margins.bottom",2,24));String owner=style.endsWith(".pressed")?style.substring(0,style.length()-8):style;r.addView(PaletteCapabilities.isButton(owner)?(glassEnabled(owner)?decoratedKey(label,owner,0,style.endsWith(".pressed"),false):buttonFace(label,owner,style.endsWith(".pressed"))):keyView(label,style),lp);}
     private static final String NEW_KEY = "{click=\"a\"}";
     private static class LayoutEntry {

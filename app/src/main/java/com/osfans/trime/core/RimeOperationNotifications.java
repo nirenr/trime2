@@ -296,11 +296,21 @@ public final class RimeOperationNotifications implements RimeOperationController
         stage = next;
         stageStarted = SystemClock.elapsedRealtime();
         log.stage(next, kind, stageStarted);
-        if (fileLog != null) fileLog.append((kind == RimeOperationLog.Kind.FAILED ? "E" : "I") + " [阶段] " + next);
+        if (fileLog != null) {
+            String level = kind == RimeOperationLog.Kind.ERROR || kind == RimeOperationLog.Kind.FAILED ? "E"
+                    : kind == RimeOperationLog.Kind.WARNING ? "W" : "I";
+            fileLog.append(level + " [阶段] " + next);
+        }
         if (!refreshScheduled) {
             refreshScheduled = true;
             main.postDelayed(refresh, Math.max(0, 500 - (SystemClock.elapsedRealtime() - lastPublished)));
         }
+    }
+
+    private synchronized void event(String message, RimeOperationLog.Kind kind) {
+        if (message == null || message.isEmpty() || !active) return;
+        log.event(message, kind, SystemClock.elapsedRealtime());
+        changed();
     }
 
     /** Also accepts stage-only events from older native libraries. */
@@ -321,12 +331,22 @@ public final class RimeOperationNotifications implements RimeOperationController
         message = message.trim();
         int[] counts = taskCounts(message);
         if (counts != null) taskCounts = counts;
+        String advisory = RimeOperationLog.advisoryForEngineError(message);
+        if (advisory != null) {
+            event(advisory, RimeOperationLog.Kind.WARNING);
+            return;
+        }
+        if (RimeOperationLog.isExpectedWorkspaceConfigProbe(message)) return;
+        if (source != null && (source.equals("W") || source.startsWith("W "))) {
+            event("引擎警告：" + message, RimeOperationLog.Kind.WARNING);
+            return;
+        }
         String failure = failureForLog(message);
         if (failure == null && error && counts == null) failure = "引擎错误：" + message;
         if (failure != null) {
             if (failure.length() > 1600) failure = failure.substring(0, 1600) + "…";
             if (!failures.contains(failure) && failures.size() < 8) failures.add(failure);
-            stage(failure, RimeOperationLog.Kind.FAILED);
+            stage(failure, RimeOperationLog.Kind.ERROR);
             return;
         }
         String next = stageForLog(message);

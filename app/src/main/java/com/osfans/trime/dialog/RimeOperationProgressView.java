@@ -128,7 +128,10 @@ public final class RimeOperationProgressView extends LinearLayout {
                 case RUNNING: label = "> 进行"; color = 0xff7ed7f7; break;
                 case COMPLETED: label = "✓ 完成"; color = 0xff9ae6af; break;
                 case FAILED: label = "! 失败"; color = 0xffffa4a4; break;
+                case WARNING: label = "! 警告"; color = 0xffffd166; break;
+                case ERROR: label = "! 错误"; color = 0xffff8f8f; break;
                 case EXECUTED: label = "· 已执行"; color = MUTED; break;
+                case INFO: label = "· 信息"; color = MUTED; break;
                 default: label = "· 记录"; color = MUTED;
             }
             append(output, "[" + duration(entry.elapsed) + "] [" + label + "] " + entry.text + "\n", color);

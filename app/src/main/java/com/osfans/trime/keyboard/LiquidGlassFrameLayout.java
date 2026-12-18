@@ -30,6 +30,8 @@ import android.view.animation.OvershootInterpolator;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 import com.osfans.trime.theme.Style;
+import com.osfans.trime.ui.RoundedLayout;
+import com.osfans.trime.ui.ViewCoordinates;
 
 import java.lang.ref.WeakReference;
 import java.util.WeakHashMap;
@@ -512,6 +514,8 @@ public class LiquidGlassFrameLayout extends FrameLayout {
         private final Matrix panelToGlobal = new Matrix();
         private final Matrix panelToPreview = new Matrix();
         private final Path panelClip = new Path();
+        private final Path ancestorClip = new Path();
+        private final Matrix ancestorToPreview = new Matrix();
         private final float[] cornerRadii;
         private final float bend, tint, bevel, thickness, ior;
         private final float highlight, shadow, power, softness, edgeSmoothness;
@@ -604,6 +608,7 @@ public class LiquidGlassFrameLayout extends FrameLayout {
             int saved = canvas.save();
             try {
                 if (!canvas.clipPath(panelClip)) return;
+                if (!RoundedLayout.clipAncestors(canvas, panel, globalToPreview, ancestorClip, ancestorToPreview)) return;
                 if (Build.VERSION.SDK_INT >= 33) {
                     if (previewRenderer == null) previewRenderer = new GlassRenderer();
                     previewRenderer.draw(canvas, background, panelToPreview, lens, cornerRadii, bend, tint,
@@ -635,21 +640,9 @@ public class LiquidGlassFrameLayout extends FrameLayout {
         }
     }
 
-    /** API 29 以下用父布局矩阵计算相对坐标，避免调用新系统 API。 */
+    /** Include external preview anchors as well as regular View transforms. */
     private static void mapGlobal(View view, Matrix out) {
-        out.reset();
-        if (Build.VERSION.SDK_INT >= 29) {
-            view.transformMatrixToGlobal(out);
-            return;
-        }
-        View child = view;
-        while (child.getParent() instanceof View) {
-            View parent = (View) child.getParent();
-            out.postConcat(child.getMatrix());
-            out.postTranslate(child.getLeft() - parent.getScrollX(),
-                    child.getTop() - parent.getScrollY());
-            child = parent;
-        }
+        ViewCoordinates.toGlobal(view, out);
     }
 
     /**

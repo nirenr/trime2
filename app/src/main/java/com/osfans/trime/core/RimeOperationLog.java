@@ -7,7 +7,58 @@ import java.util.List;
 
 /** Bounded task history, independent of any window or input method session. */
 public final class RimeOperationLog {
-    public enum Kind { RUNNING, EXECUTED, COMPLETED, FAILED, INFO }
+    public enum Kind { RUNNING, EXECUTED, COMPLETED, FAILED, WARNING, ERROR, INFO }
+
+    /** Configuration diagnostics; the native task result still decides deployment success. */
+    static String advisoryForEngineError(String message) {
+        if (message == null) return null;
+        String text = message.trim();
+        if ("Missing ascii bindings.".equals(text)) {
+            return "配置提示：未找到 ASCII 模式切换键绑定；不影响部署，但相关快捷键可能不可用";
+        }
+        String patch = "unresolved dependency: Patch(";
+        String pending = "unresolved dependency: PendingChild(";
+        if (text.startsWith(patch) && text.endsWith(")")) {
+            String reference = text.substring(patch.length(), text.length() - 1);
+            if (reference.indexOf(':') > 0) {
+                return "补丁引用未解析：" + describeConfigReference(reference)
+                        + "。相关规则可能未生效，请检查引用节点是否存在、补丁与方案版本是否匹配";
+            }
+        }
+        if (text.startsWith(pending) && text.endsWith(")")) {
+            String reference = text.substring(pending.length(), text.length() - 1);
+            if (reference.contains(".custom:/patch/") || reference.endsWith(".custom:/patch")) {
+                return "补丁节点存在未解析的引用：" + describeConfigReference(reference)
+                        + "。请检查该节点引用的配置规则";
+            }
+        }
+        return null;
+    }
+
+    private static String describeConfigReference(String reference) {
+        String value = reference.replace(" <optional>", "");
+        int colon = value.indexOf(':');
+        String file = value.substring(0, colon);
+        return (file.endsWith(".yaml") ? file : file + ".yaml") + " → " + value.substring(colon + 1);
+    }
+
+    /**
+     * Initial config lookups in an isolated deployment job probe files that are
+     * intentionally absent (compiled outputs, optional resources and user state).
+     * Keep these probes in the saved engine log without cluttering the task dialog.
+     * Missing source configs must retain their warning severity.
+     */
+    static boolean isExpectedWorkspaceConfigProbe(String message) {
+        if (message == null) return false;
+        String text = message.trim();
+        String prefix = "nonexistent config file '";
+        String suffix = "'.";
+        if (!text.startsWith(prefix) || !text.endsWith(suffix)) return false;
+        String path = text.substring(prefix.length(), text.length() - suffix.length())
+                .replace('\\', '/');
+        return path.matches(".*/\\.trime-deploy/job-[0-9a-fA-F-]{36}/user/"
+                + "(?:build/[^/]+\\.yaml|installation\\.yaml|user\\.yaml|grammar\\.yaml)");
+    }
 
     public static final class Entry {
         public final long elapsed;
@@ -78,6 +129,12 @@ public final class RimeOperationLog {
     public synchronized void stage(String text, Kind kind, long now) {
         if (!active || text == null || text.isEmpty() || text.equals(stage)) return;
         endCurrent(); stage = text; stageStarted = now;
+        append(new Entry(elapsed(now), kind, text));
+    }
+
+    /** Append a diagnostic without replacing the current deployment stage. */
+    public synchronized void event(String text, Kind kind, long now) {
+        if (!active || text == null || text.isEmpty()) return;
         append(new Entry(elapsed(now), kind, text));
     }
 

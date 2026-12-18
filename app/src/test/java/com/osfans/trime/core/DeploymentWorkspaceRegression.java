@@ -22,6 +22,7 @@ public final class DeploymentWorkspaceRegression {
     }
     private static DeploymentWorkspace prepare(Path path) throws IOException {
         put(path.resolve("build/default.yaml"), "old");
+        put(path.resolve("build/test.schema.yaml"), "old compiled schema");
         put(path.resolve("build/en.prism.bin"), "binary-only");
         put(path.resolve("test.schema.yaml"), "old source");
         put(path.resolve("test.userdb/00001.ldb"), "old words");
@@ -32,8 +33,18 @@ public final class DeploymentWorkspaceRegression {
         DeploymentWorkspace ws = workspace(path);
         String stamp = ws.prepare();
         Path candidate = ws.user.toPath();
-        for (String excluded : Arrays.asList("test.userdb", "user.yaml", "installation.yaml", "sync", "build/default.yaml"))
+        for (String excluded : Arrays.asList("test.userdb", "user.yaml", "installation.yaml", "sync"))
             check(!Files.exists(candidate.resolve(excluded)), "private snapshot contains " + excluded);
+        for (String config : Arrays.asList("build/default.yaml", "build/test.schema.yaml", "test.schema.yaml")) {
+            check(Files.readString(candidate.resolve(config)).equals(Files.readString(path.resolve(config))),
+                    "lost existing config " + config);
+            check(Files.getLastModifiedTime(candidate.resolve(config)).toMillis()
+                            == Files.getLastModifiedTime(path.resolve(config)).toMillis(),
+                    "config timestamp changed " + config);
+        }
+        put(candidate.resolve("build/default.yaml"), "new compiled default");
+        check(Files.readString(path.resolve("build/default.yaml")).equals("old"),
+                "compiler modified live config");
         check(Files.readString(candidate.resolve("build/en.prism.bin")).equals("binary-only"), "lost binary-only dictionary");
         put(candidate.resolve("build/en.prism.bin"), "new binary");
         check(Files.readString(path.resolve("build/en.prism.bin")).equals("binary-only"), "compiler modified live binary");

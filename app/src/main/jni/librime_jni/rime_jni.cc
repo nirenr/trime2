@@ -60,7 +60,7 @@ void sendRimeProgressLog(rime::LogSeverity severity, const char *source_file,
     if (severity < rime::LogSeverity::Info) return;
     const auto *message_data = message.data();
     const auto message_len = message.size();
-    const bool progress = severity >= rime::LogSeverity::Error || isEngineProgressLog(message_data, message_len);
+    const bool progress = severity >= rime::LogSeverity::Warning || isEngineProgressLog(message_data, message_len);
     const auto state = operationResult.load();
     const bool capture = operationId.load() > 0 && (state == Preparing || state == Running);
     if (!progress && !capture) {
