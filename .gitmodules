@@ -10,7 +10,8 @@
 	url = https://github.com/google/snappy.git
 [submodule "librime"]
 	path = app/src/main/jni/librime
-	url = https://github.com/rime/librime.git
+	url = https://github.com/nirenr/librime.git
+	branch = trime2
 	ignore = dirty
 [submodule "librime-lua"]
 	path = app/src/main/jni/librime-lua
@@ -38,5 +39,3 @@
 [submodule "essay"]
 	path = app/data/rime/essay
 	url = https://github.com/rime/rime-essay
-[submodule "app/src/main/jni/librime"]
-	url = https://github.com/nirenr/librime.git
