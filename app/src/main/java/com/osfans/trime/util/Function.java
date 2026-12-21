@@ -6,12 +6,9 @@
 package com.osfans.trime.util;
 
 import static android.content.Intent.FLAG_ACTIVITY_NEW_TASK;
-import static android.content.res.Configuration.UI_MODE_NIGHT_MASK;
-import static android.content.res.Configuration.UI_MODE_NIGHT_YES;
 
 import android.annotation.TargetApi;
 import android.app.AlertDialog;
-import android.app.ProgressDialog;
 import android.app.SearchManager;
 import android.content.ComponentName;
 import android.content.Context;
@@ -20,7 +17,6 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
-import android.hardware.display.DisplayManager;
 import android.icu.util.Calendar;
 import android.icu.util.ULocale;
 import android.net.Uri;
@@ -30,13 +26,11 @@ import android.text.TextUtils;
 import android.util.Log;
 import android.util.SparseArray;
 import android.view.ActionMode;
-import android.view.Display;
 import android.view.KeyEvent;
 import android.view.Menu;
 import android.view.MenuItem;
 import android.view.Window;
 import android.view.WindowManager;
-import android.widget.EditText;
 import android.widget.Toast;
 
 import com.androlua.LuaApplication;
@@ -64,16 +58,12 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
-import io.noties.markwon.Markwon;
-
 /**
  * 實現打開指定程序、打開 輸入法全局設置對話框等功能
  */
 public class Function {
     private static String TAG = Function.class.getSimpleName();
     private static SparseArray<String> sApplicationLaunchKeyCategories;
-    // 2. 创建 Markwon 实例（传入 Context）
-    private static final Markwon markwon = Markwon.create(LuaApplication.getInstance());
 
     static {
         sApplicationLaunchKeyCategories = new SparseArray<String>();
@@ -296,211 +286,14 @@ public class Function {
             return ret.toString();
         }
         switch (command) {
-            case "gpt": {
-                if (TextUtils.isEmpty(option)) {
-                    Toast.makeText(context, "输入内容不能为空，请输入一些文字后重试", Toast.LENGTH_SHORT).show();
-                    return null;
-                }
-                Toast.makeText(context, "正在生成，请稍后...", Toast.LENGTH_SHORT).show();
-                // 获取当前服务所在的屏幕或默认屏幕
-                DisplayManager displayManager = (DisplayManager) context.getSystemService(Context.DISPLAY_SERVICE);
-                Display defaultDisplay = displayManager.getDisplay(Display.DEFAULT_DISPLAY);
-
-// 为特定屏幕创建 Context
-                Context displayContext = context.createDisplayContext(defaultDisplay);
-                EditText tv = new EditText(displayContext);
-                if ((LuaApplication.getInstance().getResources().getConfiguration().uiMode & UI_MODE_NIGHT_MASK) == UI_MODE_NIGHT_YES) {
-                    tv.setTextColor(0xffffffff);
-                } else {
-                    tv.setTextColor(0xff000000);
-                }
-                AlertDialog dlg = context.showWidthDialog(new AlertDialog.Builder(displayContext, Config.getDialogTheme())
-                        .setTitle(option)
-                        .setView(tv)
-                        .setPositiveButton(android.R.string.ok, new DialogInterface.OnClickListener() {
-                            @Override
-                            public void onClick(DialogInterface dialog, int which) {
-                                if (!option.startsWith("根据以下内容续写"))
-                                    context.getCurrentInputConnection().deleteSurroundingText(option.length(), 0);
-                                context.commitTextAndClearComposition(tv.getText());
-                            }
-                        })
-                        .setNegativeButton(android.R.string.cancel, null)
-                        .setNeutralButton("重新生成", new DialogInterface.OnClickListener() {
-                            @Override
-                            public void onClick(DialogInterface dialog, int which) {
-                                dialog.dismiss();
-                                handle(context, command, option);
-                            }
-                        }).create());
-                dlg.getButton(DialogInterface.BUTTON1).setEnabled(false);
-                AiClient aiClient = ThemeManager.getAiClient();
-                if (aiClient != null) {
-                    aiClient.chat(option, new AiClient.AiCallback() {
-                        @Override
-                        public void onSuccess(String result) {
-                                dlg.getButton(DialogInterface.BUTTON1).setEnabled(true);
-                                markwon.setMarkdown(tv, result);
-                        }
-
-                        @Override
-                        public void onFailure(Exception e) {
-                            dlg.getButton(DialogInterface.BUTTON1).setEnabled(true);
-                            tv.setText(e.getMessage());
-                        }
-                    });
-                    break;
-                }
-                VivoGpt.gpt(option, new HttpUtil.HttpCallback() {
-                    @Override
-                    public void onDone(HttpUtil.HttpResult result) {
-                        context.getHandler().post(new Runnable() {
-                            @Override
-                            public void run() {
-                                if (result == null) {
-                                    dlg.getButton(DialogInterface.BUTTON1).setEnabled(true);
-                                    markwon.setMarkdown(tv, tv.getText().toString());
-                                    return;
-                                }
-                                tv.append(result.text);
-                            }
-                        });
-                    }
-                });
-                break;
-            }
-            case "gpt1": {
-                if (TextUtils.isEmpty(option)) {
-                    Toast.makeText(context, "输入内容不能为空，请输入一些文字后重试", Toast.LENGTH_SHORT).show();
-                    return null;
-                }
-                final ProgressDialog mProgressDialog = new ProgressDialog(context);
-                mProgressDialog.setMessage("正在生成，请稍后...");
-                mProgressDialog.setCancelable(false);
-                mProgressDialog.setButton("后台运行", new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface dialog, int which) {
-                        dialog.dismiss();
-                    }
-                });
-                /*Window window = mProgressDialog.getWindow();
-                WindowManager.LayoutParams lp = window.getAttributes();
-                lp.type = TrimeService.getDialogType();
-                window.setAttributes(lp);
-                window.addFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
-                mProgressDialog.show();*/
-                TrimeService.getInstance().showWidthDialog(mProgressDialog);
-                Toast.makeText(context, "正在生成，请稍后...", Toast.LENGTH_SHORT).show();
-
-                VivoGpt.gpt1(option, new HttpUtil.HttpCallback() {
-                    @Override
-                    public void onDone(HttpUtil.HttpResult result) {
-                        context.getHandler().post(new Runnable() {
-                            @Override
-                            public void run() {
-                                mProgressDialog.dismiss();
-                                DisplayManager displayManager = (DisplayManager) context.getSystemService(Context.DISPLAY_SERVICE);
-                                Display defaultDisplay = displayManager.getDisplay(Display.DEFAULT_DISPLAY);
-                                // 为特定屏幕创建 Context
-                                Context displayContext = context.createDisplayContext(defaultDisplay);
-                                EditText tv = new EditText(displayContext);
-                                if ((LuaApplication.getInstance().getResources().getConfiguration().uiMode & UI_MODE_NIGHT_MASK) == UI_MODE_NIGHT_YES) {
-                                    tv.setTextColor(0xffffffff);
-                                } else {
-                                    tv.setTextColor(0xff000000);
-                                }
-                                markwon.setMarkdown(tv, result.text);
-                                //tv.setText(result.text);
-                                tv.setShowSoftInputOnFocus(false);
-                                context.showWidthDialog(new AlertDialog.Builder(displayContext, Config.getDialogTheme())
-                                        .setTitle(option)
-                                        .setView(tv)
-                                        .setPositiveButton(android.R.string.ok, new DialogInterface.OnClickListener() {
-                                            @Override
-                                            public void onClick(DialogInterface dialog, int which) {
-                                                if (!option.startsWith("根据以下内容续写"))
-                                                    context.getCurrentInputConnection().deleteSurroundingText(option.length(), 0);
-                                                context.commitTextAndClearComposition(tv.getText());
-                                            }
-                                        })
-                                        .setNegativeButton(android.R.string.cancel, null)
-                                        .setNeutralButton("重新生成", new DialogInterface.OnClickListener() {
-                                            @Override
-                                            public void onClick(DialogInterface dialog, int which) {
-                                                dialog.dismiss();
-                                                handle(context, command, option);
-                                            }
-                                        }).create());
-                            }
-                        });
-                    }
-                });
-                break;
-            }
+            case "gpt":
+            case "gpt1":
             case "gpt2": {
                 if (TextUtils.isEmpty(option)) {
                     Toast.makeText(context, "输入内容不能为空，请输入一些文字后重试", Toast.LENGTH_SHORT).show();
                     return null;
                 }
-                final ProgressDialog mProgressDialog = new ProgressDialog(context);
-                mProgressDialog.setMessage("正在生成，请稍后...");
-                mProgressDialog.setCancelable(false);
-                mProgressDialog.setButton("后台运行", new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface dialog, int which) {
-                        dialog.dismiss();
-                    }
-                });
-                /*Window window = mProgressDialog.getWindow();
-                WindowManager.LayoutParams lp = window.getAttributes();
-                lp.type = Trime.getDialogType();
-                window.setAttributes(lp);
-                window.addFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
-                mProgressDialog.show();*/
-                TrimeService.getInstance().showWidthDialog(mProgressDialog);
-                Toast.makeText(context, "正在生成，请稍后...", Toast.LENGTH_SHORT).show();
-                VivoGpt.gpt1(option, new HttpUtil.HttpCallback() {
-                    @Override
-                    public void onDone(HttpUtil.HttpResult result) {
-                        if (mProgressDialog.isShowing()) {
-                            mProgressDialog.dismiss();
-                            context.commitTextAndClearComposition(result.text);
-                            return;
-                        }
-                        DisplayManager displayManager = (DisplayManager) context.getSystemService(Context.DISPLAY_SERVICE);
-                        Display defaultDisplay = displayManager.getDisplay(Display.DEFAULT_DISPLAY);
-
-// 为特定屏幕创建 Context
-                        Context displayContext = context.createDisplayContext(defaultDisplay);
-                        EditText tv = new EditText(displayContext);
-                        if ((LuaApplication.getInstance().getResources().getConfiguration().uiMode & UI_MODE_NIGHT_MASK) == UI_MODE_NIGHT_YES) {
-                            tv.setTextColor(0xffffffff);
-                        } else {
-                            tv.setTextColor(0xff000000);
-                        }
-                        //tv.setText(result.text);
-                        markwon.setMarkdown(tv, result.text);
-                        tv.setShowSoftInputOnFocus(false);
-
-                        context.showWidthDialog(new AlertDialog.Builder(displayContext, Config.getDialogTheme())
-                                .setTitle(option)
-                                .setView(tv)
-                                .setPositiveButton(android.R.string.ok, new DialogInterface.OnClickListener() {
-                                    @Override
-                                    public void onClick(DialogInterface dialog, int which) {
-                                        context.commitTextAndClearComposition(result.text);
-                                    }
-                                })
-                                .setNegativeButton(android.R.string.cancel, null)
-                                .setNeutralButton("重新生成", new DialogInterface.OnClickListener() {
-                                    @Override
-                                    public void onClick(DialogInterface dialog, int which) {
-                                        dialog.dismiss();
-                                        handle(context, command, option);
-                                    }
-                                }).create());
-                    }
-                });
+                AiResultDialog.start(context, command, option);
                 break;
             }
             case "gpt3": {

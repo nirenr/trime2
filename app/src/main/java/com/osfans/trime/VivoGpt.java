@@ -22,6 +22,7 @@ import java.net.URLEncoder;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
@@ -49,6 +50,85 @@ public class VivoGpt {
     private static String TAG = "VivoGpt";
     private static final String appId = BuildConfig.API_ID;
     private static final String appKey = BuildConfig.API_KEY;
+
+    /** Result-dialog requests preserve explicit history for both streamed and complete responses. */
+    public static void chatHistory(List<String> turns, boolean streaming, AiClient.ChatCallback callback) {
+        try {
+            Request request = chatHistoryRequest(turns, streaming);
+            new OkHttpClient.Builder().connectTimeout(5, TimeUnit.MINUTES).readTimeout(5, TimeUnit.MINUTES)
+                    .build().newCall(request).enqueue(new Callback() {
+                @Override public void onFailure(@NotNull Call call, @NotNull IOException e) { callback.onFailure(e); }
+                @Override public void onResponse(@NotNull Call call, @NotNull Response response) {
+                    try (Response res = response) {
+                        if (!res.isSuccessful()) throw new IOException("AI 请求失败：HTTP " + res.code());
+                        if (res.body() == null) throw new IOException("AI 返回内容为空");
+                        String result;
+                        if (streaming) {
+                            StringBuilder content = new StringBuilder();
+                            try (BufferedReader reader = new BufferedReader(new InputStreamReader(res.body().byteStream(), UTF8))) {
+                                readChatStream(reader, callback, content);
+                            }
+                            result = content.toString();
+                        } else result = chatResponse(res.body().string());
+                        if (result.trim().isEmpty()) throw new IOException("AI 返回内容为空");
+                        callback.onSuccess(result);
+                    } catch (Exception e) { callback.onFailure(e); }
+                }
+            });
+        } catch (Exception e) { callback.onFailure(e); }
+    }
+
+    private static Request chatHistoryRequest(List<String> turns, boolean streaming) throws Exception {
+        if (turns.isEmpty() || (turns.size() & 1) == 0) throw new IllegalArgumentException("对话必须以用户消息结束");
+        String path = streaming ? "/vivogpt/completions/stream" : "/vivogpt/completions";
+        String query = "requestId=" + UUID.randomUUID();
+        JSONArray messages = new JSONArray();
+        messages.put(new JSONObject().put("role", "system").put("content", "你的名字是蓝心小v，专为输入法服务，输出结果时减少无用的自我介绍和不相关内容"));
+        for (int i = 0; i < turns.size(); i++)
+            messages.put(new JSONObject().put("role", (i & 1) == 0 ? "user" : "assistant").put("content", turns.get(i)));
+        JSONObject data = new JSONObject().put("messages", messages).put("prompt", turns.get(turns.size() - 1))
+                .put("model", "BlueLM-Vision-Aid").put("sessionId", UUID.randomUUID().toString())
+                .put("extra", new JSONObject().put("enable_thinking", false));
+        HashMap<String, String> headers = generateAuthHeaders(appId, appKey, "POST", path, query);
+        headers.put("Content-Type", "application/json");
+        return new Request.Builder().url("https://api-ai.vivo.com.cn" + path + "?" + query).headers(Headers.of(headers))
+                .post(RequestBody.create(okhttp3.MediaType.parse("application/json"), data.toString())).build();
+    }
+
+    private static String chatResponse(String body) throws Exception {
+        JSONObject root = new JSONObject(body);
+        if (root.optInt("code", 0) != 0) throw new IOException("AI 请求失败：" + root.optString("msg", root.optString("message", "未知错误")));
+        String content = root.getJSONObject("data").getString("content");
+        if (content.trim().startsWith("[")) {
+            try {
+                JSONArray parts = new JSONArray(content); StringBuilder text = new StringBuilder();
+                for (int i = 0; i < parts.length(); i++) text.append(parts.getJSONObject(i).optString("text", ""));
+                if (text.length() > 0) return text.toString();
+            } catch (JSONException ignored) { /* A normal reply may start with a bracket. */ }
+        }
+        return content;
+    }
+
+    private static void readChatStream(BufferedReader reader, AiClient.ChatCallback callback, StringBuilder content) throws Exception {
+        String line;
+        while ((line = reader.readLine()) != null) {
+            if (line.startsWith("event:")) {
+                String event = line.substring(6).trim();
+                if (event.equals("error")) throw new IOException("AI 流式请求失败");
+                if (event.equals("finish") || event.equals("done") || event.equals("end")) break;
+                continue;
+            }
+            if (!line.startsWith("data:")) continue;
+            String data = line.substring(5).trim();
+            if (data.equals("[DONE]")) break;
+            if (data.isEmpty()) continue;
+            JSONObject chunk = new JSONObject(data);
+            if (chunk.optInt("code", 0) != 0 || chunk.has("error")) throw new IOException("AI 流式请求失败：" + chunk.optString("msg", "服务返回错误"));
+            if (!chunk.has("message")) continue;
+            String text = chunk.getString("message");
+            content.append(text); callback.onChunk(text);
+        }
+    }
 
     /** Quiet, cancellable request for the IME; do not use the chat path's long timeout or debug output. */
     public static Call cloudInputCall(OkHttpClient client, String system, String prompt) throws Exception {

@@ -17,6 +17,7 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.util.Map;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 public class AiClient {
@@ -80,6 +81,33 @@ public class AiClient {
         void onSuccess(String result);
 
         void onFailure(Exception e);
+    }
+
+    public interface ChatCallback extends AiCallback {
+        default void onChunk(String chunk) {}
+    }
+
+    /** Send a window-owned conversation without mutating this shared client's session state. */
+    public void chatHistory(List<String> turns, AiCallback callback) {
+        try {
+            executeAsyncRequest(mModel, historyMessages(turns), mExtraParams, callback);
+        } catch (Exception e) { postFailure(callback, e); }
+    }
+
+    private JsonArray historyMessages(List<String> turns) {
+        if (turns.isEmpty() || (turns.size() & 1) == 0) throw new IllegalArgumentException("对话必须以用户消息结束");
+        JsonArray messages = new JsonArray();
+        if (mSystemPrompt != null && !mSystemPrompt.trim().isEmpty()) {
+            JsonObject system = new JsonObject();
+            system.addProperty("role", "system"); system.addProperty("content", mSystemPrompt); messages.add(system);
+        }
+        for (int i = 0; i < turns.size(); i++) {
+            JsonObject message = new JsonObject();
+            message.addProperty("role", (i & 1) == 0 ? "user" : "assistant");
+            message.addProperty("content", (i == 0 && mPrompt != null ? mPrompt : "") + turns.get(i));
+            messages.add(message);
+        }
+        return messages;
     }
 
     /**

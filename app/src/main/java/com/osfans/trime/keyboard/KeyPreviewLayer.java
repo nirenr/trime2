@@ -75,6 +75,17 @@ public final class KeyPreviewLayer extends FrameLayout {
 
     public void hide(View key) {
         Anchor anchor = anchors.get(key);
+        hide(anchor);
+    }
+
+    /** Hide a specific preview without affecting another layer item for the same key. */
+    public void hide(View key, View preview) {
+        Anchor anchor = anchors.get(key);
+        if (anchor == null || anchor.preview != preview) return;
+        hide(anchor);
+    }
+
+    private void hide(Anchor anchor) {
         if (anchor == null) return;
         active.remove(anchor);
         anchor.preview.animate().cancel(); anchor.preview.setVisibility(INVISIBLE);

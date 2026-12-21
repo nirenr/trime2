@@ -50,6 +50,7 @@ public final class KeyboardTouchInstrumentation extends Instrumentation {
         boolean pressedAtClick;
         Runnable action;
         TestKey() { super(activity, new KeyStyle(new LuaTable())); }
+        TestKey(Key key) { super(activity, key); }
         @Override public boolean performClick() {
             clicks++; pressedAtClick = isPressed(); if (action != null) action.run(); return true;
         }
@@ -89,6 +90,8 @@ public final class KeyboardTouchInstrumentation extends Instrumentation {
         LuaTable style = new LuaTable(), key = new LuaTable();
         key.set("background", 0xffeeeeee); key.set("text_color", 0xff111111);
         key.set("long_click_time", 10000); key.set("press_animation_duration", 0); key.set("release_animation_duration", 0);
+        LuaTable preview = new LuaTable(); preview.set("width", 64); preview.set("height", 64);
+        preview.set("background", 0xffffffff); preview.set("text_color", 0xff111111); key.set("preview", preview);
         style.set("key", key); set(null, ThemeManager.class, "mStyle", new Style(style));
         activity = startActivitySync(new Intent().setClassName(getTargetContext(), "com.osfans.trime.logs.LogActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         ui(() -> {
@@ -199,13 +202,43 @@ public final class KeyboardTouchInstrumentation extends Instrumentation {
         check(get(owner, KeyView.class, "popupKeyboard") == null && nextPopup.getParent() == null, "replacement popup cleans up normally");
         host.removeView(previewHost); service.action = null;
     }); }
+    void longPressPopupSurvivesKeyRelease() throws Exception { ui(() -> {
+        PreviewHost previewHost = new PreviewHost(); host.addView(previewHost, new FrameLayout.LayoutParams(400, 300));
+        size(previewHost, 400, 300); size(previewHost.keyboard, 300, 100);
+        LuaTable spec = new LuaTable(), popupKeys = new LuaTable();
+        spec.set("click", "a"); popupKeys.set(1, org.luaj.LuaValue.valueOf("web"));
+        popupKeys.set(2, org.luaj.LuaValue.valueOf("note")); spec.set("popup", popupKeys);
+        TestKey owner = new TestKey(new Key(spec));
+        previewHost.keyboard.addView(owner, new FrameLayout.LayoutParams(100, 100));
+        size(owner, 100, 100);
+        event(owner, MotionEvent.ACTION_DOWN, 50, 50);
+        check(owner.isPressed(), "long-press owner starts pressed and prepares its text preview");
+        ((Runnable)get(owner, KeyView.class, "mLongClickRunnable")).run();
+        FloatKeyboard popup = (FloatKeyboard)get(owner, KeyView.class, "popupKeyboard");
+        check(popup != null, "real long-press runnable creates a popup keyboard");
+        check(!owner.isPressed(), "popup creation releases the original key");
+        Map<?, ?> anchors = (Map<?, ?>)get(previewHost.previews, KeyPreviewLayer.class, "anchors");
+        List<?> active = (List<?>)get(previewHost.previews, KeyPreviewLayer.class, "active");
+        Object anchor = anchors.get(owner);
+        check(anchor != null && get(anchor, anchor.getClass(), "preview") == popup,
+                "key release does not hide the replacement popup from the shared preview layer");
+        check(active.contains(anchor) && popup.getVisibility() == View.VISIBLE,
+                "popup remains active and visible after long-press key release");
+        check(((View)get(owner, KeyView.class, "keyPreview")).getVisibility() != View.VISIBLE,
+                "ordinary key preview remains hidden while its popup is visible");
+        event(owner, MotionEvent.ACTION_CANCEL, 50, 50);
+        check(get(owner, KeyView.class, "popupKeyboard") == null && anchors.isEmpty(),
+                "cancelling the popup gesture removes the layer item and owner reference");
+        host.removeView(previewHost);
+    }); }
     @Override public void onCreate(Bundle arguments) { super.onCreate(arguments); expectCrash = "true".equals(arguments.getString("expectCrash")); start(); }
     @Override public void onStart() {
         Bundle result = new Bundle();
         try {
             initialize(); detachOnClick();
             if (!expectCrash) {
-                gestures(); popup(true, true, false); popup(false, true, false);
+                gestures(); longPressPopupSurvivesKeyRelease();
+                popup(true, true, false); popup(false, true, false);
                 popup(true, false, false); popup(false, false, false); popup(true, false, true);
                 replacePopup(true); replacePopup(false);
             }
