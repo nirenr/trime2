@@ -217,6 +217,8 @@ key = {
 
 颜色使用 Android ARGB 格式 `0xAARRGGBB`，其中 `AA` 表示透明度（`00` 完全透明，`FF` 完全不透明）。例如 `0xffffffff` 为白色，`0xff000000` 为黑色，`0x80000000` 为半透明黑色。
 
+启用 `liquid_glass = true` 后，按键的纯色 `background` 同时为折射画面染色，高光和阴影仍在颜色层上方绘制。例如 `key.background = 0x4862AEF5` 为淡蓝玻璃，`key.pressed.background = 0x80458FE8` 在按下时加深。透明度越大染色越强，完全透明时不染色，完全不透明时会遮住背景纹理；图片文件名不作为染色值。`glass_tint` 仍控制原有白色基调，按键预览使用自身 `preview.background`。可选择内置“彩虹试色 · 液体玻璃”对比不同按键颜色。
+
 常见样式属性包括 `background`、`text_color`、`text_size`、`font`、`corner_radius`、`stroke_color`、`stroke_width`、`elevation`、`shadow_color`、`padding` 和 `margins`。不同组件实际读取的属性并不完全相同，不应将普通按键的全部属性套用到候选文字或工具栏按钮。
 
 在配色根节点设置 `corner_radius = 16`，可按圆角裁剪整个输入区域的背景、候选栏、键盘和菜单；单手模式的中间面板同时使用该圆角。`corner_radii = {16, 16, 16, 16, 0, 0, 0, 0}` 可分别设置左上、右上、右下、左下四角的 X/Y 半径（dp），优先于统一圆角。未设置时保持直角。样式编辑器的“基本信息”提供“整体圆角”和“整体高级圆角”编辑入口；按键预览与长按弹出面板在独立层显示，可以越出圆角边界。

@@ -124,11 +124,24 @@ public final class MathTextInstrumentation extends Instrumentation {
         layout(view, 1000);
         check(view.getCommitText().equals(modified), "resizing never regenerates a formula over the user's mathematical edits");
         formulaRowsDoNotWrap(editor);
+        view.setSourceMode(true);
+        check(view.getCommitText().equals(modified), "source mode retains the user's mathematical preview edits");
+        view.setSourceMode(false); layout(view, 1000);
+        check(view.getCommitText().equals(modified), "source round trip preserves edited multi-line formula text");
+        formulaRowsDoNotWrap(editor);
         view.setResponse("$$A=\\begin{bmatrix}123456789&987654321&123456789\\\\11&22&33\\end{bmatrix}$$\n\n" + prose);
         layout(view, 400);
         formulaRowsDoNotWrap(editor);
         check(editor.getText().getSpans(0, editor.length(), MathMarkdown.FormulaSpan.class)[0].scale < 1f,
                 "indivisible wide matrix is fitted as a complete block");
+        String matrixSource = view.getRequestText();
+        view.setSourceMode(true); layout(view, 400);
+        check(view.getCommitText().equals(matrixSource)
+                        && editor.getText().getSpans(0, editor.length(), MathMarkdown.FormulaSpan.class).length == 0,
+                "source mode has literal matrix syntax and no preview sizing spans");
+        layout(view, 1000);
+        check(view.getCommitText().equals(matrixSource), "source resize preserves matrix syntax");
+        view.setSourceMode(false); layout(view, 400); formulaRowsDoNotWrap(editor);
         view.setTextColor(Color.BLACK);
         view.setResponse("**公式折行修复预览**\n\n1. **等比数列**\n\n    " + chained
                 + "\n\n2. **计算结果**\n\n    $$S_{365}=2^{365}-1$$\n\n" + prose + prose);

@@ -9,7 +9,8 @@ import android.hardware.display.DisplayManager;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Display;
-import android.widget.EditText;
+import android.view.Window;
+import android.view.WindowManager;
 import android.widget.LinearLayout;
 import android.widget.PopupMenu;
 import android.widget.TextView;
@@ -42,6 +43,7 @@ public final class AiResultDialog {
     private TextView status;
     private PopupMenu more;
     private boolean busy, closed;
+    private int previewImeFlags, previewSoftInputMode;
 
     public static void start(TrimeService service, String command, String prompt) {
         DisplayManager manager = (DisplayManager) service.getSystemService(Context.DISPLAY_SERVICE);
@@ -95,6 +97,9 @@ public final class AiResultDialog {
                 .setNeutralButton("更多", null).create();
         dialog.setOnDismissListener(d -> { closed = true; if (more != null) more.dismiss(); });
         host.show(dialog);
+        Window window = dialog.getWindow();
+        previewImeFlags = window.getAttributes().flags & WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM;
+        previewSoftInputMode = window.getAttributes().softInputMode;
         dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(v -> {
             if (busy || !conversation.hasResult()) return;
             host.commit(response.getCommitText()); dialog.dismiss();
@@ -106,29 +111,28 @@ public final class AiResultDialog {
     private void showMore() {
         if (busy) return;
         more = new PopupMenu(context, dialog.getButton(DialogInterface.BUTTON_NEUTRAL));
-        more.getMenu().add(0, 0, 0, "编辑源码").setEnabled(conversation.hasResult());
+        more.getMenu().add(0, 0, 0, response.isSourceMode() ? "查看预览" : "编辑源码").setEnabled(conversation.hasResult());
         AiConversation.Action[] actions = AiConversation.Action.values();
         for (int i = 0; i < actions.length; i++) more.getMenu().add(0, i + 1, i + 1, actions[i].label);
         more.setOnMenuItemClickListener(item -> {
             if (busy || closed) return true;
-            if (item.getItemId() == 0) editSource();
+            if (item.getItemId() == 0) toggleSource();
             else request(actions[item.getItemId() - 1]);
             return true;
         });
         more.show();
     }
 
-    private void editSource() {
-        EditText editor = AiResultEditText.create(context);
-        editor.setGravity(android.view.Gravity.TOP | android.view.Gravity.START);
-        editor.setMaxLines(16); editor.setText(response.getRequestText());
-        editor.setShowSoftInputOnFocus(true);
-        AlertDialog source = new AlertDialog.Builder(context, Config.getDialogTheme()).setTitle("编辑源码").setView(editor)
-                .setPositiveButton("应用", (d, which) -> response.setResponse(editor.getText().toString()))
-                .setNegativeButton(android.R.string.cancel, null).create();
-        host.show(source);
-        source.getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
-        source.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+    private void toggleSource() {
+        response.setSourceMode(!response.isSourceMode());
+        Window window = dialog.getWindow();
+        if (response.isSourceMode()) {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
+            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        } else {
+            window.setFlags(previewImeFlags, WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
+            window.setSoftInputMode(previewSoftInputMode);
+        }
     }
 
     private void request(AiConversation.Action action) {

@@ -78,6 +78,14 @@ public final class TableTextInstrumentation extends Instrumentation {
         editor.setMaxLines(80); editor.setTextSize(16);
         view.setResponse(source); layout(view, 1080); grid(editor);
         check(view.getCommitText().equals(editor.getText().toString()) && view.getRequestText().equals(source), "commit uses the visible grid while AI history and source editor retain original Markdown");
+        String originalGrid = view.getCommitText();
+        view.setSourceMode(true); layout(view, 360);
+        check(view.getCommitText().equals(source)
+                        && editor.getText().getSpans(0, editor.length(), MathMarkdown.TableSpan.class).length == 0,
+                "source mode restores Markdown tables without preview-only grid spans");
+        view.setSourceMode(false); layout(view, 1080); grid(editor);
+        check(view.getCommitText().equals(originalGrid) && view.getRequestText().equals(source),
+                "table source round trip preserves both the formatted grid and original Markdown");
         String wide = view.getCommitText(); layout(view, 600); grid(editor);
         check(view.getCommitText().equals(wide), "narrow windows keep the table's rows and column widths unchanged");
         layout(view, 360); grid(editor);

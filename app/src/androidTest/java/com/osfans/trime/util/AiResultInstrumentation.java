@@ -52,6 +52,7 @@ public final class AiResultInstrumentation extends Instrumentation {
         final ArrayList<String> commits = new ArrayList<>();
         @Override public AlertDialog show(AlertDialog dialog) {
             dialog.getWindow().setType(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY);
+            dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
             dialog.show(); dialogs.add(dialog); return dialog;
         }
         @Override public void commit(String text) { commits.add(text); }
@@ -160,12 +161,22 @@ public final class AiResultInstrumentation extends Instrumentation {
         });
         fake.last().onSuccess("简洁结果"); waitForIdleSync();
         ui(() -> {
+            EditText original = editor(dialog.getWindow().getDecorView());
             choose(result, 0);
-            AlertDialog source = host.dialogs.get(host.dialogs.size() - 1);
-            check(source.isShowing() && dialog.isShowing(), "source editor opens without discarding the result dialog");
-            EditText input = editor(source.getWindow().getDecorView());
+            check(host.dialogs.size() == 1 && dialog.isShowing(), "source mode reuses the result dialog without opening a second window");
+            EditText input = editor(dialog.getWindow().getDecorView());
+            check(input == original && response.isSourceMode(), "source mode reuses the original preview EditText");
+            check((dialog.getWindow().getAttributes().flags & WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM) == 0
+                    && input.getShowSoftInputOnFocus(), "source mode permits IME editing in the shared window");
             check(input.getText().toString().equals("简洁结果"), "source editor starts with the current result");
-            input.setText("**用户源码修改** $x^3$"); source.getButton(DialogInterface.BUTTON_POSITIVE).performClick();
+            PopupMenu options = menu(result);
+            check(options.getMenu().getItem(0).getTitle().toString().equals("查看预览"), "More switches its first action to preview in source mode");
+            options.dismiss();
+            input.setText("**用户源码修改** $x^3$");
+            check(response.getCommitText().equals("**用户源码修改** $x^3$"), "source mode uses the exact edited source for commit");
+            choose(result, 0);
+            check((dialog.getWindow().getAttributes().flags & WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM) != 0,
+                    "preview restores the original result window IME flags");
         });
         ui(() -> {
             check(response.getCommitText().equals("用户源码修改 x³") && fake.requests.size() == 2,
@@ -214,10 +225,74 @@ public final class AiResultInstrumentation extends Instrumentation {
             } catch (Exception e) { throw new AssertionError(e); }
         });
     }
+
+    private void sourceModes() throws Exception {
+        Context context = new ContextThemeWrapper(getTargetContext(), android.R.style.Theme_Material_Light);
+        Fake fake = new Fake(); AiResultDialog result = create(context, "gpt", fake);
+        TestHost host = hosts.get(hosts.size() - 1);
+        ui(result::start);
+        fake.last().onSuccess("**结果** $x^2$"); waitForIdleSync();
+        AlertDialog dialog = (AlertDialog) field(result, "dialog");
+        AiResponseView response = (AiResponseView) field(result, "response");
+        ui(() -> {
+            EditText input = editor(dialog.getWindow().getDecorView());
+            String preview = response.getCommitText();
+            choose(result, 0);
+            check(input.getText().toString().equals("**结果** $x^2$"), "unmodified preview opens the original Markdown and TeX");
+            choose(result, 0);
+            check(response.getCommitText().equals(preview), "unmodified source round trip preserves formatted preview");
+            input.getText().append("，预览修改 *保留原样*");
+            String edited = response.getCommitText();
+            choose(result, 0);
+            check(response.getCommitText().equals(edited), "preview edits are carried into source mode");
+            choose(result, 0);
+            check(response.getCommitText().equals(edited), "unchanged source round trip does not reinterpret edited preview punctuation");
+            choose(result, 0);
+            input.setText("**源码修改** $z^3$\n\n| A | B |\n| --- | --- |\n| 一 | 二 |");
+            choose(result, 2);
+            check(response.isSourceMode() && !input.isEnabled(), "AI follow-up keeps source mode and locks the shared editor");
+            check(fake.history().get(2).contains("**源码修改** $z^3$"), "follow-up includes current raw source edits");
+        });
+        fake.last().onFailure(new java.io.IOException("源码重试测试")); waitForIdleSync();
+        ui(() -> {
+            check(response.isSourceMode() && response.getCommitText().contains("$z^3$"), "failed follow-up retains source mode and literal formulas");
+            choose(result, 1);
+        });
+        fake.last().onSuccess("**新源码** $y^4$"); waitForIdleSync();
+        ui(() -> {
+            check(response.isSourceMode() && response.getCommitText().equals("**新源码** $y^4$"), "new AI result remains literal when source mode is active");
+            EditText input = editor(dialog.getWindow().getDecorView());
+            input.getText().append("\n\\frac{1}{2}");
+            String raw = input.getText().toString();
+            dialog.getButton(DialogInterface.BUTTON_POSITIVE).performClick();
+            check(host.commits.equals(Arrays.asList(raw)), "confirm from source mode commits raw Markdown and TeX exactly once");
+            check(host.dialogs.size() == 1 && !dialog.isShowing(), "all mode switches keep a single result window");
+        });
+
+        Fake formattedFake = new Fake(); AiResultDialog formatted = create(context, "gpt", formattedFake);
+        TestHost formattedHost = hosts.get(hosts.size() - 1);
+        ui(formatted::start); formattedFake.last().onSuccess("旧结果"); waitForIdleSync();
+        ui(() -> {
+            AlertDialog shown = (AlertDialog) field(formatted, "dialog");
+            AiResponseView view = (AiResponseView) field(formatted, "response");
+            choose(formatted, 0);
+            editor(shown.getWindow().getDecorView()).setText("**预览上屏** $x^2$\n\n| A | B |\n| --- | --- |\n| 一 | 二 |");
+            choose(formatted, 0);
+            String preview = view.getCommitText();
+            check(preview.contains("预览上屏 x²") && preview.contains("┌") && !preview.contains("**"), "switching edited source to preview formats Markdown, formulas and tables");
+            choose(formatted, 0);
+            check(view.getCommitText().contains("$x^2$") && view.getCommitText().contains("| A | B |"), "preview formatting never replaces unchanged raw source");
+            choose(formatted, 0);
+            editor(shown.getWindow().getDecorView()).getText().append("，预览编辑");
+            String editedPreview = view.getCommitText();
+            shown.getButton(DialogInterface.BUTTON_POSITIVE).performClick();
+            check(formattedHost.commits.equals(Arrays.asList(editedPreview)), "confirm in preview commits the exact current formatted and edited text");
+        });
+    }
     @Override public void onCreate(Bundle args) { super.onCreate(args); start(); }
     @Override public void onStart() {
         Bundle result = new Bundle();
-        try { protocols(); dialogs(); result.putString("stream", "PASS " + checks + " AI history protocol, More menu, source editor, retries and command behavior checks\n"); }
+        try { protocols(); dialogs(); sourceModes(); result.putString("stream", "PASS " + checks + " AI history protocol, More menu, source editor, retries and command behavior checks\n"); }
         catch (Throwable e) { result.putString("stream", "FAILED after " + checks + ": " + android.util.Log.getStackTraceString(e)); }
         finally { ui(() -> { for (TestHost host : hosts) host.close(); }); }
         finish(result.getString("stream").startsWith("PASS") ? Activity.RESULT_OK : Activity.RESULT_CANCELED, result);

@@ -49,7 +49,11 @@ final class GlassFields {
         for(String name:PERFORMANCE.keySet())copy(resolver,path,table,name);
         for(String name:ANIMATION.keySet())copy(resolver,path,table,name);
         for(String name:FLAGS.keySet())if(!name.equals("glass_item"))copy(resolver,path,table,name);
-        copy(resolver,path,table,"corner_radius");return new Style(table);
+        copy(resolver,path,table,"corner_radius");
+        copy(resolver,path,table,"background");
+        LuaTable pressed=new LuaTable();copy(resolver,path+".pressed",pressed,"background");
+        if(!pressed.get("background").isnil())table.set("pressed",pressed);
+        return new Style(table);
     }
     private static void copy(PaletteResolver r,String path,LuaTable t,String name){LuaValue v=r.value(path+"."+name);if(!v.isnil())t.set(name,v);}
 }

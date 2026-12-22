@@ -2,8 +2,9 @@
 package com.osfans.trime.util;
 
 import android.content.Context;
-import android.text.Spanned;
 import android.text.Editable;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
 import android.text.TextWatcher;
 import android.view.Gravity;
 import android.widget.EditText;
@@ -12,7 +13,7 @@ import android.widget.LinearLayout;
 import com.androlua.LuaApplication;
 import io.noties.markwon.Markwon;
 
-/** Editable AI output. Source editing is provided by the result dialog's More menu. */
+/** One editor switches between the AI source and its editable formatted preview. */
 public final class AiResponseView extends LinearLayout {
     private static final class Renderer {
         static final Markwon MARKDOWN = Markwon.create(LuaApplication.getInstance());
@@ -23,6 +24,8 @@ public final class AiResponseView extends LinearLayout {
     private boolean updating;
     private boolean previewEdited;
     private boolean horizontal;
+    private boolean sourceMode, showSoftInputOnFocus = true;
+    private CharSequence savedPreview;
 
     public AiResponseView(Context context) {
         super(context); setOrientation(VERTICAL);
@@ -31,14 +34,18 @@ public final class AiResponseView extends LinearLayout {
         addView(editor, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
         editor.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence text, int start, int count, int after) {
-                if (!updating) {
+                if (!updating && !sourceMode) {
                     previewEdited = true;
                     if (text instanceof Spanned) MathMarkdown.markEdited((Spanned) text, start, count);
                 }
             }
             @Override public void onTextChanged(CharSequence text, int start, int before, int count) {}
             @Override public void afterTextChanged(Editable text) {
-                if (!updating && rendered) editor.post(() -> fitFormulas(editor.getWidth()));
+                if (updating) return;
+                if (sourceMode) {
+                    source.setLength(0); source.append(text);
+                    savedPreview = null; rendered = false; previewEdited = false;
+                } else if (rendered) editor.post(() -> fitFormulas(editor.getWidth()));
             }
         });
     }
@@ -46,7 +53,13 @@ public final class AiResponseView extends LinearLayout {
     public void setResponse(String response) {
         source.setLength(0); if (response != null) source.append(response);
         previewEdited = false;
-        rendered = false; finishResponse();
+        savedPreview = null; rendered = false;
+        if (sourceMode) {
+            updating = true;
+            try { editor.setText(source.toString()); }
+            finally { updating = false; }
+            updateScrolling();
+        } else finishResponse();
     }
     public void appendResponse(String chunk) {
         if (chunk == null) return;
@@ -57,7 +70,7 @@ public final class AiResponseView extends LinearLayout {
         finally { updating = false; }
     }
     public void finishResponse() {
-        if (rendered) return;
+        if (sourceMode || rendered) return;
         Spanned text = MathMarkdown.render(Renderer.MARKDOWN, source.toString());
         updating = true;
         try { Renderer.MARKDOWN.setParsedMarkdown(editor, text); }
@@ -67,18 +80,47 @@ public final class AiResponseView extends LinearLayout {
         fitFormulas(editor.getWidth());
     }
 
+    public boolean isSourceMode() { return sourceMode; }
+
+    public void setSourceMode(boolean value) {
+        if (sourceMode == value) return;
+        if (value) {
+            String currentSource = getRequestText();
+            // Merely inspecting source must not reparse or discard preview edits.
+            savedPreview = rendered ? new SpannableStringBuilder(editor.getText()) : null;
+            source.setLength(0); source.append(currentSource);
+            sourceMode = true; previewEdited = false;
+            updating = true;
+            try { editor.setText(currentSource); }
+            finally { updating = false; }
+        } else {
+            sourceMode = false;
+            if (savedPreview != null) {
+                updating = true;
+                try { editor.setText(savedPreview); }
+                finally { updating = false; }
+                rendered = true; savedPreview = null;
+            } else {
+                rendered = false; finishResponse();
+            }
+        }
+        editor.setShowSoftInputOnFocus(sourceMode || showSoftInputOnFocus);
+        updateScrolling(); fitFormulas(editor.getWidth());
+        editor.scrollTo(0, 0);
+    }
+
     private void updateScrolling() {
-        boolean hasTables = editor.getText().getSpans(0, editor.length(), MathMarkdown.TableSpan.class).length > 0;
-        if (horizontal == hasTables) return;
-        horizontal = hasTables;
-        editor.setHorizontallyScrolling(hasTables);
-        editor.setHorizontalScrollBarEnabled(hasTables);
+        boolean noWrap = sourceMode || editor.getText().getSpans(0, editor.length(), MathMarkdown.TableSpan.class).length > 0;
+        if (horizontal == noWrap) return;
+        horizontal = noWrap;
+        editor.setHorizontallyScrolling(noWrap);
+        editor.setHorizontalScrollBarEnabled(noWrap);
         editor.scrollTo(0, 0);
     }
 
     private void fitFormulas(int width) {
         width -= editor.getCompoundPaddingLeft() + editor.getCompoundPaddingRight();
-        if (!rendered || width <= 0 || updating) return;
+        if (sourceMode || !rendered || width <= 0 || updating) return;
         updating = true;
         try { updateScrolling(); MathMarkdown.fit(editor.getText(), editor.getPaint(), width); }
         finally { updating = false; }
@@ -91,9 +133,12 @@ public final class AiResponseView extends LinearLayout {
         super.onMeasure(widthMeasureSpec, heightMeasureSpec);
     }
     public String getCommitText() { return editor.getText().toString(); }
-    public String getRequestText() { return previewEdited ? getCommitText() : source.toString(); }
+    public String getRequestText() { return sourceMode || previewEdited ? getCommitText() : source.toString(); }
     public void setBusy(boolean busy) { editor.setEnabled(!busy); }
     public void setTextColor(int color) { editor.setTextColor(color); }
-    public void setShowSoftInputOnFocus(boolean value) { editor.setShowSoftInputOnFocus(value); }
+    public void setShowSoftInputOnFocus(boolean value) {
+        showSoftInputOnFocus = value;
+        editor.setShowSoftInputOnFocus(sourceMode || value);
+    }
     public static String plainText(String source) { return MathMarkdown.render(Renderer.MARKDOWN, source).toString(); }
 }
