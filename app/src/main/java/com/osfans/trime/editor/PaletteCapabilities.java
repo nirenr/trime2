@@ -46,6 +46,12 @@ final class PaletteCapabilities {
     static boolean keyboardEffects(String style){return KEYBOARD.contains(style)||style.equals("popup.key");}
     static String buttonOwner(String path){for(String p:KEYBOARD)if(path.equals(p)||under(path,p))return p;for(String p:BUTTONS)if(path.equals(p)||under(path,p))return p;return null;}
     boolean supports(String path){
+        if(path.equals("keyboard_effects"))return true;
+        if(path.startsWith("keyboard_effects.")){
+            String field=path.substring("keyboard_effects.".length());
+            if(set("fullscreen touch_disturbance touch_radius touch_strength frame_rate density speed wind opacity").contains(field))return true;
+            return field.matches("(snow|rain|starlight|meteor|firefly|sakura)\\.(enabled|color|size|speed)");
+        }
         if(path.startsWith("menu.")){
             String field=path.substring(5);
             if(set("background column_count spacing padding item_height icon_size icon_width icon_height show_labels expand_schema_switches secondary_text_color divider_color").contains(field))return true;

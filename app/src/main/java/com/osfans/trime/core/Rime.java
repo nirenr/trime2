@@ -760,7 +760,9 @@ public class Rime implements RimeApi, RimeLifecycleOwner {
             return new MenuSnapshot(id,getRimeSchemaList(),schema.getSwitches(),names,
                     name -> Config.CLOUD_INPUT_OPTION.equals(name) ? Config.isCloudInput()
                             : Config.AI_CLOUD_INPUT_OPTION.equals(name) ? Config.isAiCloudInput()
-                            : Config.CLOUD_HISTORY_OPTION.equals(name) ? Config.isCloudHistory() : getRimeOption(name));
+                            : Config.CLOUD_HISTORY_OPTION.equals(name) ? Config.isCloudHistory()
+                            : Config.isKeyboardEffectToggle(name) ? Config.isKeyboardEffectEnabled(name)
+                            : getRimeOption(name));
         });
     }
 
@@ -911,6 +913,60 @@ public class Rime implements RimeApi, RimeLifecycleOwner {
     private static synchronized native boolean updateCloudHistoryEntries(String schema, String[] entries);
     private static synchronized native boolean isCloudHistoryCandidate(int index);
     private static synchronized native String getCloudHistoryCandidateInput(int index);
+
+    private void requireUserDictionaryGroup(String groupPath) {
+        if (runningGroup == null || !runningGroup.getAbsolutePath().equals(groupPath)
+                || !Config.getUserDataDir().equals(groupPath))
+            throw new IllegalStateException("方案组已切换，请刷新用户词库");
+    }
+    public SchemaItem[] userDictionaries(String groupPath) {
+        SchemaItem[] result = withRimeContext(() -> {
+            requireUserDictionaryGroup(groupPath);
+            String[] rows = getUserDictionaryOptions();
+            if (rows == null || rows.length % 2 != 0) throw new IllegalStateException("无法读取用户词库列表");
+            SchemaItem[] options = new SchemaItem[rows.length / 2];
+            for (int i = 0; i < rows.length; i += 2) options[i / 2] = new SchemaItem(rows[i], rows[i + 1]);
+            return options;
+        });
+        if (result == null) throw new IllegalStateException("输入引擎尚未就绪或正在同步，请稍后刷新");
+        return result;
+    }
+    public List<com.osfans.trime.data.userdict.UserDictionaryDocument.Entry> userDictionaryEntries(String groupPath, String dictionary) {
+        List<com.osfans.trime.data.userdict.UserDictionaryDocument.Entry> result = withRimeContext(() -> {
+            requireUserDictionaryGroup(groupPath);
+            return com.osfans.trime.data.userdict.UserDictionaryDocument.fromNative(getUserDictionaryEntries(dictionary));
+        });
+        if (result == null) throw new IllegalStateException("无法读取用户词库，请确认引擎就绪且未在同步");
+        return result;
+    }
+    public boolean editUserDictionary(String groupPath, String dictionary,
+            com.osfans.trime.data.userdict.UserDictionaryDocument.Entry before,
+            com.osfans.trime.data.userdict.UserDictionaryDocument.Entry after) {
+        java.util.ArrayList<String> changes = new java.util.ArrayList<>();
+        if (before != null && (after == null || !before.code.equals(after.code) || !before.text.equals(after.text)))
+            java.util.Collections.addAll(changes, before.code, before.text, "-1");
+        if (after != null) java.util.Collections.addAll(changes, after.code, after.text, String.valueOf(after.count));
+        return mutateUserDictionary(groupPath, dictionary, changes.toArray(new String[0]));
+    }
+    public boolean importUserDictionary(String groupPath, String dictionary,
+            List<com.osfans.trime.data.userdict.UserDictionaryDocument.Entry> entries) {
+        if (entries.size() > com.osfans.trime.data.userdict.UserDictionaryDocument.MAX_ENTRIES) return false;
+        java.util.ArrayList<String> changes = new java.util.ArrayList<>();
+        for (com.osfans.trime.data.userdict.UserDictionaryDocument.Entry entry : entries)
+            java.util.Collections.addAll(changes, entry.code, entry.text, String.valueOf(entry.count));
+        return mutateUserDictionary(groupPath, dictionary, changes.toArray(new String[0]));
+    }
+    private boolean mutateUserDictionary(String groupPath, String dictionary, String[] changes) {
+        return Boolean.TRUE.equals(withRimeContext(() -> {
+            requireUserDictionaryGroup(groupPath);
+            boolean saved = updateUserDictionaryEntries(dictionary, changes);
+            if (saved) emitResponse();
+            return saved;
+        }));
+    }
+    private static synchronized native String[] getUserDictionaryOptions();
+    private static synchronized native String[] getUserDictionaryEntries(String dictionary);
+    private static synchronized native boolean updateUserDictionaryEntries(String dictionary, String[] entries);
 
     @Override
     public boolean commitComposition() {

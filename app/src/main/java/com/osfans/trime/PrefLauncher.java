@@ -84,6 +84,7 @@ public class PrefLauncher extends Activity {
     private static final int MENU_FORCE_RIME_STATE = 9;
     private static final int MENU_RESET_KEYBOARD_SIZE = 10;
     private static final int MENU_CLOUD_INPUT = 11;
+    private static final int MENU_USER_DICTIONARY = 12;
 
     private static IBinder mToken;
     private static final String RELEASES = ReleaseChecker.RELEASES;
@@ -825,6 +826,7 @@ public class PrefLauncher extends Activity {
         // 工具与维护。
         items.add(0, MENU_TOOLS, 0, "工具管理");
         items.add(0, MENU_CLOUD_INPUT, 0, "云输入设置");
+        items.add(0, MENU_USER_DICTIONARY, 1, "用户词库管理");
         items.add(0, MENU_SYNC_USER_DATA, 1, "同步用户词库");
         items.add(0, MENU_LOGS, 2, "查看日志");
         // 键盘与外观。
@@ -857,6 +859,10 @@ public class PrefLauncher extends Activity {
 
                 case MENU_SYNC_USER_DATA:
                     UserDataSyncDialog.show(this);
+                    return true;
+
+                case MENU_USER_DICTIONARY:
+                    com.osfans.trime.data.userdict.UserDictionaryActivity.open(this);
                     return true;
 
                 case MENU_LOGS:

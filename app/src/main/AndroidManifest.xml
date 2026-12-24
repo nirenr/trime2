@@ -73,6 +73,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
         <activity android:name="com.osfans.trime.ToolActivity" />
         <activity android:name="com.osfans.trime.logs.LogActivity" android:exported="false" />
         <activity android:name="com.osfans.trime.cloud.CloudInputActivity" android:exported="false" />
+        <activity android:name="com.osfans.trime.data.userdict.UserDictionaryActivity" android:exported="false" />
         <activity android:name="com.osfans.trime.dialog.RimeOperationActivity"
             android:exported="false" android:excludeFromRecents="true"
             android:launchMode="singleTask" android:taskAffinity="${applicationId}.rime_progress"

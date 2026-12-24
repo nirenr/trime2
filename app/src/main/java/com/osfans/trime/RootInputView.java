@@ -43,6 +43,7 @@ import com.osfans.trime.keyboard.ClipboardKeyboardView;
 import com.osfans.trime.keyboard.FloatKeyboard;
 import com.osfans.trime.keyboard.KeyView;
 import com.osfans.trime.keyboard.KeyPreviewLayer;
+import com.osfans.trime.keyboard.KeyboardEffectsView;
 import com.osfans.trime.keyboard.MenuKeyboardView;
 import com.osfans.trime.keyboard.SymbolsKeyboardView;
 import com.osfans.trime.theme.Style;
@@ -59,6 +60,7 @@ public class RootInputView extends FrameLayout implements KeyPreviewLayer.Host {
     // 2. 成员变量 - UI 根布局与框架
     private RoundedLayout.Linear mRoot;
     private KeyPreviewLayer mPreviewLayer;
+    private KeyboardEffectsView mKeyboardEffects;
     private LinearLayout mInputViewRoot;
     private FrameLayout mLeftLayout;
     private FrameLayout mRightLayout;
@@ -119,6 +121,7 @@ public class RootInputView extends FrameLayout implements KeyPreviewLayer.Host {
 
     /** 服务销毁不等同于 View 暂时离开窗口；这里只在服务真正销毁时调用。 */
     public void dispose() {
+        if (mKeyboardEffects != null) { mKeyboardEffects.dispose(); mKeyboardEffects = null; }
         if (mBackgroundBlur != null) { mBackgroundBlur.dispose(); mBackgroundBlur = null; }
         if (mPreedit != null) mPreedit.disposeBackgroundBlur();
         if (mCloud != null) mCloud.disposeBackgroundBlur();
@@ -161,6 +164,7 @@ public class RootInputView extends FrameLayout implements KeyPreviewLayer.Host {
     @SuppressLint({"ClickableViewAccessibility", "AppCompatCustomView"})
     private void initView(@NonNull Context context) {
         if (!isActive()) return;
+        if (mKeyboardEffects != null) { mKeyboardEffects.dispose(); mKeyboardEffects = null; }
         if (mBackgroundBlur != null) { mBackgroundBlur.dispose(); mBackgroundBlur = null; }
         if (mPreedit != null) mPreedit.disposeBackgroundBlur();
         if (mCloud != null) mCloud.disposeBackgroundBlur();
@@ -464,6 +468,13 @@ public class RootInputView extends FrameLayout implements KeyPreviewLayer.Host {
         mCloud.setText(" ");
         mPreviewLayer = new KeyPreviewLayer(context);
         addView(mRoot, new FrameLayout.LayoutParams(floatMode ? ViewGroup.LayoutParams.WRAP_CONTENT : ViewGroup.LayoutParams.MATCH_PARENT, ThemeManager.getHeight(), Gravity.BOTTOM));
+        // This layer fills the IME window. Its regular mode clips to the
+        // keyboard; fullscreen mode uses the whole input-method viewport.
+        mKeyboardEffects = new KeyboardEffectsView(context);
+        mKeyboardEffects.setViewport(mCenterLayout);
+        mKeyboardEffects.setAvailable(!candidatesOnly);
+        addView(mKeyboardEffects, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         Window serviceWindow = mService.getWindow() == null ? null : mService.getWindow().getWindow();
         mBackgroundBlur = new ImeBackgroundBlur(serviceWindow, mRoot, color);
         mPreedit.configureBackgroundBlur(serviceWindow, preeditColor);
@@ -780,6 +791,7 @@ public class RootInputView extends FrameLayout implements KeyPreviewLayer.Host {
             mRoot.setVisibility(VISIBLE);
         }
         mCandidatesOnly = candidatesOnly;
+        if (mKeyboardEffects != null) mKeyboardEffects.setAvailable(!candidatesOnly);
         showToolbarView(!Rime.isComposing() && !Rime.hasMenu());
         mRepositionAfterLayout = true;
         requestLayout();
@@ -792,6 +804,23 @@ public class RootInputView extends FrameLayout implements KeyPreviewLayer.Host {
 
     public boolean isCandidatesOnly() {
         return mCandidatesOnly;
+    }
+
+    public void refreshKeyboardEffects() {
+        if (mKeyboardEffects == null) return;
+        mKeyboardEffects.refreshStyle();
+        mKeyboardEffects.setAvailable(!mCandidatesOnly);
+        mKeyboardEffects.bringToFront();
+        if (mPreviewLayer != null) mPreviewLayer.bringToFront();
+        if (mPreedit != null) mPreedit.bringToFront();
+        if (mCloud != null) mCloud.bringToFront();
+        if (mOnlineCandidates != null) mOnlineCandidates.bringToFront();
+    }
+
+    /** Observe input without consuming it; ripple effects cannot change hit testing. */
+    @Override public boolean dispatchTouchEvent(MotionEvent event) {
+        if (mKeyboardEffects != null) mKeyboardEffects.observeTouch(event);
+        return super.dispatchTouchEvent(event);
     }
 
     @Override
@@ -979,6 +1008,12 @@ public class RootInputView extends FrameLayout implements KeyPreviewLayer.Host {
     }
 
     public void refreshMenu(){if(isMenuVisible())mMenuView.requestRefresh();}
+
+    public void showKeyboardEffectsMenu(){
+        if(!isActive())return;
+        if(!isMenuVisible())showMenu(false);
+        if(isMenuVisible())mMenuView.showEffects();
+    }
 
     public void showCustomView(View keyboardView) {
         if (mPreviewLayer != null) mPreviewLayer.clear();

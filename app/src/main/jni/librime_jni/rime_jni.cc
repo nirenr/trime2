@@ -21,6 +21,7 @@
 #include "proto.h"
 #include "session.h"
 #include "cloud_history.h"
+#include "user_dictionary.h"
 
 #define MAX_BUFFER_LENGTH 2048
 
@@ -151,6 +152,7 @@ class Rime {
     installRimeProgressLogSink();
     rime->initialize(&trime_traits);
     trime::RegisterCloudHistory();
+    trime::RegisterUserDictionarySync();
     rime->set_notification_handler(notificationHandler, GlobalRef->jvm);
     if (compiledOnly) {
       // Keep levers and the real installation/sync identity, but never schedule
@@ -316,7 +318,7 @@ class Rime {
     operationId = id;
     operationResult = Preparing;
     session_.reset();
-    bool started = rime->sync_user_data();
+    bool started = trime::StartUserDictionarySync();
     if (!started) synchronizing_ = false;
     int preparing = Preparing;
     operationResult.compare_exchange_strong(preparing, started ? Running : NotStarted);
@@ -751,6 +753,83 @@ Java_com_osfans_trime_core_Rime_updateCloudHistoryEntries(JNIEnv* env, jclass,
     if (ok) {
       Rime::Instance().refreshCloudHistory();
     }
+    return ok;
+  } catch (const std::exception& e) { throwJavaException(env, e.what()); return false; }
+}
+
+extern "C" JNIEXPORT jobjectArray JNICALL
+Java_com_osfans_trime_core_Rime_getUserDictionaryOptions(JNIEnv* env, jclass) {
+  try {
+    std::vector<std::string> rows;
+    for (const auto& [name, label] : trime::UserDictionaryOptions())
+      rows.insert(rows.end(), {name, label});
+    return cloudStrings(env, rows);
+  } catch (const std::exception& e) { throwJavaException(env, e.what()); return nullptr; }
+}
+
+extern "C" JNIEXPORT jobjectArray JNICALL
+Java_com_osfans_trime_core_Rime_getUserDictionaryEntries(JNIEnv* env, jclass, jstring name) {
+  try {
+    auto dict = trime::OpenManagedUserDictionary(cloudString(env, name));
+    if (!dict) throw std::runtime_error("无法打开用户词库，请刷新词库列表");
+    rime::UserDictEntryIterator entries;
+    dict->LookupWords(&entries, "", true);
+    std::vector<std::string> rows;
+    for (; !entries.exhausted(); entries.Next()) {
+      auto entry = entries.Peek();
+      if (!entry) continue;
+      auto code = entry->custom_code;
+      if (!code.empty() && code.back() == ' ') code.pop_back();
+      if (trime::ValidManagedUserEntry(code, entry->text))
+        rows.insert(rows.end(), {code, entry->text, std::to_string(entry->commit_count)});
+    }
+    return cloudStrings(env, rows);
+  } catch (const std::exception& e) { throwJavaException(env, e.what()); return nullptr; }
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_osfans_trime_core_Rime_updateUserDictionaryEntries(JNIEnv* env, jclass,
+                                                           jstring name, jobjectArray rows) {
+  try {
+    if (!rows) return false;
+    const int size = env->GetArrayLength(rows);
+    if (size % 3 || size > 300003) return false;
+    struct Change { std::string code, text; int count; };
+    std::vector<Change> changes;
+    for (int i = 0; i < size; i += 3) {
+      JRef<jstring> code(env, env->GetObjectArrayElement(rows, i));
+      JRef<jstring> text(env, env->GetObjectArrayElement(rows, i + 1));
+      JRef<jstring> count(env, env->GetObjectArrayElement(rows, i + 2));
+      Change change{cloudString(env, *code), cloudString(env, *text), std::stoi(cloudString(env, *count))};
+      if (!trime::ValidManagedUserEntry(change.code, change.text) || change.count < -1) return false;
+      changes.push_back(std::move(change));
+    }
+    auto dict = trime::OpenManagedUserDictionary(cloudString(env, name));
+    if (!dict || !dict->NewTransaction()) return false;
+    struct Rollback {
+      rime::UserDictionary* dict;
+      ~Rollback() { if (dict) dict->AbortPendingTransaction(); }
+    } rollback{dict.get()};
+    for (const auto& change : changes) {
+      int count = change.count;
+      if (count >= 0) {
+        rime::UserDictEntryIterator existing;
+        dict->LookupWords(&existing, change.code, false);
+        bool found = false;
+        for (; !existing.exhausted(); existing.Next()) {
+          const auto old = existing.Peek();
+          if (old && old->custom_code == change.code + " " && old->text == change.text) {
+            count = std::max(0, count - old->commit_count); found = true; break;
+          }
+        }
+        if (found && count == 0) continue;
+      }
+      rime::DictEntry entry;
+      entry.custom_code = change.code; entry.text = change.text;
+      if (!dict->UpdateEntry(entry, count)) return false;
+    }
+    const bool ok = dict->CommitPendingTransaction();
+    if (ok) { rollback.dict = nullptr; Rime::Instance().refreshCloudHistory(); }
     return ok;
   } catch (const std::exception& e) { throwJavaException(env, e.what()); return false; }
 }

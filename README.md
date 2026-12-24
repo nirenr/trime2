@@ -249,6 +249,38 @@ composition = {
 
 模糊区域随悬浮窗口移动、增减候选和换行而更新，窗口隐藏时移除；不支持时使用回退底色。八值圆角的模糊区域限制与根节点相同。
 
+样式编辑器中，“悬浮窗口”的“悬浮窗口位置”和“预编辑”的“预编辑显示模式”使用内置单选列表。窗口位置对应 `fixed`、`bottom_left`、`bottom_right`、`top_left`、`top_right`、`left`、`right`、`left_up`、`right_up`、`drag`；嵌入模式对应 `none`、`preview`、`composition`、`input`。中文说明旁显示实际保存值，Lua 中仍使用这些原始字符串；未单独定义的位置默认为 `fixed`，嵌入模式默认为 `none`。历史字符串别名 `"true"`／`"preedit"` 会映射到相应列表项，原值保持不变直到用户选择别的项目。
+
+### 键盘粒子特效
+
+键盘菜单的“键盘特效”页可独立切换飘雪、下雨、星光、流星、萤火虫和樱花，支持同时开启及“全部关闭”。已有自定义菜单可在“添加功能”中添加入口或单项开关。运行开关全局保存，优先于样式中的默认值；没有保存过开关状态时使用样式定义。默认主题的六种效果均关闭，全屏默认关闭。
+
+在配色文件的根节点配置 `keyboard_effects`，也可通过样式编辑器的“键盘粒子特效”节点编辑。例如：
+
+```lua
+keyboard_effects = {
+    fullscreen = false,       -- true 时越过键盘，覆盖输入法窗口的可视区域
+    touch_disturbance = true, -- 收到点击、滑动时让附近粒子直接向外弹开
+    touch_radius = 126,       -- 扰动半径，dp
+    touch_strength = 145,     -- 扰动强度，0 为不推动
+    frame_rate = 30,          -- 15～45 帧，默认 30
+    density = 0.55,           -- 0～2，0 为不生成粒子
+    speed = 1.0,             -- 整体速度倍数，0.1～3
+    wind = 0.10,             -- -1～1，负数向左
+    opacity = 0.72,          -- 整体透明度，0～1
+    snow = { enabled = false, color = 0xffeff7ff, size = 2.5, speed = 0.75 },
+    rain = { enabled = false, color = 0xff8acbff, size = 2.2, speed = 1.0 },
+    starlight = { enabled = false, color = 0xfff6e9ac, size = 2.2, speed = 1.0 },
+    meteor = { enabled = false, color = 0xffffefb0, size = 2.2, speed = 0.75 },
+    firefly = { enabled = false, color = 0xffffd985, size = 3.2, speed = 0.65 },
+    sakura = { enabled = false, color = 0xfff5b8d1, size = 6.4, speed = 0.75 },
+}
+```
+
+单项 `enabled` 为默认开关，`color` 为 ARGB 颜色，`size` 单位为 dp，单项 `speed` 与整体速度相乘。触摸扰动采用一次性径向爆发：按下或滑动经过时，附近粒子立即向外弹开，随后惯性减速，继续原有运动，不绘制扩散圆环；键盘外直接传给应用的触摸，输入法收不到，因此不会触发扰动。全屏仅扩展绘制，不改变窗口原有触摸区域。普通模式遵守键盘区域及整体圆角裁剪，单手、悬浮和横竖屏切换时重新适配。多效果共用最多 180 个粒子；隐藏输入法或全部关闭后不再安排动画帧。
+
+可在主题中使用 `Keyboard_effects` 预定义键打开该页面，或定义 `{ send = "SETTINGS", option = "keyboard_effects", label = "键盘特效" }`。六种效果的开关名为 `keyboard_effect_snow`、`keyboard_effect_rain`、`keyboard_effect_starlight`、`keyboard_effect_meteor`、`keyboard_effect_firefly`、`keyboard_effect_sakura`，全屏开关为 `keyboard_effect_fullscreen`，事件类型使用 `Mode_switch`。
+
 ### 云输入
 
 主界面右上角菜单的“云输入设置”集中管理普通云输入、AI 云输入和云输入翻译器。键盘菜单的“添加功能”中也可添加“云输入设置”入口或各自的快捷开关。
@@ -755,7 +787,7 @@ toolbar.hide.text = "bunny.png"
 
 #### 4.4 预编辑与 Composition
 
-`preedit` 用于预编辑文字区域，可配置 `text_size`、`text_color`、`background`；`inline` 选择嵌入编辑模式，内置示例有 `none`、`input`、`composition`、`preedit`。`composition` 是独立悬浮窗口。
+`preedit` 用于预编辑文字区域，可配置 `text_size`、`text_color`、`background`；`inline` 的四种嵌入模式为 `"none"`（不嵌入）、`"preview"`（候选预览）、`"composition"`（预编辑文字）、`"input"`（原始编码）。`"preedit"` 是 `"composition"` 的兼容别名，字符串 `"true"` 是 `"preview"` 的兼容别名。`composition` 节点则配置独立悬浮窗口。
 
 | Composition 属性 | 含义 |
 |---|---|

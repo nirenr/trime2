@@ -100,8 +100,8 @@ public final class MenuButtonStateRegression {
                 "editing an older split patch brings existing custom buttons into the new layout");
         String defaults = session.editButtons("menu = {}\n", "", StyleButtonLists.MENU,
                 list -> MenuButtonConfig.add(list, "sound", presets)).patch;
-        check(defaults.contains("[9] = { click = \"Sound_switch\" }")
-                        && session.evaluate("menu = {}\n", defaults).get("menu").get("keys").length() == 9,
+        check(defaults.contains("[10] = { click = \"Sound_switch\" }")
+                        && session.evaluate("menu = {}\n", defaults).get("menu").get("keys").length() == 10,
                 "style with implicit default buttons gains one readable custom button");
         String moved = session.editButtons(base, patch, StyleButtonLists.MENU, list -> {
             StyleButtonLists.swap(list, 1, 2);

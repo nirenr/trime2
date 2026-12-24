@@ -11,11 +11,38 @@ public final class MenuIconDrawable extends Drawable {
     private final int size;
     public MenuIconDrawable(String name,int color,int size){this(name,name,color,size);}
     public MenuIconDrawable(String name,String fallbackText,int color,int size){this.name=name;this.fallbackText=fallbackText;this.size=size;paint.setColor(color);paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(1.6f);paint.setStrokeCap(Paint.Cap.ROUND);paint.setStrokeJoin(Paint.Join.ROUND);setBounds(0,0,size,size);}
-    private void keyboard(Canvas c,float left,float top,float right,float bottom){
-        c.drawRoundRect(left,top,right,bottom,1.5f,1.5f,paint);
+    private void modeKeyboard(Canvas c,float left,float top,float right,float bottom){
+        c.drawRoundRect(left,top,right,bottom,1.6f,1.6f,paint);
         float width=right-left,height=bottom-top;
-        for(int row=0;row<2;row++)for(int col=0;col<3;col++)c.drawPoint(left+width*(col+1)/4,top+height*(row+1)/4,paint);
-        c.drawLine(left+width*.3f,bottom-height*.23f,right-width*.3f,bottom-height*.23f,paint);
+        paint.setStyle(Paint.Style.FILL);
+        for(int row=0;row<2;row++)for(int col=0;col<3;col++)
+            c.drawCircle(left+width*(col+1)/4,top+height*(.28f+row*.22f),.52f,paint);
+        paint.setStyle(Paint.Style.STROKE);
+        c.drawLine(left+width*.32f,top+height*.77f,left+width*.68f,top+height*.77f,paint);
+    }
+    private void modeIcon(Canvas c,boolean floating,boolean enabled){
+        // The keyboard depicts the current layout; arrows depict the next action.
+        c.drawRoundRect(3,2,21,22,2.6f,2.6f,paint);
+        if(!enabled){
+            modeKeyboard(c,5.5f,11,18.5f,19);
+            if(floating){
+                c.drawLine(12,5,12,9,paint);
+                c.drawLine(10,7,12,5,paint);c.drawLine(12,5,14,7,paint);
+            }else{
+                c.drawLine(6,7,10,7,paint);
+                c.drawLine(8,5,10,7,paint);c.drawLine(10,7,8,9,paint);
+                c.drawLine(14,7,18,7,paint);
+                c.drawLine(16,5,14,7,paint);c.drawLine(14,7,16,9,paint);
+            }
+        }else if(floating){
+            modeKeyboard(c,6.5f,6,17.5f,14);
+            c.drawLine(12,16,12,20,paint);
+            c.drawLine(10,18,12,20,paint);c.drawLine(12,20,14,18,paint);
+        }else{
+            modeKeyboard(c,12,11,18.5f,19);
+            c.drawLine(6,15,9,15,paint);
+            c.drawLine(7.5f,13.5f,6,15,paint);c.drawLine(6,15,7.5f,16.5f,paint);
+        }
     }
     private void stateText(Canvas c,String text){
         if(text.isEmpty())text="?";
@@ -38,22 +65,10 @@ public final class MenuIconDrawable extends Drawable {
         }
         switch(glyph){
             case "单手":case "单手开":case "单手关":{
-                if(!glyph.equals("单手关")){
-                    c.drawRoundRect(2,3,22,21,2,2,paint);keyboard(c,10,8,20,19);
-                    c.drawLine(4,12,8,12,paint);c.drawLine(6,10,8,12,paint);c.drawLine(6,14,8,12,paint);
-                }else{
-                    c.drawLine(2,3,22,3,paint);keyboard(c,2,8,22,21);
-                    c.drawLine(8,5,3,5,paint);c.drawLine(3,5,5,4,paint);c.drawLine(16,5,21,5,paint);c.drawLine(21,5,19,4,paint);
-                }break;
+                modeIcon(c,false,!glyph.equals("单手关"));break;
             }
             case "悬浮":case "悬浮开":case "悬浮关":{
-                if(!glyph.equals("悬浮关")){
-                    c.drawLine(3,2,6,2,paint);c.drawLine(3,2,3,5,paint);c.drawLine(18,2,21,2,paint);c.drawLine(21,2,21,5,paint);
-                    keyboard(c,4,7,20,17);c.drawLine(3,21,21,21,paint);
-                }else{
-                    c.drawLine(3,3,21,3,paint);c.drawLine(3,3,3,6,paint);c.drawLine(21,3,21,6,paint);
-                    keyboard(c,3,9,21,21);c.drawLine(9,6,12,8,paint);c.drawLine(12,8,15,6,paint);
-                }break;
+                modeIcon(c,true,!glyph.equals("悬浮关"));break;
             }
             case "音效开":case "音效关":case "有音效":case "无音效":{
                 Path speaker=new Path();speaker.moveTo(3,9);speaker.lineTo(7,9);speaker.lineTo(12,5);speaker.lineTo(12,19);speaker.lineTo(7,15);speaker.lineTo(3,15);speaker.close();c.drawPath(speaker,paint);
@@ -81,6 +96,35 @@ public final class MenuIconDrawable extends Drawable {
                 if(glyph.equals("AI云输入关"))c.drawLine(3,3,21,21,paint);
                 else {c.drawLine(17,21,19,23,paint);c.drawLine(19,23,23,19,paint);}break;
             }
+            case "飘雪":case "飘雪开":case "飘雪关":
+                c.drawCircle(12,12,2.5f,paint);c.drawLine(12,3,12,21,paint);c.drawLine(3,12,21,12,paint);
+                c.drawLine(5.6f,5.6f,18.4f,18.4f,paint);c.drawLine(18.4f,5.6f,5.6f,18.4f,paint);
+                if(glyph.equals("飘雪关"))c.drawLine(3,3,21,21,paint);break;
+            case "下雨":case "下雨开":case "下雨关":case "键盘下雨":{
+                c.drawLine(7,5,4,12,paint);c.drawLine(13,3,10,10,paint);c.drawLine(19,5,16,12,paint);
+                if(glyph.equals("下雨关"))c.drawLine(3,3,21,21,paint);break;
+            }
+            case "键盘特效":case "星光":case "星光开":case "星光关":case "星光闪烁":{
+                c.drawLine(12,2,12,22,paint);c.drawLine(2,12,22,12,paint);c.drawLine(5,5,19,19,paint);c.drawLine(19,5,5,19,paint);
+                if(glyph.equals("星光关"))c.drawLine(3,3,21,21,paint);break;
+            }
+            case "流星":case "流星开":case "流星关":case "流星划过":{
+                c.drawLine(4,19,16,7,paint);c.drawLine(4,19,4,14,paint);c.drawLine(4,19,9,19,paint);c.drawCircle(18,6,2,paint);
+                if(glyph.equals("流星关"))c.drawLine(3,3,21,21,paint);break;
+            }
+            case "萤火虫":case "萤火虫开":case "萤火虫关":{
+                c.drawCircle(12,12,4,paint);c.drawCircle(12,12,8,paint);c.drawLine(3,3,6,6,paint);c.drawLine(18,18,21,21,paint);
+                if(glyph.equals("萤火虫关"))c.drawLine(3,3,21,21,paint);break;
+            }
+            case "樱花":case "樱花开":case "樱花关":case "樱花飘落":{
+                for(int i=0;i<5;i++){double a=-Math.PI/2+i*Math.PI*2/5;c.drawCircle(12+(float)Math.cos(a)*4.5f,12+(float)Math.sin(a)*4.5f,3,paint);}c.drawCircle(12,12,1.5f,paint);
+                if(glyph.equals("樱花关"))c.drawLine(3,3,21,21,paint);break;
+            }
+            case "全屏开":case "全屏关":{
+                c.drawRect(3,3,21,21,paint);c.drawLine(7,3,7,21,paint);c.drawLine(17,3,17,21,paint);c.drawLine(3,7,21,7,paint);c.drawLine(3,17,21,17,paint);
+                if(glyph.equals("全屏关"))c.drawLine(3,3,21,21,paint);break;
+            }
+            case "全部关闭":c.drawCircle(12,12,9,paint);c.drawLine(5,19,19,5,paint);break;
             case "state-off":case "state-on":c.drawRoundRect(2,6,22,18,6,6,paint);if(name.equals("state-on"))paint.setStyle(Paint.Style.FILL);c.drawCircle(name.equals("state-on")?16:8,12,3,paint);paint.setStyle(Paint.Style.STROKE);break;
             case "脚本":c.drawRoundRect(3,3,21,21,3,3,paint);c.drawLine(9,8,6,12,paint);c.drawLine(6,12,9,16,paint);c.drawLine(15,8,18,12,paint);c.drawLine(18,12,15,16,paint);break;
             case "工具":c.drawRoundRect(3,7,21,21,2,2,paint);c.drawRoundRect(8,3,16,7,1,1,paint);c.drawLine(3,12,21,12,paint);c.drawLine(10,11,10,15,paint);c.drawLine(14,11,14,15,paint);c.drawLine(10,15,14,15,paint);break;

@@ -41,6 +41,7 @@ import org.luaj.LuaTable;
 import org.luaj.LuaValue;
 import java.io.File;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 
@@ -53,7 +54,7 @@ public final class MenuKeyboardView extends LinearLayout {
     private final LinearLayout header,body;
     private final ScrollView scroll;
     private final java.util.Set<String> menuOptions;
-    private enum Page { MENU,SWITCHES,GROUPS,SCHEMES,THEMES,STYLES,SCRIPTS,TOOLS }
+    private enum Page { MENU,SWITCHES,EFFECTS,GROUPS,SCHEMES,THEMES,STYLES,SCRIPTS,TOOLS }
     private Page page=Page.MENU;
     private MenuAppearanceChoices appearance;
     private MenuGroupChoices groups;
@@ -70,6 +71,7 @@ public final class MenuKeyboardView extends LinearLayout {
         setContentDescription("输入法菜单");
         style=new Style(MenuStyle.resolve(ThemeManager.getStyle().getTable()));
         menuOptions=MenuKeyState.toggles(style.get("keys"),Key.presetKeys);
+        menuOptions.addAll(Arrays.asList(MenuStyle.effectToggleNames()));
         panelUi=new MenuPanelUi(context,style.getTable(),new MenuPanelUi.Media(){
             public void icon(TextView target,String name,int color,int pixels){LuaTable table=new LuaTable();table.set("text_color",color);table.set("text_size",pixels/getResources().getDisplayMetrics().density);CharSequence span=new KeyStyle(table).getSpan(name);if(span instanceof Spanned)target.setText(span);}
             public void background(View target,String name){File file=Config.findStyleMedia(name,"images");if(file!=null)target.setBackground(new com.androlua.LuaBitmapDrawable(file.getAbsolutePath()));}
@@ -108,7 +110,7 @@ public final class MenuKeyboardView extends LinearLayout {
         view.setMinHeight(dp(40));clickable(view,style.getStyle(name),run);return view;
     }
     private void heading(){
-        String title=page==Page.SWITCHES?"方案开关":page==Page.GROUPS?"选择方案组":page==Page.SCHEMES?"选择输入方案":page==Page.THEMES?"选择主题":page==Page.STYLES?"选择样式":page==Page.SCRIPTS?"脚本":page==Page.TOOLS?"工具":"菜单";
+        String title=page==Page.SWITCHES?"方案开关":page==Page.EFFECTS?"键盘特效":page==Page.GROUPS?"选择方案组":page==Page.SCHEMES?"选择输入方案":page==Page.THEMES?"选择主题":page==Page.STYLES?"选择样式":page==Page.SCRIPTS?"脚本":page==Page.TOOLS?"工具":"菜单";
         header.removeAllViews();header.addView(panelUi.header(title,page!=Page.MENU,this::back,()->edit(true)),new LayoutParams(-1,-1));
     }
     private void showPage(Page target){page=target;fingerprint="";refresh();scroll.scrollTo(0,0);}
@@ -116,6 +118,7 @@ public final class MenuKeyboardView extends LinearLayout {
     private void showGroups(){groups=new MenuGroupChoices();showPage(Page.GROUPS);}
     private void showAppearance(boolean themes){appearance=new MenuAppearanceChoices(themes);showPage(themes?Page.THEMES:Page.STYLES);}
     private void showResources(boolean tools){resources=new MenuResourceChoices(tools);showPage(tools?Page.TOOLS:Page.SCRIPTS);}
+    public void showEffects(){showPage(Page.EFFECTS);}
     public void back(){if(page!=Page.MENU){appearance=null;groups=null;resources=null;showPage(Page.MENU);}else close.run();}
     private boolean toggleEvent(Event event){
         return event.getCode()==KeyEvent.KEYCODE_SWITCH_CHARSET
@@ -132,6 +135,7 @@ public final class MenuKeyboardView extends LinearLayout {
                 if("schema".equals(event.getOption())){showSchemes();return;}
                 if("scripts".equals(event.getOption())){showResources(false);return;}
                 if("tools".equals(event.getOption())){showResources(true);return;}
+                if("keyboard_effects".equals(event.getOption())){showEffects();return;}
             }else if(event.getCode()==KeyEvent.KEYCODE_PROG_RED){showAppearance(false);return;}
         }
         close.run();service.onEvent(event);
@@ -140,12 +144,14 @@ public final class MenuKeyboardView extends LinearLayout {
     public void requestRefresh(){if(disposed)return;removeCallbacks(refreshTask);postDelayed(refreshTask,24);}
     @Override protected void onDetachedFromWindow(){removeCallbacks(refreshTask);super.onDetachedFromWindow();}
     private void edit(boolean buttons){
+        boolean effectsPage=page==Page.EFFECTS;
         File file=new File(Config.getStyleDir(Config.getStyle()),"main.lua");
         if(!file.isFile()){Toast.makeText(getContext(),"当前样式文件不存在，请在资源管理中选择样式",Toast.LENGTH_SHORT).show();return;}
         close.run();
         Intent intent=new Intent(getContext(),EditorActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         intent.putExtra(EditorActivity.MODE,1).putExtra(EditorActivity.EXTRA_FILE,file.getAbsolutePath())
-                .putExtra(EditorActivity.EXTRA_PALETTE_GROUP,"menu").putExtra(EditorActivity.EXTRA_MANAGE_BUTTONS,buttons);
+                .putExtra(EditorActivity.EXTRA_PALETTE_GROUP,effectsPage?"keyboard_effects":"menu")
+                .putExtra(EditorActivity.EXTRA_MANAGE_BUTTONS,buttons&&!effectsPage);
         getContext().startActivity(intent);
     }
     public void refresh(){
@@ -158,6 +164,7 @@ public final class MenuKeyboardView extends LinearLayout {
         }
         stamp.append('|').append(Config.getGroup()).append('|').append(selectedAppearance);
         if(snapshot!=null){stamp.append(snapshot.schemaId).append(snapshot.options);for(SchemaItem item:snapshot.schemes)stamp.append(item.getId()).append(item.getName());for(MenuSnapshot.Option opt:snapshot.switches)stamp.append(opt.index).append(opt.orderKey).append(opt.label).append(opt.nextLabel);}
+        for(String toggle:KeyboardEffectConfig.toggleNames())stamp.append('|').append(toggle).append('=').append(Config.isKeyboardEffectEnabled(toggle));
         if(stamp.toString().equals(fingerprint))return;fingerprint=stamp.toString();
         heading();body.removeAllViews();refreshBody(rime,snapshot);MenuPanelUi.insetShadows(scroll,body);
     }
@@ -220,6 +227,22 @@ public final class MenuKeyboardView extends LinearLayout {
             menuTiles(rime, snapshot);
             return;
         }
+        if (page == Page.EFFECTS) {
+            List<View> tiles = new ArrayList<>();
+            int index = 0;
+            for (int i=0;i<KeyboardEffectConfig.NAMES.length;i++) {
+                View tile = customTile(KeyboardEffectConfig.action(i), ++index, snapshot);
+                if (tile != null) tiles.add(tile);
+            }
+            KeyStyle key=face("key");
+            tiles.add(panelUi.tile("全部关闭","全部关闭","全部关闭",key.getTable(),"","",()->{
+                for(String toggle:KeyboardEffectConfig.toggleNames())Config.setKeyboardEffectEnabled(toggle,false);
+                service.refreshKeyboardEffects();
+                requestRefresh();
+            }));
+            panelUi.grid(body, tiles);
+            return;
+        }
         LinearLayout entries=new LinearLayout(getContext());MenuPanelUi.allowShadows(entries);
         int gap=dimension(style,"spacing",4,0,32);
         String schemaName=snapshot==null?"加载中":snapshot.schemaName.isEmpty()?snapshot.schemaId:snapshot.schemaName;
@@ -277,7 +300,9 @@ public final class MenuKeyboardView extends LinearLayout {
         }
         String fallback = toggleEvent(event) ? "" : event.getLabel();
         if (fallback == null || fallback.isEmpty()) fallback = "按钮 " + index;
-        MenuKeyState.Display display = MenuKeyState.resolve(entry, Key.presetKeys, fallback, snapshot::option);
+        MenuKeyState.Display display = MenuKeyState.resolve(entry, Key.presetKeys, fallback,
+                name -> Config.isKeyboardEffectToggle(name) ? Config.isKeyboardEffectEnabled(name)
+                        : snapshot != null && snapshot.option(name));
         KeyStyle key = face("key");
         LuaValue named = entry.istable() ? entry.get("style") : LuaValue.NIL;
         if (named.type() == LuaValue.TSTRING) key = ThemeManager.getStyle().getKeyStyle(named.tojstring(), key);

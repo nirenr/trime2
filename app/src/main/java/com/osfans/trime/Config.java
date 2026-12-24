@@ -35,6 +35,18 @@ public class Config {
     public static final String CLOUD_HISTORY_OPTION = "cloud_history";
     public static boolean isCloudHistory() { return Function.loadBoolean(LuaApplication.getInstance(), CLOUD_HISTORY_OPTION, false); }
     public static void setCloudHistory(boolean enabled) { Function.saveBoolean(LuaApplication.getInstance(), CLOUD_HISTORY_OPTION, enabled); }
+    public static boolean isKeyboardEffectToggle(String name) {
+        return com.osfans.trime.keyboard.KeyboardEffectConfig.index(name)>=0;
+    }
+    public static boolean getKeyboardEffectEnabled(String name, boolean styleDefault) {
+        return isKeyboardEffectToggle(name) && Function.loadBoolean(LuaApplication.getInstance(), name, styleDefault);
+    }
+    public static void setKeyboardEffectEnabled(String name, boolean enabled) {
+        if (isKeyboardEffectToggle(name)) Function.saveBoolean(LuaApplication.getInstance(), name, enabled);
+    }
+    public static boolean isKeyboardEffectEnabled(String name) {
+        return getKeyboardEffectEnabled(name,com.osfans.trime.keyboard.KeyboardEffectConfig.defaultEnabled(ThemeManager.getStyle().getTable(),name));
+    }
 
     private static String mGroup = null;
     public static final String PREF_FORCE_RIME_STATE = "force_rime_state_management";

@@ -52,6 +52,13 @@ public final class MenuKeyState {
             case "cloud_input":return text.equals(index==0?"云输入关":"云输入开");
             case "ai_cloud_input":return text.equals(index==0?"AI云输入关":"AI云输入开");
             case "cloud_history":return text.equals(index==0?"云词历史关":"云词历史开");
+            case "keyboard_effect_snow":return text.equals(index==0?"飘雪关":"飘雪开");
+            case "keyboard_effect_rain":return text.equals(index==0?"下雨关":"下雨开");
+            case "keyboard_effect_starlight":return text.equals(index==0?"星光关":"星光开");
+            case "keyboard_effect_meteor":return text.equals(index==0?"流星关":"流星开");
+            case "keyboard_effect_firefly":return text.equals(index==0?"萤火虫关":"萤火虫开");
+            case "keyboard_effect_sakura":return text.equals(index==0?"樱花关":"樱花开");
+            case "keyboard_effect_fullscreen":return text.equals(index==0?"全屏关":"全屏开");
             default:return false;
         }
     }
@@ -91,10 +98,14 @@ public final class MenuKeyState {
         String send=string(action,"send"),select=string(action,"select"),option=string(action,"option"),toggle=string(action,"toggle");
         if(send.equals("SETTINGS")){
             if(!select.isEmpty())return select;
-            switch(option){case "theme":return "主题";case "color":return "样式";case "schema":return "输入方案";case "group":return "方案组";case "keyboard":return "键盘";case "scripts":return "脚本";case "tools":return "工具";case "cloud":return "云输入设置";default:return "设置";}
+            switch(option){case "theme":return "主题";case "color":return "样式";case "schema":return "输入方案";case "group":return "方案组";case "keyboard":return "键盘";case "scripts":return "脚本";case "tools":return "工具";case "cloud":return "云输入设置";case "keyboard_effects":return "键盘特效";default:return "设置";}
         }
         if(send.equals("Eisu_toggle")){switch(select){case "clipboard":return "剪贴板";case "phrase":return "常用语";case "symbols":return "符号";default:if(!select.isEmpty())return select;}}
         if(toggle.equals("small_mode"))return "单手";if(toggle.equals("float_mode"))return "悬浮";
+        switch(toggle){case "keyboard_effect_snow":return "飘雪";case "keyboard_effect_rain":return "键盘下雨";
+            case "keyboard_effect_starlight":return "星光闪烁";case "keyboard_effect_meteor":return "流星划过";
+            case "keyboard_effect_firefly":return "萤火虫";case "keyboard_effect_sakura":return "樱花飘落";
+            case "keyboard_effect_fullscreen":return "全屏特效";}
         if(send.equals("VOICE_ASSIST"))return "语音";if(send.equals("Control+z"))return "撤销";if(send.equals("Control+v"))return "粘贴";if(send.equals("Escape"))return "收起";
         if(!string(action,"commit").isEmpty()||!string(action,"text").isEmpty())return "输入文本";
         String command=string(action,"command");if(command.endsWith(".lua"))return new java.io.File(command).getName().replaceFirst("\\.lua$","");

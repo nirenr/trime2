@@ -99,6 +99,14 @@ final class MenuButtonConfig {
         all.add(stateChoice("ai_cloud","AI云输入开关","ai_cloud_input","AI云输入关","AI云输入开"));
         all.add(stateChoice("cloud_history","云词历史翻译器开关","cloud_history","云词历史关","云词历史开"));
         all.add(choice("cloud_settings","云输入设置","云输入设置","SETTINGS","cloud",null,null));
+        all.add(choice("keyboard_effects","键盘特效","键盘特效","SETTINGS","keyboard_effects",null,null));
+        all.add(stateChoice("effect_snow","飘雪","keyboard_effect_snow","飘雪关","飘雪开"));
+        all.add(stateChoice("effect_rain","键盘下雨","keyboard_effect_rain","下雨关","下雨开"));
+        all.add(stateChoice("effect_starlight","星光闪烁","keyboard_effect_starlight","星光关","星光开"));
+        all.add(stateChoice("effect_meteor","流星划过","keyboard_effect_meteor","流星关","流星开"));
+        all.add(stateChoice("effect_firefly","萤火虫","keyboard_effect_firefly","萤火虫关","萤火虫开"));
+        all.add(stateChoice("effect_sakura","樱花飘落","keyboard_effect_sakura","樱花关","樱花开"));
+        all.add(stateChoice("effect_fullscreen","全屏特效","keyboard_effect_fullscreen","全屏关","全屏开"));
         all.add(choice("symbols","符号","符号","Eisu_toggle",null,"symbols",null));
         all.add(choice("scripts","脚本","脚本","SETTINGS","scripts",null,null));
         all.add(choice("tools","工具","工具","SETTINGS","tools",null,null));

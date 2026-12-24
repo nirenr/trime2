@@ -254,7 +254,7 @@ private Parsed parse(String input,boolean show,String base){Parsed r=new Parsed(
         requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
         super.onCreate(state);
         mode = Math.max(0, Math.min(3, getIntent().getIntExtra(MODE, 0)));
-        if(mode==1){String group=getIntent().getStringExtra(EXTRA_PALETTE_GROUP);if("menu".equals(group))paletteGroup=group;menuButtonsScreen=menuButtonsStandalone=getIntent().getBooleanExtra(EXTRA_MANAGE_BUTTONS,false);}
+        if(mode==1){String group=getIntent().getStringExtra(EXTRA_PALETTE_GROUP);if(group!=null&&!group.isEmpty())paletteGroup=group;menuButtonsScreen=menuButtonsStandalone=getIntent().getBooleanExtra(EXTRA_MANAGE_BUTTONS,false);}
         if(mode==1&&state!=null&&state.getBundle("menuManager")!=null){restoredMenuState=state.getBundle("menuManager");menuButtonsScreen=true;menuButtonsStandalone=restoredMenuState.getBoolean("standalone");paletteGroup="menu";}
         setTitle(titles[mode]);
         ui = new EditorAppearance(this);
@@ -810,6 +810,8 @@ private Parsed parse(String input,boolean show,String base){Parsed r=new Parsed(
             case "swipe_down": return "下滑"; case "width": return "宽度";
             case "height": return "高度"; case "grow": return "布局权重";
             case "shared_background": return "候选栏与键盘共享背景"; case "shared_background_image": return "共享背景图片或动图"; case "phrase": return "短语列表项"; case "background": return "背景"; case "key": return "按键";
+            case "touch_radius":return "触摸扰动半径";case "touch_strength":return "触摸扰动强度";
+            case "keyboard_effects":return "键盘粒子特效";case "fullscreen":return "全屏特效";case "touch_disturbance":return "触摸扰动";case "frame_rate":return "动画帧率";case "density":return "粒子密度";case "speed":return "粒子速度";case "wind":return "横向风力";case "opacity":return "粒子透明度";case "snow":return "飘雪";case "rain":return "下雨";case "starlight":return "星光闪烁";case "meteor":return "流星划过";case "firefly":return "萤火虫";case "sakura":return "樱花飘落";case "enabled":return "默认开启";case "color":return "粒子颜色";case "size":return "粒子大小";
             case "background_blur":return "透视应用背景模糊（Android 12+）";
             case "background_blur_radius":return "背景模糊半径（dp）";
             case "background_blur_fallback_color":return "模糊不可用时的底色";
@@ -866,10 +868,12 @@ private Parsed parse(String input,boolean show,String base){Parsed r=new Parsed(
         LuaValue old=mode==1&&actual.isnil()?paletteSchema.fields.getOrDefault(p,LuaValue.NIL):actual;
         String propertyOrigin=mode==1?(cached==null?new PaletteResolver(model).origin(p):cached.origin):"";
         LinearLayout item=new LinearLayout(this); item.setGravity(android.view.Gravity.CENTER_VERTICAL); item.setPadding(dp(14),dp(12),dp(14),dp(12)); item.setMinimumHeight(dp(68)); ui.clickable(item,ui.surface,14,ui.outline); LinearLayout.LayoutParams itemLp=new LinearLayout.LayoutParams(-1,-2); itemLp.setMargins(0,dp(4),0,dp(4)); l.addView(item,position,itemLp);if(mode==1)item.setTag(p);
-        String shownValue=PaletteProperties.isCornerRadii(p)?cornerRadiiDisplay(old,p):display(old,color);
+        PaletteChoices choices=mode==1?PaletteChoices.forPath(p):null;
+        String shownValue=choices!=null?choices.display(old):PaletteProperties.isCornerRadii(p)?cornerRadiiDisplay(old,p):display(old,color);
         LinearLayout labels=column();labels.setPadding(0,0,dp(8),0);item.addView(labels,new LinearLayout.LayoutParams(0,-2,1)); labels.addView(ui.label(propertyTitle(name),15,ui.ink,true)); labels.addView(ui.label(shownValue,13,ui.muted,false)); if(mode==1)labels.addView(ui.label(propertyOrigin,12,ui.muted,false));
         if(color&&old.type()==LuaValue.TNUMBER){View chip=new View(this);chip.setBackground(ui.shape((int)old.tolong(),10,ui.outline));item.addView(chip,new LinearLayout.LayoutParams(dp(34),dp(34)));} TextView arrow=ui.label("  ›",23,ui.muted,false);item.addView(arrow); item.setContentDescription(propertyTitle(name)+"，"+shownValue); item.setOnClickListener(v->{
             if(busy||destroyed)return;
+            if(choices!=null){editChoice(p,old,choices);return;}
             if(PaletteProperties.isCornerRadii(p)){editCornerRadii(p,old);return;}
             // 版本号是文本标识，说明允许换行；这些字段无需实时键盘预览。
             boolean metadata = p.equals("name") || p.equals("author") || p.equals("version") || p.equals("description");
@@ -1704,6 +1708,21 @@ private Parsed parse(String input,boolean show,String base){Parsed r=new Parsed(
             return "第二个数组：每段振动强度（0～255）。0 表示不振动，255 表示最大强度；与第一个数组同下标的时长配对。";
         }
         return null;
+    }
+    private void editChoice(String path,LuaValue old,PaletteChoices choices){
+        previewPath=path;cancelPreview();final int[] selected={choices.index(old)};
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(propertyTitle(path))
+                .setSingleChoiceItems(choices.labels,selected[0],(d,index)->{selected[0]=index;((AlertDialog)d).getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(true);})
+                .setNegativeButton("取消",null).setNeutralButton("清除设置",(d,w)->changePalette(path,"nil",true))
+                .setPositiveButton("应用",null).create();
+        dialog.setOnShowListener(d->{
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(selected[0]>=0);
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+                if(selected[0]>=0&&changePalette(path,quote(choices.selectedValue(selected[0],old)),false))dialog.dismiss();
+            });
+        });
+        dialog.show();
+        dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
     }
     private void editScalar(String p,LuaValue old){
         previewPath=p;cancelPreview();LinearLayout box=column();LinearLayout live=column();final String[] selected={old.tojstring()};

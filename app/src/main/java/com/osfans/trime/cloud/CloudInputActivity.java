@@ -99,16 +99,16 @@ public final class CloudInputActivity extends Activity {
         LinearLayout query = row(); query.setPadding(ui.dp(16), ui.dp(6), ui.dp(16), 0);
         query.addView(search, new LinearLayout.LayoutParams(-1, ui.dp(42))); body.addView(query);
         status = ui.text("", 12, ui.muted, false); status.setPadding(ui.dp(16), ui.dp(8), ui.dp(16), ui.dp(6)); body.addView(status);
-        list = new ListView(this); list.setDivider(null); list.addHeaderView(body, null, false);
+        list = new ListView(this); list.setDivider(null); list.setSelector(android.R.color.transparent); list.addHeaderView(body, null, false);
+        ui.fastScroll(list);
         adapter = new ArrayAdapter<CloudHistoryDocument.Entry>(this, android.R.layout.simple_list_item_1, shown) {
             @Override public View getView(int position, View recycled, ViewGroup parent) {
                 CloudHistoryDocument.Entry entry = getItem(position);
                 LinearLayout card = column(); card.setPadding(ui.dp(14), ui.dp(10), ui.dp(14), ui.dp(10));
-                card.setBackground(ui.shape(ui.surface, 12, ui.outline));
                 card.addView(ui.text(entry.text, 17, ui.ink, true));
                 TextView code = ui.text(entry.code + "    ·    " + entry.count + " 次", 13, ui.muted, false);
                 code.setPadding(0, ui.dp(4), 0, 0); card.addView(code);
-                LinearLayout wrapper = column(); wrapper.setPadding(ui.dp(16), 0, ui.dp(16), ui.dp(6)); wrapper.addView(card); return wrapper;
+                LinearLayout wrapper = column(); wrapper.setPadding(ui.dp(16), 0, ui.dp(16), ui.dp(6)); wrapper.addView(ui.listCard(card, 12)); return wrapper;
             }
         };
         list.setAdapter(adapter); list.setOnItemClickListener((a, b, position, id) -> {

@@ -70,9 +70,11 @@ public final class MenuStyle {
         LuaTable small=event("单手","Mode_switch",null,null);small.set("toggle","small_mode");small.set("label_auto",LuaValue.TRUE);list.set(4,small);
         LuaTable floating=event("悬浮","Mode_switch",null,null);floating.set("toggle","float_mode");floating.set("label_auto",LuaValue.TRUE);list.set(5,floating);
         list.set(6,event("脚本","SETTINGS","scripts",null));
-        list.set(7,event("工具","SETTINGS","tools",null));
-        list.set(8,event("设置","SETTINGS",null,null));return list;
+        list.set(7,event("键盘特效","SETTINGS","keyboard_effects",null));
+        list.set(8,event("工具","SETTINGS","tools",null));
+        list.set(9,event("设置","SETTINGS",null,null));return list;
     }
+    public static String[] effectToggleNames() { return KeyboardEffectConfig.toggleNames(); }
     /** Resolve mode controls from their action, independent of their visible label. */
     public static String modeToggle(LuaValue entry,LuaValue presets){
         LuaValue action=entry.istable()&&!entry.get("click").isnil()?entry.get("click"):entry;

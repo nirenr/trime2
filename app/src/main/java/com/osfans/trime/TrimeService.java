@@ -912,6 +912,11 @@ public class TrimeService extends InputMethodService {
             int code = event.getCode();
             switch (code) {
                 case KeyEvent.KEYCODE_SWITCH_CHARSET:
+                    if (Config.isKeyboardEffectToggle(event.getToggle())) {
+                        Config.setKeyboardEffectEnabled(event.getToggle(),!Config.isKeyboardEffectEnabled(event.getToggle()));
+                        refreshKeyboardEffects();
+                        return;
+                    }
                     if (Config.CLOUD_INPUT_OPTION.equals(event.getToggle())) {
                         setCloudInputEnabled(!Config.isCloudInput());
                         break;
@@ -977,6 +982,9 @@ public class TrimeService extends InputMethodService {
                     switch (event.getOption()) {
                         case "cloud":
                             com.osfans.trime.cloud.CloudInputActivity.open(this);
+                            break;
+                        case "keyboard_effects":
+                            showKeyboardEffectsMenu();
                             break;
                         case "theme":
                             if (!TextUtils.isEmpty(event.getSelect()))
@@ -1871,6 +1879,13 @@ public class TrimeService extends InputMethodService {
     }
 
     public void showMenu(){if(isActive()&&mRootInputView!=null)mRootInputView.showMenu(false);}
+    public void showKeyboardEffectsMenu(){if(isActive()&&mRootInputView!=null)mRootInputView.showKeyboardEffectsMenu();}
+    public void refreshKeyboardEffects(){
+        if(!isActive()||mRootInputView==null)return;
+        mRootInputView.refreshKeyboardEffects();
+        mRootInputView.refreshMenu();
+        mRootInputView.invalidateAllKeys();
+    }
 
     public void showColorDialog() {
         new StyleDialog(this).show(getToken());

@@ -134,12 +134,11 @@ public final class LogActivity extends Activity {
         highlighting.setTextColor(ui.ink); highlighting.setChecked(highlightEnabled);
         levelControls.addView(highlighting); root.addView(levelControls);
         FrameLayout body = new FrameLayout(this); root.addView(body, new LinearLayout.LayoutParams(-1, 0, 1));
-        list = new ListView(this); list.setDivider(null); list.setPadding(ui.dp(12), 0, ui.dp(12), 0);
+        list = new ListView(this); list.setDivider(null); list.setSelector(android.R.color.transparent); list.setPadding(ui.dp(12), 0, ui.dp(12), 0);
         adapter = new ArrayAdapter<Object>(this, android.R.layout.simple_list_item_1, displayed) {
             @Override public View getView(int position, View recycled, ViewGroup parent) {
                 Object item = getItem(position);
                 LinearLayout card = column(); card.setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12));
-                card.setBackground(ui.shape(ui.surface, 12, ui.outline));
                 String title, description;
                 int color = ui.ink;
                 if (item instanceof RimeOperationLog.Snapshot) {
@@ -156,7 +155,7 @@ public final class LogActivity extends Activity {
                 card.addView(ui.text(title, 15, color, true));
                 TextView summary = ui.text(description, 12, ui.muted, false); summary.setPadding(0, ui.dp(5), 0, 0);
                 card.addView(summary);
-                LinearLayout wrapper = column(); wrapper.setPadding(0, 0, 0, ui.dp(8)); wrapper.addView(card);
+                LinearLayout wrapper = column(); wrapper.setPadding(0, 0, 0, ui.dp(8)); wrapper.addView(ui.listCard(card, 12));
                 return wrapper;
             }
         };

@@ -100,12 +100,12 @@ public final class OnlineSchemaActivity extends Activity {
         taskAction=button("",this::taskAction);ui.clickable(taskAction,ui.soft,10,0,v->taskAction());task.addView(taskAction);task.setVisibility(View.GONE);
         empty=ui.text("正在加载方案目录…",14,ui.muted,false);empty.setPadding(ui.dp(16),ui.dp(18),ui.dp(16),ui.dp(12));root.addView(empty);
         downloadsSummary=column();downloadsSummary.setPadding(ui.dp(16),0,ui.dp(16),ui.dp(8));downloadsInfo=ui.text("",12,ui.muted,false);downloadsSummary.addView(downloadsInfo);downloadsClear=button("清理全部缓存",this::confirmClearDownloads);downloadsSummary.addView(downloadsClear);root.addView(downloadsSummary);downloadsSummary.setVisibility(View.GONE);
-        list=new ListView(this);list.setDivider(null);list.setPadding(ui.dp(16),0,ui.dp(16),0);root.addView(list,new LinearLayout.LayoutParams(-1,0,1));
+        list=new ListView(this);list.setDivider(null);list.setSelector(android.R.color.transparent);list.setPadding(ui.dp(16),0,ui.dp(16),0);root.addView(list,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout footer=column();githubMore=button("加载更多",()->runGitHubSearch(true));footer.addView(githubMore);list.addFooterView(footer,null,false);githubMore.setVisibility(View.GONE);
         adapter=new ArrayAdapter<OnlineSchemaCatalog.Item>(this,android.R.layout.simple_list_item_1){
             @Override public View getView(int position,View recycled,ViewGroup parent){
                 OnlineSchemaCatalog.Item item=getItem(position);LinearLayout wrapper=column();wrapper.setPadding(0,0,0,ui.dp(10));
-                LinearLayout card=row();card.setPadding(ui.dp(14),ui.dp(14),ui.dp(14),ui.dp(14));card.setBackground(ui.shape(ui.surface,14,ui.outline));wrapper.addView(card);
+                LinearLayout card=row();card.setPadding(ui.dp(14),ui.dp(14),ui.dp(14),ui.dp(14));wrapper.addView(ui.listCard(card,14));
                 TextView icon=ui.text(item.name.substring(0,item.name.offsetByCodePoints(0,1)),22,ui.accent,true);icon.setGravity(Gravity.CENTER);icon.setBackground(ui.shape(ui.soft,12,0));card.addView(icon,new LinearLayout.LayoutParams(ui.dp(44),ui.dp(44)));
                 LinearLayout text=column();LinearLayout.LayoutParams textParams=new LinearLayout.LayoutParams(0,-2,1);textParams.leftMargin=ui.dp(12);card.addView(text,textParams);
                 GitHubSchemaSearch.Repository repository=githubMode?githubRepositories.get(item.id):null;
@@ -115,10 +115,10 @@ public final class OnlineSchemaActivity extends Activity {
                 TextView arrow=ui.text("›",24,ui.muted,false);card.addView(arrow);return wrapper;
             }
         };list.setAdapter(adapter);list.setOnItemClickListener((p,v,index,id)->{if(index>=adapter.getCount())return;OnlineSchemaCatalog.Item item=adapter.getItem(index);GitHubSchemaSearch.Repository repository=githubMode?githubRepositories.get(item.id):null;if(repository==null)details(item);else inspectRepository(repository);});
-        downloadsList=new ListView(this);downloadsList.setDivider(null);downloadsList.setPadding(ui.dp(16),0,ui.dp(16),0);root.addView(downloadsList,new LinearLayout.LayoutParams(-1,0,1));downloadsList.setVisibility(View.GONE);
+        downloadsList=new ListView(this);downloadsList.setDivider(null);downloadsList.setSelector(android.R.color.transparent);downloadsList.setPadding(ui.dp(16),0,ui.dp(16),0);root.addView(downloadsList,new LinearLayout.LayoutParams(-1,0,1));downloadsList.setVisibility(View.GONE);
         downloadsAdapter=new ArrayAdapter<OnlineSchemaCache.Entry>(this,android.R.layout.simple_list_item_1){
             @Override public View getView(int position,View recycled,ViewGroup parent){
-                OnlineSchemaCache.Entry entry=getItem(position);LinearLayout wrapper=column();wrapper.setPadding(0,0,0,ui.dp(10));LinearLayout card=column();card.setPadding(ui.dp(14),ui.dp(14),ui.dp(14),ui.dp(14));card.setBackground(ui.shape(ui.surface,14,ui.outline));wrapper.addView(card);
+                OnlineSchemaCache.Entry entry=getItem(position);LinearLayout wrapper=column();wrapper.setPadding(0,0,0,ui.dp(10));LinearLayout card=column();card.setPadding(ui.dp(14),ui.dp(14),ui.dp(14),ui.dp(14));wrapper.addView(ui.listCard(card,14));
                 card.addView(ui.text(entry.label+" · "+android.text.format.Formatter.formatFileSize(OnlineSchemaActivity.this,entry.bytes),15,ui.ink,true));card.addView(ui.text(entry.path,12,ui.muted,false));TextView action=ui.text(OnlineSchemaLocal.canImport(entry)?"点击重新导入或删除":"点击查看或删除缓存",11,ui.accent,false);action.setPadding(0,ui.dp(6),0,0);card.addView(action);return wrapper;
             }
         };downloadsList.setAdapter(downloadsAdapter);downloadsList.setOnItemClickListener((p,v,index,id)->downloadActions(downloadsAdapter.getItem(index)));

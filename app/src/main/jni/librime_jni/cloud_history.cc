@@ -142,6 +142,10 @@ bool ValidCloudEntry(const std::string& code, const std::string& text) {
   return true;
 }
 
+std::string CloudHistoryDictionaryName(const std::string& schema) {
+  return DictionaryName(schema);
+}
+
 an<UserDictionary> OpenCloudHistory(const std::string& schema) {
   auto name = DictionaryName(schema);
   auto component = dynamic_cast<UserDictionaryComponent*>(

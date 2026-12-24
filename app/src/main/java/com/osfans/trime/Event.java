@@ -382,7 +382,8 @@ public class Event {
     private static boolean optionValue(String name) {
         return Config.CLOUD_INPUT_OPTION.equals(name) ? Config.isCloudInput()
                 : Config.AI_CLOUD_INPUT_OPTION.equals(name) ? Config.isAiCloudInput()
-                : Config.CLOUD_HISTORY_OPTION.equals(name) ? Config.isCloudHistory() : Rime.getRimeOption(name);
+                : Config.CLOUD_HISTORY_OPTION.equals(name) ? Config.isCloudHistory()
+                : Config.isKeyboardEffectToggle(name) ? Config.isKeyboardEffectEnabled(name) : Rime.getRimeOption(name);
     }
 
     private void parseLabel() {

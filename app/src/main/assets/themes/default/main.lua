@@ -5,6 +5,25 @@ description = "中文兔输入法内置默认主题，提供键盘布局、预�
 style = "light"
 local def_keyboard = "qwerty26"
 
+-- 持续粒子特效绘制于输入法窗口内；样式可调整密度、速度、风向、透明度和颜色。
+keyboard_effects = {
+    fullscreen = false,
+    touch_disturbance = true,
+    touch_radius = 126,
+    touch_strength = 145,
+    frame_rate = 30,
+    density = 0.55,
+    speed = 1.0,
+    wind = 0.10,
+    opacity = 0.72,
+    snow = { enabled = false, color = 0xffeff7ff, size = 2.5, speed = 0.75 },
+    rain = { enabled = false, color = 0xff8acbff, size = 2.2, speed = 1.0 },
+    starlight = { enabled = false, color = 0xfff6e9ac, size = 2.2, speed = 1.0 },
+    meteor = { enabled = false, color = 0xffffefb0, size = 2.2, speed = 0.75 },
+    firefly = { enabled = false, color = 0xffffd985, size = 3.2, speed = 0.65 },
+    sakura = { enabled = false, color = 0xfff5b8d1, size = 6.4, speed = 0.75 },
+}
+
 -- 按方案指定默认键盘；优先于 get_keyboard，仅对当前主题有效。
 -- 可按六种模式配置，例如 luna_pinyin = {["default"]="qwerty26", landscape="qwerty36"}。
 -- 空字符串表示自动匹配；未配置的模式沿继承链查找。
@@ -164,6 +183,14 @@ preset_keys = {
     Cloud_switch = { toggle = "cloud_input", send = "Mode_switch", states = { "云输入关", "云输入开" } },
     AI_cloud_switch = { toggle = "ai_cloud_input", send = "Mode_switch", states = { "AI云输入关", "AI云输入开" } },
     Cloud_history_switch = { toggle = "cloud_history", send = "Mode_switch", states = { "云词历史关", "云词历史开" } },
+    Keyboard_effects = { label = "键盘特效", send = "SETTINGS", option = "keyboard_effects" },
+    Keyboard_effect_snow = { toggle = "keyboard_effect_snow", send = "Mode_switch", states = { "飘雪关", "飘雪开" } },
+    Keyboard_effect_rain = { toggle = "keyboard_effect_rain", send = "Mode_switch", states = { "下雨关", "下雨开" } },
+    Keyboard_effect_starlight = { toggle = "keyboard_effect_starlight", send = "Mode_switch", states = { "星光关", "星光开" } },
+    Keyboard_effect_meteor = { toggle = "keyboard_effect_meteor", send = "Mode_switch", states = { "流星关", "流星开" } },
+    Keyboard_effect_firefly = { toggle = "keyboard_effect_firefly", send = "Mode_switch", states = { "萤火虫关", "萤火虫开" } },
+    Keyboard_effect_sakura = { toggle = "keyboard_effect_sakura", send = "Mode_switch", states = { "樱花关", "樱花开" } },
+    Keyboard_effect_fullscreen = { toggle = "keyboard_effect_fullscreen", send = "Mode_switch", states = { "全屏关", "全屏开" } },
     Cloud_settings = { label = "云输入设置", send = "SETTINGS", option = "cloud" },
 
     --候选过滤

@@ -44,6 +44,19 @@ final class PaletteProperties {
         }
     }
     private void glassPerformance(String p){bool(p,"glass_dynamic",true);for(Map.Entry<String,GlassFields.Field> e:GlassFields.PERFORMANCE.entrySet())num(p,e.getKey(),e.getValue().def);}
+    private void keyboardEffects(){
+        String p="keyboard_effects";
+        bool(p,"fullscreen",false);bool(p,"touch_disturbance",true);
+        num(p,"touch_radius",126);num(p,"touch_strength",145);
+        num(p,"frame_rate",30);num(p,"density",.55);num(p,"speed",1);num(p,"wind",.10);num(p,"opacity",.72);
+        String[] names={"snow","rain","starlight","meteor","firefly","sakura"};
+        long[] colors={0xffeff7ffL,0xff8acbffL,0xfff6e9acL,0xffffefb0L,0xffffd985L,0xfff5b8d1L};
+        double[] sizes={2.5,2.2,2.2,2.2,3.2,6.4};
+        for(int i=0;i<names.length;i++){
+            String child=p+"."+names[i];bool(child,"enabled",false);num(child,"color",colors[i]);
+            num(child,"size",sizes[i]);num(child,"speed",1);
+        }
+    }
     private void key(String p){
         bool(p,"liquid_glass glass_highlight_only",false);glassMaterial(p,false);
         background(p);shadow(p);textStyle(p,18);str(p,"gravity","center");num(p,"offset_x offset_y",0);edges(p+".padding");edges(p+".margins");feedback(p);
@@ -68,6 +81,7 @@ final class PaletteProperties {
         background("candidate.pressed");num("candidate.pressed","text_color",0xff000000L);textStyle("candidate.comment",12);num("candidate.comment.pressed","text_color",0xff000000L);
         background("candidate.expanded");background("toolbar");shadow("toolbar");
         glassPerformance("keyboard");
+        keyboardEffects();
         for(String p:new String[]{"candidate","toolbar"}){bool(p,"liquid_glass",false);bool(p,"glass_panel_effect",true);glassMaterial(p,false);glassPerformance(p);}
         for(String p:new String[]{"symbol","clipboard","candidate.expanded"}){bool(p,"glass_panel_styles",false);glassPerformance(p);}
         textStyle("candidate.expanded",22);textStyle("candidate.expanded.comment",12);background("candidate.expanded.pressed");num("candidate.expanded.pressed","text_color",0xff000000L);bool("candidate.expanded","liquid_glass glass_items",false);bool("candidate.expanded","glass_highlight_only",true);num("candidate.expanded.glass_item","corner_radius",12);glassMaterial("candidate.expanded.glass_item",false);
@@ -81,6 +95,8 @@ final class PaletteProperties {
         num("composition.key.hint","text_size",12);num("composition.key.hint","text_color",0xff000000L);str("composition.key.hint","font","");num("composition.key.pressed.hint","text_color",0xff000000L);
         str("toolbar.hide","text","▽");str("candidate.key","text","▽");str("candidate.expanded.filter_bar","gravity","left");bool("candidate.expanded.filter_bar","show",true);str("candidate.expanded.tool_bar","gravity","right");bool("toolbar","schema_switches",false);str("preedit","inline","none");str("composition","position","fixed");str("composition","movable","false");num("composition","min_length sticky_lines min_height line_spacing spacing border corner_radius",0);num("composition","max_length",5);num("composition","max_entries cloud_max_entries",-1);num("composition","min_width",10);num("composition","max_width",230);num("composition","max_height",400);num("composition","line_spacing_multiplier",1);bool("composition","all_phrases",false);bool("composition","use_cursor",true);
         for(LuaValue builtin:defaults)collectGlobals(builtin);
+        // Unset fixed choices follow runtime defaults, rather than the last sample palette.
+        str("preedit","inline","none");str("composition","position","fixed");
         collect("menu",MenuStyle.defaults(new LuaTable()),new IdentityHashMap<LuaValue,Boolean>(),0);
         for(String part:new String[]{"key","entry","schema","title"})fields.put("menu."+part+".corner_radii",LuaValue.NIL);
         glassPerformance("menu");
