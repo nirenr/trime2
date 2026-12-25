@@ -1,0 +1,283 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+package com.osfans.trime.keyboard;
+
+import android.app.Activity;
+import android.app.Instrumentation;
+import android.content.Intent;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.SystemClock;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.inputmethod.BaseInputConnection;
+import android.view.inputmethod.InputConnection;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import com.osfans.trime.Event;
+import com.osfans.trime.Key;
+import com.osfans.trime.TrimeService;
+import com.osfans.trime.candidate.CandidateView;
+import com.osfans.trime.core.CandidateItem;
+import com.osfans.trime.theme.KeyStyle;
+import com.osfans.trime.theme.Style;
+import com.osfans.trime.theme.ThemeManager;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import org.luaj.Globals;
+import org.luaj.LuaTable;
+
+/** Real Android candidate reuse and debounce checks; never sends handwriting to an AI service. */
+public final class AiHandwritingInstrumentation extends Instrumentation {
+    private Activity activity;
+    private LinearLayout host;
+    private CandidateView bar;
+    private AiHandwritingView handwriting;
+    private AiHandwritingView.InkCanvas ink;
+    private FakeService service;
+    private int checks, returns, automatic;
+    private int deleted, entered, voiceStarts, voiceReleases;
+    private int returnEvents;
+    private Event lastEvent;
+    private String actionLabel = "发送";
+    private long touchDown;
+
+    private final class FakeService extends TrimeService {
+        private final InputConnection input;
+        private String committed;
+        private int hides;
+        FakeService() { attachBaseContext(activity); input = new BaseInputConnection(new View(activity), false); }
+        @Override public InputConnection getCurrentInputConnection() { return input; }
+        @Override public void commitText(CharSequence text) { committed = text.toString(); }
+        @Override public void commitTextAndClearComposition(CharSequence text) { committed = text.toString(); }
+        @Override public void onKey(int keyCode, int mask) { if (keyCode == android.view.KeyEvent.KEYCODE_DEL) deleted++; if (keyCode == android.view.KeyEvent.KEYCODE_ENTER) entered++; }
+        @Override public void startVoiceInput() { voiceStarts++; }
+        @Override public void onUp(int keyCode) { if (keyCode == android.view.KeyEvent.KEYCODE_SPACE) voiceReleases++; }
+        @Override public String getActionLabel() { return actionLabel; }
+        @Override public void onEvent(Event event) { lastEvent = event; returnEvents++; }
+        @Override public void requestHideSelf(int flags) { hides++; }
+        @Override public boolean isRimeSwitcherMenu() { return false; }
+    }
+    interface Step { void run() throws Exception; }
+    private void check(boolean value, String text) { checks++; if (!value) throw new AssertionError(text); }
+    private void ui(Step work) throws Exception {
+        Throwable[] error = {null};
+        runOnMainSync(() -> { try { work.run(); } catch (Throwable e) { error[0] = e; } });
+        waitForIdleSync();
+        if (error[0] != null) throw new AssertionError(error[0]);
+    }
+    private static Object get(Object object, Class<?> type, String name) throws Exception {
+        Field field = type.getDeclaredField(name); field.setAccessible(true); return field.get(object);
+    }
+    private static void set(Object object, Class<?> type, String name, Object value) throws Exception {
+        Field field = type.getDeclaredField(name); field.setAccessible(true); field.set(object, value);
+    }
+    private void event(int action) {
+        long now = SystemClock.uptimeMillis();
+        if (action == MotionEvent.ACTION_DOWN) touchDown = now;
+        long eventTime = Math.max(now, touchDown + 1);
+        MotionEvent event = MotionEvent.obtain(touchDown, eventTime, action, 60, 60, 0);
+        try { ink.dispatchTouchEvent(event); } finally { event.recycle(); }
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) touchDown = 0;
+    }
+    private void longPress(View view) {
+        long now = SystemClock.uptimeMillis(); MotionEvent down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, 8, 8, 0);
+        try { view.dispatchTouchEvent(down); } finally { down.recycle(); }
+        view.performLongClick();
+        MotionEvent up = MotionEvent.obtain(now, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, 8, 8, 0);
+        try { view.dispatchTouchEvent(up); } finally { up.recycle(); }
+    }
+    private void words(String... words) throws Exception {
+        Method method = AiHandwritingView.class.getDeclaredMethod("showCandidateWords", List.class);
+        method.setAccessible(true); method.invoke(handwriting, Arrays.asList(words));
+    }
+    private View button(View view, String text) {
+        if (view instanceof KeyView && ((KeyView) view).getText().toString().equals(text)) return view;
+        if (view instanceof TextView && ((TextView) view).getText().toString().equals(text)) return view;
+        if (view instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) view).getChildCount(); i++) {
+            View found = button(((ViewGroup) view).getChildAt(i), text); if (found != null) return found;
+        }
+        return null;
+    }
+    private String buttonText(String text) {
+        View view = button(handwriting, text);
+        if (view instanceof KeyView) return ((KeyView) view).getText().toString();
+        if (view instanceof TextView) return ((TextView) view).getText().toString();
+        return null;
+    }
+    private void initialize() throws Exception {
+        check(getTargetContext().getPackageName().equals("com.nirenr.round"), "use an isolated package");
+        Globals theme = new Globals();
+        LuaTable presets = new LuaTable(), returnKey = new LuaTable(), actionLabels = new LuaTable();
+        returnKey.set("label", "action_labels"); returnKey.set("send", "Return");
+        presets.set("Return", returnKey); theme.set("preset_keys", presets);
+        actionLabels.set("none", "Default Enter"); actionLabels.set("send", "发送"); actionLabels.set("search", "搜索");
+        theme.set("action_labels", actionLabels);
+        set(null, ThemeManager.class, "mGlobals", theme); Key.presetKeys = presets;
+        LuaTable style = new LuaTable(), key = new LuaTable(), enter = new LuaTable(), candidate = new LuaTable();
+        key.set("text_color", 0xff172332); key.set("background", 0xfff4f7fa);
+        enter.set("text_color", 0xffc21445); enter.set("background", 0xfffbe2e9); enter.set("text_size", 19);
+        candidate.set("height", 48); candidate.set("text_size", 22); candidate.set("background", 0xffcceeff);
+        style.set("key", key); style.set("enter", enter); style.set("candidate", candidate);
+        set(null, ThemeManager.class, "mStyle", new Style(style));
+        activity = startActivitySync(new Intent().setClassName(getTargetContext(), "com.osfans.trime.logs.LogActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        ui(() -> {
+            service = new FakeService(); set(null, TrimeService.class, "sInstance", service);
+            host = new LinearLayout(activity); host.setOrientation(LinearLayout.VERTICAL);
+            bar = new CandidateView(service); host.addView(bar, new LinearLayout.LayoutParams(-1, 100));
+            handwriting = new AiHandwritingView(service, () -> returns++, bar);
+            host.addView(handwriting, new LinearLayout.LayoutParams(-1, 600));
+            activity.setContentView(host); handwriting.resume();
+            ink = (AiHandwritingView.InkCanvas) get(handwriting, AiHandwritingView.class, "ink");
+        });
+    }
+    private void candidates() throws Exception {
+        ui(() -> {
+            check(get(handwriting, AiHandwritingView.class, "candidateView") == bar, "uses the original candidate view");
+            check(bar.getParent() == host && bar.getToolbar().getParent() == bar, "toolbar and candidate bar stay in place");
+            check(bar.getToolbar().isShown(), "empty handwriting shows the original toolbar");
+            check("抬手 3 秒自动识别 · 也可点识别".contentEquals(
+                    ((TextView) get(handwriting, AiHandwritingView.class, "status")).getText()),
+                    "empty handwriting keeps the existing idle hint");
+            check(button(handwriting, "键盘") instanceof KeyView
+                    && button(handwriting, "空格") instanceof KeyView
+                    && button(handwriting, "删除") instanceof KeyView
+                    && "空格".equals(buttonText("空格"))
+                    && "删除".equals(buttonText("删除"))
+                    && "发送".equals(((KeyView) get(handwriting, AiHandwritingView.class, "recognize")).getText().toString()),
+                    "all four bottom actions use KeyView and show the empty-state labels");
+            KeyView enter = (KeyView) get(handwriting, AiHandwritingView.class, "recognize");
+            KeyStyle enterStyle = (KeyStyle) get(enter, KeyView.class, "mKeyStyle");
+            check(enterStyle.getTextColor() == 0xffc21445 && "enter".equals(((Key) get(handwriting, AiHandwritingView.class, "enterDefinition")).getStyle()),
+                    "Enter uses the standard KeyView and theme enter style");
+            button(handwriting, "删除").performClick(); check(deleted == 1, "empty delete key deletes from the input field");
+            enter.performClick();
+            check(returnEvents == 1 && lastEvent.getCode() == android.view.KeyEvent.KEYCODE_ENTER,
+                    "empty Enter dispatches the standard Return preset event");
+            actionLabel = "搜索"; enter.invalidateKey(); handwriting.refreshEnterLabel();
+            check("搜索".equals(enter.getText().toString()), "Enter action label refreshes when the host action changes");
+            actionLabel = "发送"; enter.invalidateKey(); handwriting.refreshEnterLabel();
+            button(handwriting, "空格").performClick(); check(" ".equals(service.committed), "empty space key commits a space");
+            longPress(button(handwriting, "空格"));
+            check(voiceStarts == 1 && voiceReleases == 1,
+                    "long pressing empty space starts speech and releasing stops the press-to-talk session");
+        });
+        ui(() -> {
+            button(handwriting, "空格").performClick();
+            check(" ".equals(service.committed), "a short space tap after voice input is not suppressed");
+            set(ink, AiHandwritingView.InkCanvas.class, "current", new android.graphics.Path());
+            check(!ink.isEmpty(), "a non-empty stroke activates handwriting actions");
+            Method refreshActions = AiHandwritingView.class.getDeclaredMethod("updateActionLabels");
+            refreshActions.setAccessible(true); refreshActions.invoke(handwriting);
+            int dispatchedBefore = returnEvents;
+            set(handwriting, AiHandwritingView.class, "active", false);
+            button(handwriting, "识别").performClick();
+            check(returnEvents == dispatchedBefore,
+                    "attached Return KeyView keeps handwriting action instead of sending Return on non-empty ink");
+            set(handwriting, AiHandwritingView.class, "active", true);
+            words("手", "写", "识", "别", "字", "额外");
+        });
+        ui(() -> {
+            KeyView undo = (KeyView) get(handwriting, AiHandwritingView.class, "undo");
+            KeyView clear = (KeyView) get(handwriting, AiHandwritingView.class, "clear");
+            KeyView recognize = (KeyView) get(handwriting, AiHandwritingView.class, "recognize");
+            check("撤销".contentEquals(undo.getText()) && "清空".contentEquals(clear.getText())
+                    && "识别".contentEquals(recognize.getText()),
+                    "non-empty ink keeps the three operation keys as KeyView and switches their labels: " + undo.getText() + "/" + clear.getText() + "/" + recognize.getText());
+            check(bar.getData().size() == 5, "five real candidates without engine pagination");
+            check(!bar.getToolbar().isShown(), "results replace the toolbar");
+            bar.showToolbarView(true); bar.show(); bar.update(); bar.show(0);
+            ArrayList<CandidateItem> engine = new ArrayList<>(); engine.add(new CandidateItem("engine")); bar.setData(engine);
+            check(bar.getData().size() == 5 && bar.getData().get(0).getText().equals("手"), "engine refreshes cannot replace handwriting candidates");
+            check(!bar.getToolbar().isShown(), "engine status cannot cover handwriting results");
+            bar.onClick(null); check(service.hides == 1, "candidate bar hide button hides the IME instead of expanding");
+            ViewGroup list = (ViewGroup) get(bar, CandidateView.class, "mListView");
+            Object holder = list.getClass().getMethod("findViewHolderForAdapterPosition", int.class).invoke(list, 0);
+            check(holder != null, "uses actual RecyclerView candidate cards");
+            ((View) holder.getClass().getField("itemView").get(holder)).performClick();
+            check("手".equals(service.committed), "clicking the existing candidate card commits the selected word");
+            check(bar.getData().isEmpty() && bar.getToolbar().isShown(), "commit clears candidates and restores toolbar");
+            button(handwriting, "键盘").performClick(); check(returns == 1, "bottom keyboard button returns to main keyboard");
+        });
+    }
+    private void reopen() throws Exception {
+        ui(() -> {
+            Object client = get(handwriting, AiHandwritingView.class, "client");
+            Object toolbar = bar.getToolbar(); long started = SystemClock.elapsedRealtime();
+            for (int i = 0; i < 20; i++) {
+                event(MotionEvent.ACTION_DOWN); event(MotionEvent.ACTION_UP); words("旧");
+                host.removeView(handwriting);
+                check(ink.isEmpty(), "detach clears private ink");
+                check(bar.getData().isEmpty(), "detach clears candidates");
+                check(!(Boolean) get(handwriting, AiHandwritingView.class, "disposed"), "detach keeps reusable view alive");
+                host.addView(handwriting, new LinearLayout.LayoutParams(-1, 600)); handwriting.resume();
+                check(get(handwriting, AiHandwritingView.class, "client") == client, "reopening reuses the recognition client");
+                check(bar.getToolbar() == toolbar && toolbar instanceof View && ((View) toolbar).getParent() == bar, "reopening never moves the toolbar");
+                if (i == 0) {
+                    int dispatchedBefore = returnEvents;
+                    set(handwriting, AiHandwritingView.class, "active", false);
+                    button(handwriting, "发送").performClick();
+                    check(returnEvents == dispatchedBefore,
+                            "reattaching Return KeyView restores the handwriting action listener");
+                    set(handwriting, AiHandwritingView.class, "active", true);
+                }
+            }
+            getBundle().putLong("twenty_reopens_ms", SystemClock.elapsedRealtime() - started);
+            check(!(Boolean) get(client, client.getClass(), "closed"), "temporary hiding does not close reusable networking");
+        });
+    }
+    private final Bundle metrics = new Bundle();
+    private Bundle getBundle() { return metrics; }
+    private void debounce() throws Exception {
+        ui(() -> {
+            set(handwriting, AiHandwritingView.class, "autoRecognize", (Runnable) () -> automatic++);
+            event(MotionEvent.ACTION_DOWN); event(MotionEvent.ACTION_UP);
+            check("3秒后开始自动识别，继续书写可重置".contentEquals(
+                    ((TextView) get(handwriting, AiHandwritingView.class, "status")).getText()),
+                    "lifting starts a visible three-second countdown");
+        });
+        SystemClock.sleep(1700);
+        ui(() -> { event(MotionEvent.ACTION_DOWN); event(MotionEvent.ACTION_UP); });
+        SystemClock.sleep(1200);
+        ui(() -> check(((TextView) get(handwriting, AiHandwritingView.class, "status")).getText()
+                        .toString().startsWith("2秒后开始自动识别") && automatic == 0,
+                "countdown changes to two seconds after a second stroke resets the deadline"));
+        SystemClock.sleep(1000);
+        ui(() -> check(((TextView) get(handwriting, AiHandwritingView.class, "status")).getText()
+                        .toString().startsWith("1秒后开始自动识别") && automatic == 0,
+                "countdown changes to one second before recognition"));
+        SystemClock.sleep(1200);
+        ui(() -> {
+            check(automatic == 1, "exactly one automatic task fires after lifting for three seconds");
+            event(MotionEvent.ACTION_DOWN); event(MotionEvent.ACTION_UP);
+            Handler handler = (Handler) get(handwriting, AiHandwritingView.class, "autoRecognizeHandler");
+            Runnable task = (Runnable) get(handwriting, AiHandwritingView.class, "countdownTick");
+            check(handler.hasCallbacks(task), "lifting schedules recognition");
+            event(MotionEvent.ACTION_DOWN); check(!handler.hasCallbacks(task), "touching down cancels recognition before lifting");
+            event(MotionEvent.ACTION_UP); button(handwriting, "撤销").performClick();
+            check(!handler.hasCallbacks(task), "undo cancels pending recognition");
+            event(MotionEvent.ACTION_DOWN); event(MotionEvent.ACTION_UP); button(handwriting, "清空").performClick();
+            check(!handler.hasCallbacks(task), "clear cancels pending recognition");
+            event(MotionEvent.ACTION_DOWN); event(MotionEvent.ACTION_UP); handwriting.pause();
+            check(!handler.hasCallbacks(task) && ink.isEmpty(), "hiding cancels pending recognition and clears ink");
+            handwriting.resume(); handwriting.dispose();
+            Object client = get(handwriting, AiHandwritingView.class, "client");
+            check((Boolean) get(client, client.getClass(), "closed"), "final disposal releases networking");
+        });
+    }
+    @Override public void onCreate(Bundle arguments) { super.onCreate(arguments); start(); }
+    @Override public void onStart() {
+        try {
+            initialize(); candidates(); reopen(); debounce();
+            metrics.putString("stream", "PASS " + checks + " handwriting candidate reuse, commit, reopen and three-second debounce checks; 20 reopens: " + metrics.getLong("twenty_reopens_ms") + " ms\n");
+            finish(Activity.RESULT_OK, metrics);
+        } catch (Throwable error) {
+            metrics.putString("stream", "FAILED after " + checks + ": " + android.util.Log.getStackTraceString(error)); finish(Activity.RESULT_CANCELED, metrics);
+        } finally {
+            try { ui(() -> { if (handwriting != null) handwriting.dispose(); if (activity != null) activity.finish(); set(null, TrimeService.class, "sInstance", null); }); } catch (Exception ignored) {}
+        }
+    }
+}

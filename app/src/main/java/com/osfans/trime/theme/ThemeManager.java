@@ -60,6 +60,7 @@ public class ThemeManager {
     private static InlineModeType mInlineModeType = null;
     private static AiClient mAiClient;
     private static AiClient mAsrClient;
+    private static AiClient mHandwritingClient;
 
     public static ResourceFinder getFinder() {
         return mResourceFinder;
@@ -166,6 +167,7 @@ public class ThemeManager {
         Key.presetKeys = getPresetKeys();
         loadAiClient();
         loadAsrClient();
+        loadHandwritingClient();
         //Style candidate = getStyle().getStyle("candidate");
         //Rime.setRimeOption("_hide_candidate",!candidate.get("show").optboolean(true));
         //Style comment = getStyle().getStyle("candidate").getStyle("comment");
@@ -274,11 +276,21 @@ public class ThemeManager {
         String theme = TextUtils.isEmpty(mLoadedThemeName) ? Config.getTheme() : mLoadedThemeName;
         File base = new File(Config.getThemeDir(theme), "styles/" + name + "/main.lua");
         boolean localFile = base.isFile();
+        // A legacy theme may fall back to a bundled palette without defining style_base.
+        // In that case use the bundled base as well, without changing the active theme.
+        LuaValue styleTheme=mGlobals;
+        if(!localFile && !mGlobals.get("style_base").istable()) {
+            Globals bundled=newThemeGlobals();
+            LuaValue themeChunk=bundled.loadfilex("themes/default/main.lua");
+            if(!themeChunk.isfunction())throw new IllegalStateException("内置公共样式不可读取");
+            themeChunk.call();styleTheme=bundled;
+        }
         String path = localFile ? base.getAbsolutePath() : "themes/default/styles/" + name + "/main.lua";
         LuaTable color = newStyleTable();
         LuaValue chunk = mGlobals.loadfilex(path, color);
         if (!chunk.isfunction()) throw new IllegalStateException("样式 Lua 文件不可读取：" + chunk);
         chunk.call();
+        StyleBase.apply(color, styleTheme);
         if (localFile) {
             try {
                 LuaPatchManager.applyFileWithUpdate(mGlobals, color, base,
@@ -292,8 +304,10 @@ public class ThemeManager {
                 chunk = mGlobals.loadfilex(base.getAbsolutePath(), color);
                 if (!chunk.isfunction()) throw new IllegalStateException("样式 Lua 文件不可读取：" + chunk);
                 chunk.call();
+                StyleBase.apply(color, styleTheme);
             }
         }
+        StyleBase.fillMissing(color, styleTheme);
         return color;
     }
 
@@ -535,11 +549,32 @@ public class ThemeManager {
         }
     }
 
+    private static void loadHandwritingClient() {
+        mHandwritingClient = null;
+        LuaValue config = mGlobals.get("ahw_config");
+        if (!config.istable()) return;
+        LuaValue baseUrl = config.get("base_url"), model = config.get("model"), key = config.get("key");
+        if (!baseUrl.isstring() || baseUrl.length() == 0 || !model.isstring() || model.length() == 0
+                || !key.isstring() || key.length() == 0) return;
+        mHandwritingClient = new AiClient(baseUrl.tojstring(), key.tojstring());
+        mHandwritingClient.setModel(model.tojstring());
+        LuaValue prompt = config.get("prompt"), system = config.get("system_prompt"), extra = config.get("extra_params");
+        if (prompt.isstring() && prompt.length() > 0) mHandwritingClient.setPrompt(prompt.tojstring());
+        if (system.isstring() && system.length() > 0) mHandwritingClient.setSystemPrompt(system.tojstring());
+        if (extra.isstring()) mHandwritingClient.setExtraParams(extra.tojstring());
+        else if (extra.istable()) mHandwritingClient.setExtraParams(org.luaj.android.json.encode(extra));
+    }
+
     public static AiClient getAiClient() {
         return mAiClient;
     }
 
     public static AiClient getAsrClient() {
         return mAsrClient;
+    }
+
+    /** Dedicated multimodal client for handwriting; never falls back to the chat client. */
+    public static AiClient getHandwritingClient() {
+        return mHandwritingClient;
     }
 }

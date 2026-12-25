@@ -1,194 +1,166 @@
+-- 公共布局由主题 main.lua 的 style_base 提供；此处保留颜色、资源及本配色的独立差异。
 name = "雅白·中国红"
 author = "Gemini"
 version = "1.0"
 description = "雅白与中国红搭配的键盘样式。"
 
--- 全局背景：雅白色（宣纸感）
-background = 0xfff5f5f5
+style_inherit = true
 
--- 1. 键盘基础配置
-keyboard = {
-    height = 240,
-    background = 0xfff5f5f5
-}
+background = 0xFFF5F5F5
 
--- 2. 默认按键样式
+-- 键盘
+keyboard = { background = 0xFFF5F5F5 }
+
+-- 普通按键
 key = {
-    -- 文字颜色：深炭灰（比纯黑更高级）
-    text_color = 0xff333333,
+    background = 0xFFFFFFFF,
+    text_color = 0xFF333333,
     text_size = 22,
-    -- 按键背景：极浅灰（区分于大背景）
-    background = 0xffffffff,
-    elevation = 2,
     corner_radius = 8,
-    -- 阴影颜色：浅灰色阴影
-    shadow_color = 0x22000000
+    elevation = 2,
+    shadow_color = 0x22000000,
+    margins = { top = 2, bottom = 3 },
+    pressed = {
+        background = 0xFFD32F2F,
+        text_color = 0xFFFFFFFF,
+        shadow_color = 0x44D32F2F,
+        scale_x = 0.96,
+        scale_y = 0.96,
+        translation_z = 2,
+        hint = { text_color = 0xFFEEEEEE },
+        long_click = { text_color = 0xFFEEEEEE },
+    },
+    hint = { text_color = 0xFF999999, text_size = 11 },
+    long_click = { text_color = 0xFF999999, text_size = 11 },
 }
 
-key.margins = {
-    left=2, top=2, right=2, bottom=3
-}
-
-key.hint = {
-    text_color = 0xff999999,
-    text_size = 11
-}
-
-key.long_click = {
-    text_color = 0xff999999,
-    text_size = 11
-}
-
--- 按键按下状态：激发出鲜艳的朱砂红
-key.pressed = {
-    scale_x = 0.96,
-    scale_y = 0.96,
-    translation_z = 2,
-    -- 按下变为朱红色
-    background = 0xffd32f2f,
-    text_color = 0xffffffff,
-    shadow_color = 0x44d32f2f,
-    hint = { text_color = 0xffeeeeee },
-    long_click = { text_color = 0xffeeeeee }
-}
-
--- 3. 特殊按键派生
+-- 空格键
 space = table.clone(key)
+space.background = 0xFFFAFAFA
 space.text_size = 18
--- 空格键略深一点点
-space.background = 0xfffafafa
 
--- 回车键：核心红色点缀
-enter = table.clone(key)
-enter.text_size = 18
-enter.background = 0xffd32f2f
-enter.text_color = 0xffffffff
-enter.pressed.background = 0xffb71c1c
+-- 回车键
+enter = table.clone(space)
+enter.background = 0xFFD32F2F
+enter.text_color = 0xFFFFFFFF
+enter.pressed.background = 0xFFB71C1C
 
+-- 备用回车键
 enter2 = table.clone(enter)
-enter2.corner_radius = 32
+enter2.corner_radius = nil
 
--- 功能键：使用浅灰色区分
-functional = table.clone(key)
-functional.text_size = 18
-functional.background = 0xffeeeeee
-functional.pressed.background = 0xffd32f2f
+-- 功能键
+functional = table.clone(space)
+functional.background = 0xFFEEEEEE
 
--- 4. 符号面板
-symbol = {
-    background = 0xfff5f5f5,
-    text_size = 22,
-    text_color = 0xff333333,
-    indicator_color = 0xffd32f2f
-}
-symbol.key = table.clone(key)
-symbol.key.background = 0xffeeeeee
-symbol.key.pressed = table.clone(key.pressed)
-
--- 5. 候选栏与候选面板
+-- 候选栏
 candidate = {
-    height = 48,
-    background = 0xfff5f5f5,
+    background = 0xFFF5F5F5,
+    text_color = 0xFF333333,
     text_size = 22,
-    text_color = 0xff333333,
     elevation = 0,
+    height = 48,
+    pressed = { background = 0x22D32F2F, text_color = 0xFFD32F2F, corner_radius = 4 },
+    key = {
+        background = 0xFFF5F5F5,
+        text_color = 0xFF333333,
+        text_size = 22,
+        corner_radius = 8,
+        elevation = 0,
+        shadow_color = 0x22000000,
+        margins = { left = 2, top = 2, right = 2, bottom = 3 },
+        pressed = table.clone(key.pressed),
+        hint = { text_color = 0xFF999999, text_size = 11 },
+        long_click = { text_color = 0xFF999999, text_size = 11 },
+    },
+    comment = { text_color = 0xFF999999, text_size = 12 },
+    expanded = {
+        background = 0xFFFFFFFF,
+        text_color = 0xFF333333,
+        text_size = 22,
+        elevation = 0,
+        height = 48,
+        pressed = { background = 0x22D32F2F, text_color = 0xFFD32F2F, corner_radius = 4 },
+        key = {
+            background = 0xFFF0F0F0,
+            text_color = 0xFF333333,
+            text_size = 22,
+            corner_radius = 8,
+            elevation = 1,
+            shadow_color = 0x22000000,
+            margins = { left = 2, top = 2, right = 2, bottom = 3 },
+            pressed = table.clone(key.pressed),
+            hint = { text_color = 0xFF999999, text_size = 11 },
+            long_click = { text_color = 0xFF999999, text_size = 11 },
+        },
+        comment = { text_color = 0xFF999999, text_size = 12 },
+    },
 }
 
-candidate.pressed = {
-    background = 0x22d32f2f, -- 浅红色的选中反馈
-    text_color = 0xffd32f2f, -- 文字变红
-    corner_radius = 4,
-}
-
-candidate.comment = {
-    text_size = 12,
-    text_color = 0xff999999
-}
-
--- 候选按键（数字键或展开按键）
-candidate.key = table.clone(key)
-candidate.key.background = 0xfff5f5f5
-candidate.key.elevation = 0
-candidate.key.pressed = table.clone(key.pressed)
-
--- 展开面板
-candidate.expanded = table.clone(candidate)
-candidate.expanded.background = 0xffffffff
-candidate.expanded.key = table.clone(candidate.key)
-candidate.expanded.key.background = 0xfff0f0f0
-candidate.expanded.key.elevation = 1
-
--- 6. 扩展组件
-clipboard = table.clone(candidate.expanded)
-clipboard.item = table.clone(key)
-clipboard.item.text_size = 14
-clipboard.item.padding = { left=4, top=4, right=4, bottom=4 }
-
+-- 工具栏
 toolbar = table.clone(candidate)
-toolbar.keys = {"F4", "Mode_switch", "Keyboard_clipboard"}
-toolbar.key = table.clone(candidate.key)
-toolbar.key.text_color = 0xffd32f2f -- 工具栏图标为朱砂红
-toolbar.key.text_size = 22
+toolbar.key.text_color = 0xFFD32F2F
+toolbar.key.elevation = nil
 
--- 7. 预编辑区 (拼音串样式)
--- 预编辑文字与悬浮窗口共用不透明底色，避免受当前应用底色影响。
-preedit = {
-    text_size = 18, text_color = 0xFF333333, background = 0xFFFFFFFF,
-    corner_radius = 8, inline = "none"
-}
+-- 预编辑
+preedit = { background = 0xFFFFFFFF, text_color = 0xFF333333, corner_radius = 8, inline = "none" }
+
+-- 悬浮窗口
 composition = {
-    show = true, text_size = preedit.text_size, text_color = preedit.text_color,
-    background = preedit.background,
-    position = "fixed", movable = "false",
-    min_length = 8, max_length = 10, max_entries = -1, cloud_max_entries = 0,
-    sticky_lines = 0, all_phrases = false, use_cursor = true,
-    min_width = 40, min_height = 0, max_width = 230, max_height = 400,
-    padding = { left = 5, top = 5, right = 5, bottom = 5 },
-    line_spacing = 0, line_spacing_multiplier = 1.2, spacing = 1,
-    border = 0, corner_radius = 8,
-    pressed = { text_color = 0xFF333333, background = 0xFFDEDEDE },
+    background = 0xFFFFFFFF,
+    text_color = 0xFF333333,
+    text_size = 18,
+    padding = {},
+    show = true,
+    pressed = { background = 0xFFDEDEDE, text_color = 0xFF333333 },
     key = {
-        text_color = preedit.text_color, text_size = 18, background = 0x00000000,
+        background = 0x00000000,
+        text_color = 0xFF333333,
+        text_size = 18,
+        pressed = { background = 0xFFDEDEDE, text_color = 0xFF333333, hint = { text_color = 0xFF333333, text_size = 12 } },
         hint = { text_color = 0xFF6C6C6C, text_size = 12 },
-        pressed = { text_color = 0xFF333333, background = 0xFFDEDEDE,
-            hint = { text_color = 0xFF333333, text_size = 12 } }
     },
+    cloud_max_entries = 0,
+    use_cursor = true,
     window = {
-        { start = "", move = "✎ ", ["end"] = "" },
-        { start = "", composition = "%s", ["end"] = "", letter_spacing = 0 },
-        { start = "\n", label = "%s.", candidate = "%s", comment = " %s",
-            ["end"] = "", sep = " " }
-    }
+        { ["end"] = "", move = "✎ ", start = "" },
+        { composition = "%s", ["end"] = "", letter_spacing = 0, start = "" },
+        { comment = " %s", candidate = "%s", ["end"] = "", label = "%s.", sep = " ", start = "\n" },
+    },
 }
 
--- 8. 布局计算
-height = keyboard.height + candidate.height
+-- 符号面板
+symbol = table.clone(candidate)
+symbol.elevation = nil
+symbol.height = nil
+symbol.pressed = nil
+symbol.key.background = 0xFFEEEEEE
+symbol.key.elevation = 2
+symbol.comment = nil
+symbol.expanded = nil
+symbol.indicator_color = 0xFFD32F2F
 
--- 方案开关与自定义按钮共用 menu.key，位置可在菜单按钮管理中调整。
+-- 剪贴板
+clipboard = table.clone(toolbar.expanded)
+clipboard.item = {
+    background = 0xFFFFFFFF,
+    text_color = 0xFF333333,
+    corner_radius = 8,
+    elevation = 2,
+    shadow_color = 0x22000000,
+    margins = { bottom = 3 },
+    padding = { left = 4, top = 4, right = 4, bottom = 4 },
+    pressed = table.clone(key.pressed),
+    hint = { text_color = 0xFF999999, text_size = 11 },
+    long_click = { text_color = 0xFF999999, text_size = 11 },
+}
+
+-- 菜单面板
 menu = {
-    background = keyboard.background or background,
-    column_count = 4,
-    spacing = 4,
-    padding = 6,
-    item_height = 48,
-    icon_size = 24,
-    show_labels = true,
-    expand_schema_switches = true,
-    key = {
-        background = key.background,
-        text_color = key.text_color,
-        text_size = 12,
-        corner_radius = 6,
-        pressed = { background = key.pressed.background, text_color = key.pressed.text_color },
-    },
-    keys = {
-        { label = "剪贴板", send = "Eisu_toggle", select = "clipboard" },
-        { label = "常用语", send = "Eisu_toggle", select = "phrase" },
-        { label = "符号", send = "Eisu_toggle", select = "symbols" },
-        { label = "单手", send = "Mode_switch", toggle = "small_mode" },
-        { label = "悬浮", send = "Mode_switch", toggle = "float_mode" },
-        { label = "脚本", send = "SETTINGS", option = "scripts" },
-        { label = "工具", send = "SETTINGS", option = "tools" },
-        { label = "设置", send = "SETTINGS" },
-    },
+    background = 0xFFF5F5F5,
+    key = { background = 0xFFFFFFFF, text_color = 0xFF333333, pressed = { background = 0xFFD32F2F, text_color = 0xFFFFFFFF } },
+
 }
+
+-- 总高度随公共键盘和候选栏尺寸重新计算。
+height = (keyboard.height or 240) + (candidate.height or 48)

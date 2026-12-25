@@ -2,6 +2,7 @@ package com.osfans.trime.editor;
 
 import org.luaj.LuaValue;
 import org.luaj.LuaTable;
+import com.osfans.trime.theme.StyleBase;
 import java.util.*;
 
 /** Non-mutating projection of the renderer's explicit Style/KeyStyle fallback rules. */
@@ -18,7 +19,7 @@ final class PaletteResolver {
     private static final Set<String> KEY_STYLES=new HashSet<>(Arrays.asList("key","space","enter","enter2","functional","candidate","candidate.comment","composition","toolbar.key","toolbar.hide","composition.key","candidate.key","candidate.expanded.key","popup.key","symbol.key","symbol.text","clipboard.key","clipboard.item","clipboard.phrase","candidate.expanded","candidate.expanded.comment","symbol.tab_bar","symbol.tool_bar","clipboard.tab_bar","clipboard.tool_bar","candidate.expanded.filter_bar","candidate.expanded.tool_bar","symbol.tool_bar.key","clipboard.tool_bar.key","candidate.expanded.tool_bar.key","candidate.expanded.filter_bar.key"));
     private static final Set<String> KEY_CHILDREN=new HashSet<>(Arrays.asList("pressed","hint","long_click","preview","mask","up","down","left","right"));
     private static final Set<String> DIRECTIONS=new HashSet<>(Arrays.asList("up","down","left","right"));
-    private static final Set<String> PATH_IGNORED_ROOTS=new HashSet<>(Arrays.asList("_G","math","string","table","coroutine","bit32","package"));
+    private static final Set<String> PATH_IGNORED_ROOTS=new HashSet<>(Arrays.asList("_G","math","string","table","coroutine","bit32","package","style_base","style_overrides"));
     private String fallback(String p) {
         if(extraKeys.contains(p)&&!p.equals("key"))return "key";
         switch(p) {
@@ -150,6 +151,6 @@ final class PaletteResolver {
     AliasIndex aliasIndex(){AliasIndex index=new AliasIndex(root);return index.dynamic?null:index;}
     private String join(List<String> paths){StringBuilder b=new StringBuilder();for(String p:paths){if(b.length()>0)b.append(" / ");b.append(p);}return b.toString();}
     String origin(String p) {Result r=resolve(p);return origin(p,r,paths(r.owner));}
-    String origin(String p,Result r,List<String> aliases) {if(p.startsWith("menu.")&&!r.value.isnil()&&r.owner.isnil())return "内置菜单默认值 / 继承值";if(r.value.isnil())return "未设置 · 建议值（非实际默认值）";int i=p.lastIndexOf('.');String parent=i<0?"":p.substring(0,i),field=i<0?p:p.substring(i+1);if(r.owner==rawPath(parent)){return aliases.size()>1?"共享引用 · "+join(aliases):"当前独立定义";}return aliases.isEmpty()?"继承 / 动态值":"继承自 "+aliases.get(0)+"."+field;}
+    String origin(String p,Result r,List<String> aliases) {String shared=StyleBase.sourcePath(root,p);if(shared!=null)return "继承自主题公共样式 · "+shared;if(p.startsWith("menu.")&&!r.value.isnil()&&r.owner.isnil())return "内置菜单默认值 / 继承值";if(r.value.isnil())return "未设置 · 建议值（非实际默认值）";int i=p.lastIndexOf('.');String parent=i<0?"":p.substring(0,i),field=i<0?p:p.substring(i+1);if(r.owner==rawPath(parent)){return aliases.size()>1?"共享引用 · "+join(aliases):"当前独立定义";}return aliases.isEmpty()?"继承 / 动态值":"继承自 "+aliases.get(0)+"."+field;}
     String sourcePath(String p) {Result r=resolve(p);List<String> aliases=paths(r.owner);int i=p.lastIndexOf('.');return aliases.isEmpty()?null:aliases.get(0)+"."+p.substring(i+1);}
 }

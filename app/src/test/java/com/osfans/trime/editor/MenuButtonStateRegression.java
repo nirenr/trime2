@@ -285,6 +285,13 @@ public final class MenuButtonStateRegression {
         LuaTable settings = new LuaTable(); MenuButtonConfig.add(settings, "cloud_settings", oldTheme);
         LuaValue settingsAction = com.osfans.trime.keyboard.MenuKeyState.action(settings.get(1), oldTheme);
         check(settingsAction.get("send").tojstring().equals("SETTINGS") && settingsAction.get("option").tojstring().equals("cloud"), "cloud settings action retained");
+        LuaTable handwriting = new LuaTable(); MenuButtonConfig.add(handwriting, "ai_handwriting", oldTheme);
+        LuaValue handwritingAction = MenuKeyState.action(handwriting.get(1), oldTheme);
+        check(handwritingAction.get("send").tojstring().equals("SETTINGS")
+                        && handwritingAction.get("option").tojstring().equals("ai_handwriting"),
+                "AI handwriting quick-add opens the test keyboard");
+        check(MenuButtonConfig.items(handwriting, oldTheme).get(0).label.equals("AI手写识别（测试）"),
+                "AI handwriting quick-add keeps its menu label");
         System.out.println("PASS " + checks + " menu button checks");
     }
 }

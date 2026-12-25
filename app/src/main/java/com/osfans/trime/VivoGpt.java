@@ -148,6 +148,31 @@ public class VivoGpt {
                 .post(RequestBody.create(okhttp3.MediaType.parse("application/json"),data.toString())).build());
     }
 
+    /** Multimodal BlueLM request used by the opt-in AI handwriting test keyboard. */
+    public static Call handwritingCall(OkHttpClient client, String system, byte[] jpeg) throws Exception {
+        return handwritingCall(client, system, "识别这次书写，只返回约定的候选 JSON。", jpeg);
+    }
+
+    public static Call handwritingCall(OkHttpClient client, String system, String prompt, byte[] jpeg) throws Exception {
+        if (TextUtils.isEmpty(appId) || TextUtils.isEmpty(appKey))
+            throw new IllegalStateException("BlueLM not configured in this build");
+        String path="/vivogpt/completions";
+        String query="requestId="+UUID.randomUUID();
+        String image="data:image/JPEG;base64,"+Base64.encodeToString(jpeg,Base64.NO_WRAP);
+        JSONArray messages=new JSONArray();
+        messages.put(new JSONObject().put("role","system").put("content",system));
+        messages.put(new JSONObject().put("role","user").put("content",image).put("contentType","image"));
+        messages.put(new JSONObject().put("role","user").put("content",TextUtils.isEmpty(prompt) ? "识别这次书写，只返回约定的候选 JSON。" : prompt).put("contentType","text"));
+        JSONObject data=new JSONObject().put("model","BlueLM-Vision-Aid")
+                .put("sessionId",UUID.randomUUID().toString()).put("messages",messages)
+                .put("extra",new JSONObject().put("enable_thinking",false));
+        HashMap<String,String> headers=generateAuthHeaders(appId,appKey,"POST",path,query);
+        headers.put("Content-Type","application/json");
+        return client.newCall(new Request.Builder().url("https://api-ai.vivo.com.cn"+path+"?"+query)
+                .headers(Headers.of(headers))
+                .post(RequestBody.create(okhttp3.MediaType.parse("application/json"),data.toString())).build());
+    }
+
     private static String generateRandomString(int len) {
         String chars = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
         Random rnd = new Random();

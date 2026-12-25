@@ -33,6 +33,7 @@ import com.osfans.trime.theme.ThemeManager;
 import org.luaj.LuaValue;
 
 import java.util.ArrayList;
+import java.util.function.Consumer;
 
 public class CandidateView extends LinearLayout implements View.OnClickListener {
 
@@ -44,6 +45,8 @@ public class CandidateView extends LinearLayout implements View.OnClickListener 
     private ToolbarView mToolbarView;
     private LinearLayout root;
     private View candidatePanel;
+    private Consumer<CandidateItem> mCustomCandidateSelected;
+    private int mCustomCandidatesVersion;
 
     public CandidateView(@NonNull Context context) {
         super(context);
@@ -134,7 +137,9 @@ public class CandidateView extends LinearLayout implements View.OnClickListener 
     }
     @Override
     public void onClick(View v) {
-        if (mAdapter.getItemCount()>0)
+        if (mCustomCandidateSelected != null)
+            mTrime.requestHideSelf(0);
+        else if (mAdapter.getItemCount()>0)
             mTrime.showExtractedCandidatesView(true);
         else
             mTrime.requestHideSelf(0);
@@ -142,6 +147,7 @@ public class CandidateView extends LinearLayout implements View.OnClickListener 
 
 
     public void update() {
+        if (mCustomCandidateSelected != null) return;
         if (mTrime.isRimeSwitcherMenu()) {
             showSwitcherMenu();
             return;
@@ -158,6 +164,7 @@ public class CandidateView extends LinearLayout implements View.OnClickListener 
     }
 
     public void show() {
+        if (mCustomCandidateSelected != null) return;
         if (mTrime.isRimeSwitcherMenu()) {
             showSwitcherMenu();
             return;
@@ -184,6 +191,7 @@ public class CandidateView extends LinearLayout implements View.OnClickListener 
     }
 
     public void show(int idx) {
+        if (mCustomCandidateSelected != null) return;
         if (mTrime.isRimeSwitcherMenu()) {
             showSwitcherMenu();
             return;
@@ -239,6 +247,7 @@ public class CandidateView extends LinearLayout implements View.OnClickListener 
     }
 
     public void showToolbarView(boolean b) {
+        if (mCustomCandidateSelected != null) b = mAdapter.getItemCount() == 0;
         if (mToolbarView == null) {
             mToolbarView = new ToolbarView(getContext());
             addView(mToolbarView, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -278,9 +287,33 @@ public class CandidateView extends LinearLayout implements View.OnClickListener 
     }
 
     public void setData(ArrayList<CandidateItem> data) {
+        if (mCustomCandidateSelected != null) return;
         if (mTrime.isRimeSwitcherMenu())
             mAdapter.setMenuData(data, Rime.getHighlightRimeCandidate());
         else mAdapter.setData(data);
+    }
+
+    /** Temporarily owns the existing bar; engine updates cannot replace these candidates. */
+    public void setCustomCandidates(ArrayList<CandidateItem> data, Consumer<CandidateItem> selected) {
+        mCustomCandidateSelected = selected;
+        final int version = ++mCustomCandidatesVersion;
+        final ArrayList<CandidateItem> items = new ArrayList<>(data);
+        Runnable update = new Runnable() {
+            @Override public void run() {
+                if (version != mCustomCandidatesVersion) return;
+                if (mListView.isComputingLayout()) { mListView.post(this); return; }
+                mAdapter.setCustomCandidates(items, selected);
+                mListView.scrollToPosition(0);
+                showToolbarView(items.isEmpty());
+                mHide.setContentDescription(selected == null ? "更多候选" : "收起键盘");
+                announceCandidate(0);
+            }
+        };
+        update.run();
+    }
+
+    public void clearCustomCandidates() {
+        if (mCustomCandidateSelected != null) setCustomCandidates(new ArrayList<>(), null);
     }
 
     public int getIdx() {

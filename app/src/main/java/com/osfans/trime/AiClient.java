@@ -58,6 +58,52 @@ public class AiClient {
         return client.newCall(request);
     }
 
+    /** A cancellable image request for the handwriting keyboard, isolated from chat history. */
+    public Call handwritingCall(OkHttpClient client, String system, byte[] jpeg) {
+        return handwritingCall(client, system, "识别这次书写，只返回约定的候选 JSON。", jpeg);
+    }
+
+    public Call handwritingCall(OkHttpClient client, String system, String prompt, byte[] jpeg) {
+        JsonObject json = new JsonObject();
+        if (mExtraParams != null && !mExtraParams.trim().isEmpty())
+            mergeJsonObject(json, JsonParser.parseString(mExtraParams).getAsJsonObject());
+        json.addProperty("model", mModel);
+        json.addProperty("stream", false);
+        json.addProperty("n", 1);
+        if (!json.has("max_tokens") && !json.has("max_completion_tokens"))
+            json.addProperty("max_tokens", 384);
+        JsonArray messages = new JsonArray();
+        JsonObject instruction = new JsonObject();
+        instruction.addProperty("role", "system");
+        instruction.addProperty("content", system);
+        messages.add(instruction);
+        JsonArray content = new JsonArray();
+        JsonObject text = new JsonObject();
+        text.addProperty("type", "text");
+        text.addProperty("text", prompt == null || prompt.isEmpty() ? "识别这次书写，只返回约定的候选 JSON。" : prompt);
+        content.add(text);
+        JsonObject image = new JsonObject();
+        image.addProperty("type", "image_url");
+        JsonObject imageUrl = new JsonObject();
+        imageUrl.addProperty("url", "data:image/jpeg;base64," + Base64.encodeToString(jpeg, Base64.NO_WRAP));
+        image.add("image_url", imageUrl);
+        content.add(image);
+        JsonObject user = new JsonObject();
+        user.addProperty("role", "user");
+        user.add("content", content);
+        messages.add(user);
+        json.add("messages", messages);
+        HttpUrl address = HttpUrl.parse(baseUrl);
+        if (address == null) throw new IllegalArgumentException("Invalid AI URL");
+        HttpUrl.Builder url = address.newBuilder();
+        if (!address.encodedPath().endsWith("/chat/completions"))
+            url.addPathSegment("chat").addPathSegment("completions");
+        if (address.host().endsWith("googleapis.com")) url.addQueryParameter("key", apiKey);
+        return client.newCall(new Request.Builder().url(url.build())
+                .header("Authorization", "Bearer " + apiKey)
+                .post(RequestBody.create(json.toString(), MediaType.get("application/json; charset=utf-8"))).build());
+    }
+
     public void setModel(String model) {
         mModel = model;
     }
@@ -65,6 +111,10 @@ public class AiClient {
     public void setSystemPrompt(String systemPrompt) {
         mSystemPrompt = systemPrompt;
     }
+
+    public String getSystemPrompt() { return mSystemPrompt; }
+
+    public String getPrompt() { return mPrompt; }
 
     public void setPrompt(String prompt) {
         mPrompt = prompt;

@@ -99,6 +99,7 @@ final class MenuButtonConfig {
         all.add(stateChoice("ai_cloud","AI云输入开关","ai_cloud_input","AI云输入关","AI云输入开"));
         all.add(stateChoice("cloud_history","云词历史翻译器开关","cloud_history","云词历史关","云词历史开"));
         all.add(choice("cloud_settings","云输入设置","云输入设置","SETTINGS","cloud",null,null));
+        all.add(choice("ai_handwriting","AI手写识别（测试）","AI手写识别（测试）","SETTINGS","ai_handwriting",null,null));
         all.add(choice("keyboard_effects","键盘特效","键盘特效","SETTINGS","keyboard_effects",null,null));
         all.add(stateChoice("effect_snow","飘雪","keyboard_effect_snow","飘雪关","飘雪开"));
         all.add(stateChoice("effect_rain","键盘下雨","keyboard_effect_rain","下雨关","下雨开"));

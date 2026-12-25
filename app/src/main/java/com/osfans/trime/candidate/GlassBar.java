@@ -7,14 +7,14 @@ import com.osfans.trime.keyboard.LiquidGlassFrameLayout;
 import com.osfans.trime.theme.Style;
 
 /** 两栏共享的玻璃外壳；不处理点击、滚动或输入业务。 */
-final class GlassBar {
+public final class GlassBar {
     private GlassBar() {}
 
     static void configure(LiquidGlassFrameLayout glass, Style style) {
         glass.configure(style);
     }
 
-    static View wrap(View content, Style style) {
+    public static View wrap(View content, Style style) {
         if (!style.get("liquid_glass").optboolean(false)) return content;
         LiquidGlassFrameLayout panel = new LiquidGlassFrameLayout(content.getContext());
         configure(panel, style);

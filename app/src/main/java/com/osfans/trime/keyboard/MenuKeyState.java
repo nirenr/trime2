@@ -98,7 +98,7 @@ public final class MenuKeyState {
         String send=string(action,"send"),select=string(action,"select"),option=string(action,"option"),toggle=string(action,"toggle");
         if(send.equals("SETTINGS")){
             if(!select.isEmpty())return select;
-            switch(option){case "theme":return "主题";case "color":return "样式";case "schema":return "输入方案";case "group":return "方案组";case "keyboard":return "键盘";case "scripts":return "脚本";case "tools":return "工具";case "cloud":return "云输入设置";case "keyboard_effects":return "键盘特效";default:return "设置";}
+            switch(option){case "theme":return "主题";case "color":return "样式";case "schema":return "输入方案";case "group":return "方案组";case "keyboard":return "键盘";case "scripts":return "脚本";case "tools":return "工具";case "cloud":return "云输入设置";case "ai_handwriting":return "AI手写识别（测试）";case "keyboard_effects":return "键盘特效";default:return "设置";}
         }
         if(send.equals("Eisu_toggle")){switch(select){case "clipboard":return "剪贴板";case "phrase":return "常用语";case "symbols":return "符号";default:if(!select.isEmpty())return select;}}
         if(toggle.equals("small_mode"))return "单手";if(toggle.equals("float_mode"))return "悬浮";

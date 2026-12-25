@@ -306,6 +306,7 @@ public class TrimeService extends InputMethodService {
 
     @Override
     public void onFinishInput() {
+        if(mRootInputView!=null)mRootInputView.hideAiHandwritingView();
         mInputSessionActive = false;
         if (mRime != null) mRime.setCloudHistoryPrivate(true);
         clearCloudInput();
@@ -331,7 +332,7 @@ public class TrimeService extends InputMethodService {
     @Override
     public void onWindowHidden() {
         clearCloudInput();
-        if(mRootInputView!=null)mRootInputView.hideMenu();
+        if(mRootInputView!=null){mRootInputView.hideMenu();mRootInputView.hideAiHandwritingView();}
         mHardwareInput = false;
         boolean hadHardwareCandidates = mHardwareCandidatesShown;
         mHardwareCandidatesShown = false;
@@ -761,6 +762,7 @@ public class TrimeService extends InputMethodService {
 
     @Override
     public void onStartInput(EditorInfo attribute, boolean restarting) {
+        if(mRootInputView!=null)mRootInputView.hideAiHandwritingView();
         if(!restarting&&mRootInputView!=null)mRootInputView.hideMenu();
         mPhysicalKeyboardKnown = false;
         // Function.printStackTrace("onStartInput");
@@ -982,6 +984,9 @@ public class TrimeService extends InputMethodService {
                     switch (event.getOption()) {
                         case "cloud":
                             com.osfans.trime.cloud.CloudInputActivity.open(this);
+                            break;
+                        case "ai_handwriting":
+                            if (mRootInputView != null) mRootInputView.showAiHandwritingView();
                             break;
                         case "keyboard_effects":
                             showKeyboardEffectsMenu();
@@ -1629,6 +1634,13 @@ public class TrimeService extends InputMethodService {
     // 8. 输入法操作辅助 (Input Helpers)
     public void selectCandidate(int index) {
         mRime.selectCandidate(index);
+    }
+
+    /** Starts the configured system or cloud speech recognizer from a keyboard key gesture. */
+    public void startVoiceInput() {
+        if (!isActive()) return;
+        if (mSpeech == null) mSpeech = new Speech(this);
+        mSpeech.start();
     }
 
     public void selectPagedCandidate(int index) {

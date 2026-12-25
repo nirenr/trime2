@@ -45,6 +45,7 @@ import com.osfans.trime.keyboard.KeyView;
 import com.osfans.trime.keyboard.KeyPreviewLayer;
 import com.osfans.trime.keyboard.KeyboardEffectsView;
 import com.osfans.trime.keyboard.MenuKeyboardView;
+import com.osfans.trime.keyboard.AiHandwritingView;
 import com.osfans.trime.keyboard.SymbolsKeyboardView;
 import com.osfans.trime.theme.Style;
 import com.osfans.trime.theme.ThemeManager;
@@ -81,6 +82,7 @@ public class RootInputView extends FrameLayout implements KeyPreviewLayer.Host {
     private final Matrix mResizeMatrix = new Matrix();
     private View mCustomView;
     private MenuKeyboardView mMenuView;
+    private AiHandwritingView mAiHandwritingView;
     private boolean mShowExtractedCandidatesView;
     private final Handler mHandler = new Handler(Looper.getMainLooper());
     private final TrimeService mService;
@@ -121,6 +123,7 @@ public class RootInputView extends FrameLayout implements KeyPreviewLayer.Host {
 
     /** 服务销毁不等同于 View 暂时离开窗口；这里只在服务真正销毁时调用。 */
     public void dispose() {
+        if (mAiHandwritingView != null) { mAiHandwritingView.dispose(); mAiHandwritingView = null; }
         if (mKeyboardEffects != null) { mKeyboardEffects.dispose(); mKeyboardEffects = null; }
         if (mBackgroundBlur != null) { mBackgroundBlur.dispose(); mBackgroundBlur = null; }
         if (mPreedit != null) mPreedit.disposeBackgroundBlur();
@@ -164,6 +167,7 @@ public class RootInputView extends FrameLayout implements KeyPreviewLayer.Host {
     @SuppressLint({"ClickableViewAccessibility", "AppCompatCustomView"})
     private void initView(@NonNull Context context) {
         if (!isActive()) return;
+        if (mAiHandwritingView != null) { mAiHandwritingView.dispose(); mAiHandwritingView = null; }
         if (mKeyboardEffects != null) { mKeyboardEffects.dispose(); mKeyboardEffects = null; }
         if (mBackgroundBlur != null) { mBackgroundBlur.dispose(); mBackgroundBlur = null; }
         if (mPreedit != null) mPreedit.disposeBackgroundBlur();
@@ -856,7 +860,7 @@ public class RootInputView extends FrameLayout implements KeyPreviewLayer.Host {
     private final Matrix mOnlineAnchorMatrix = new Matrix();
     private void positionOnlineCandidates() {
         if (!isActive() || mOnlineCandidates == null || mOnlineCandidates.getVisibility() != VISIBLE) return;
-        if (isMenuVisible()) { mOnlineCandidates.showResults(false); return; }
+        if (isMenuVisible() || isAiHandwritingVisible()) { mOnlineCandidates.showResults(false); return; }
         View anchor = mCandidatesOnly ? mHardwareBar : mCenterLayout;
         if (anchor == null) return;
         com.osfans.trime.ui.ViewCoordinates.toGlobal(this, mOnlineMatrix);
@@ -876,12 +880,12 @@ public class RootInputView extends FrameLayout implements KeyPreviewLayer.Host {
     public void setCloudCandidates(String key, java.util.List<String> words) {
         if (!isActive() || mOnlineCandidates == null) return;
         mOnlineCandidates.setCandidates(key, words);
-        mOnlineCandidates.showResults(!isMenuVisible());
+        mOnlineCandidates.showResults(!isMenuVisible()&&!isAiHandwritingVisible());
     }
     public void setAiCloudCandidates(String key, java.util.List<String> words) {
         if (!isActive() || mOnlineCandidates == null) return;
         mOnlineCandidates.setAiCandidates(key, words);
-        mOnlineCandidates.showResults(!isMenuVisible());
+        mOnlineCandidates.showResults(!isMenuVisible()&&!isAiHandwritingVisible());
     }
 
     private void positionHardwarePreedit() {
@@ -995,7 +999,7 @@ public class RootInputView extends FrameLayout implements KeyPreviewLayer.Host {
         if(schemes)mMenuView.showSchemes();
     }
 
-    public boolean menuBack(){if(!isMenuVisible())return false;mMenuView.back();return true;}
+    public boolean menuBack(){if(isAiHandwritingVisible()){hideAiHandwritingView();return true;}if(!isMenuVisible())return false;mMenuView.back();return true;}
 
     public void hideMenu(){
         if(mMenuView==null)return;
@@ -1004,7 +1008,7 @@ public class RootInputView extends FrameLayout implements KeyPreviewLayer.Host {
         if(mCustomView==view){mCustomView=null;mInputViewRoot.setVisibility(VISIBLE);}
         if(mCandidatesOnly&&mCandidateView!=null)mCandidateView.setVisibility(VISIBLE);
         if(mPreedit!=null){mHandler.post(mComposingRunnable);mHandler.post(mCloudRunnable);}
-        if (mOnlineCandidates != null) mOnlineCandidates.showResults(true);
+        if (mOnlineCandidates != null) mOnlineCandidates.showResults(!isAiHandwritingVisible());
     }
 
     public void refreshMenu(){if(isMenuVisible())mMenuView.requestRefresh();}
@@ -1015,9 +1019,53 @@ public class RootInputView extends FrameLayout implements KeyPreviewLayer.Host {
         if(isMenuVisible())mMenuView.showEffects();
     }
 
+    /** Opens the opt-in AI handwriting test keyboard inside the IME window. */
+    public void showAiHandwritingView(){
+        if(!isActive())return;
+        if(isAiHandwritingVisible())return;
+        if(mCandidatesOnly){android.widget.Toast.makeText(getContext(),"请先展开软键盘再使用手写识别",android.widget.Toast.LENGTH_SHORT).show();return;}
+        showExtractedCandidatesView(false);showSymbolsView(false);showClipboardView(false);showCustomView(null);
+        if(mAiHandwritingView==null)
+            mAiHandwritingView=new AiHandwritingView(mService,this::returnToMainKeyboard,mCandidateView);
+        showCustomView(mAiHandwritingView);
+        mAiHandwritingView.resume();
+        mPreedit.setVisibility(INVISIBLE);mCloud.setVisibility(INVISIBLE);
+        if(mOnlineCandidates!=null)mOnlineCandidates.showResults(false);
+    }
+
+    public boolean isAiHandwritingVisible(){return mAiHandwritingView!=null&&mCustomView==mAiHandwritingView;}
+
+    public void hideAiHandwritingView(){
+        if(!isAiHandwritingVisible())return;
+        AiHandwritingView view=mAiHandwritingView;view.pause();
+        if(view.getParent() instanceof ViewGroup)((ViewGroup)view.getParent()).removeView(view);
+        mCustomView=null;
+        mInputView.setVisibility(VISIBLE);
+        mInputViewRoot.setVisibility(VISIBLE);
+        if(mPreedit!=null){mHandler.post(mComposingRunnable);mHandler.post(mCloudRunnable);}
+        if(mOnlineCandidates!=null)mOnlineCandidates.showResults(!isMenuVisible());
+        updateCandidate();
+    }
+
+    /** Return from the handwriting keyboard to this schema's normal keyboard without hiding the IME. */
+    private void returnToMainKeyboard(){
+        hideAiHandwritingView();
+        if(!isActive())return;
+        if(mCustomView!=null){
+            if(mCustomView.getParent()==mCenterLayout)mCenterLayout.removeView(mCustomView);
+            mCustomView=null;
+        }
+        if(mInputView!=null)mInputView.setVisibility(VISIBLE);
+        if(mInputViewRoot!=null)mInputViewRoot.setVisibility(VISIBLE);
+        if(mCandidateView!=null)showToolbarView(!Rime.isComposing()&&!Rime.hasMenu());
+        requestLayout();
+        invalidate();
+    }
+
     public void showCustomView(View keyboardView) {
         if (mPreviewLayer != null) mPreviewLayer.clear();
         if (mCandidatesOnly && keyboardView != null) return;
+        if(keyboardView!=mAiHandwritingView)hideAiHandwritingView();
         if(keyboardView!=mMenuView)hideMenu();
         if (mCustomView != null) {
             mCenterLayout.removeView(mCustomView);
@@ -1029,6 +1077,14 @@ public class RootInputView extends FrameLayout implements KeyPreviewLayer.Host {
         }
         ViewParent parent = keyboardView.getParent();
         if (parent instanceof ViewGroup) ((ViewGroup) parent).removeView(keyboardView);
+        if (keyboardView == mAiHandwritingView) {
+            // Keep the existing candidate/toolbar row in place; only replace the keyboard body.
+            mInputView.setVisibility(GONE);
+            mInputViewRoot.addView(keyboardView, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+            mInputViewRoot.setVisibility(VISIBLE);
+            return;
+        }
         mCenterLayout.addView(mCustomView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         mInputViewRoot.setVisibility(View.GONE);
     }
@@ -1122,7 +1178,7 @@ public class RootInputView extends FrameLayout implements KeyPreviewLayer.Host {
             if (!isActive()) return;
             String s = mLastComposingText;
 
-            if(isMenuVisible()){mPreedit.setVisibility(INVISIBLE);return;}
+            if(isMenuVisible()||isAiHandwritingVisible()){mPreedit.setVisibility(INVISIBLE);return;}
 
             if (TextUtils.isEmpty(s)) {
                 mPreedit.setVisibility(View.INVISIBLE);
@@ -1171,7 +1227,7 @@ public class RootInputView extends FrameLayout implements KeyPreviewLayer.Host {
             if (!isActive()) return;
             // 这里的 s 直接取最新的 mLastCloudText
             String s = mLastCloudText;
-            if(isMenuVisible()){mCloud.setVisibility(INVISIBLE);return;}
+            if(isMenuVisible()||isAiHandwritingVisible()){mCloud.setVisibility(INVISIBLE);return;}
             mCloud.setText(s);
 
             if (TextUtils.isEmpty(s)) {
@@ -1214,6 +1270,8 @@ public class RootInputView extends FrameLayout implements KeyPreviewLayer.Host {
         mHandler.post(() -> {
             if (!isActive()) return;
             if("menu".equals(id)){showMenu(false);return;}
+            if(AiHandwritingView.KEYBOARD_ID.equals(id)){showAiHandwritingView();return;}
+            hideAiHandwritingView();
             hideMenu();
             if (mCustomView != null) {
                 mCenterLayout.removeView(mCustomView);

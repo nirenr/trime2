@@ -42,12 +42,14 @@ public class FlexboxCandidateAdapter extends RecyclerView.Adapter<FlexboxCandida
     private final ArrayList<CandidateItem> mData;
     private final KeyStyle mCandidateStyle;
     private final KeyStyle mCommentStyle;
+    private final KeyStyle mFeedbackStyle;
     private boolean mIsLoading;
 
     public FlexboxCandidateAdapter(ArrayList<CandidateItem> data) {
         this.mData = data;
         KeyStyle bar = ThemeManager.getStyle().getKeyStyle("candidate");
         KeyStyle expanded = bar.getKeyStyle("expanded", bar);
+        mFeedbackStyle=expanded;
         mCandidateStyle = expanded.getBoolean("glass_panel_styles", false) ? expanded : bar;
         mCommentStyle = mCandidateStyle.getKeyStyle("comment",mCandidateStyle);
     }
@@ -144,10 +146,12 @@ public class FlexboxCandidateAdapter extends RecyclerView.Adapter<FlexboxCandida
         }
 
         // 在这里只设置一次监听器
+        CandidateFeedback.bind(holder.itemView);
         holder.itemView.setOnClickListener(v -> {
             int position = holder.getBindingAdapterPosition(); // 获取当前实时位置
             if (position != RecyclerView.NO_POSITION && mData != null) {
                 CandidateItem item = mData.get(position);
+                CandidateFeedback.play(v, mFeedbackStyle);
                 if (item.getIndex() == -1) {
                     TrimeService.getInstance().commitTextAndClearComposition(item.getText());
                     TrimeService.getInstance().setCandidates(null);

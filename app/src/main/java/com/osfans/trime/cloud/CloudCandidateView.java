@@ -11,6 +11,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.Window;
 import com.osfans.trime.theme.Style;
+import com.osfans.trime.candidate.CandidateFeedback;
 import com.osfans.trime.theme.ThemeManager;
 import com.osfans.trime.ui.RoundedLayout;
 import java.util.Collections;
@@ -31,6 +32,7 @@ public final class CloudCandidateView extends RoundedLayout.Text {
     }
     public CloudCandidateView(Context context, Style style, Window window, Pick pick) {
         super(context); this.pick = pick;
+        CandidateFeedback.bind(this);
         int configured = style.getInt("cloud_max_entries", 0);
         limit = configured == 0 ? 3 : configured < 0 ? 8 : Math.min(8, configured);
         setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, style.getTextSize(18));
@@ -72,7 +74,7 @@ public final class CloudCandidateView extends RoundedLayout.Text {
             String word = entries.get(i); int start = text.length(); text.append(word);
             final String owner = key;
             text.setSpan(new ClickableSpan() {
-                @Override public void onClick(View view) { pick.accept(ai, owner, word); }
+                @Override public void onClick(View view) { CandidateFeedback.play(view,CandidateFeedback.style()); pick.accept(ai, owner, word); }
                 @Override public void updateDrawState(TextPaint paint) { paint.setColor(getCurrentTextColor()); paint.setUnderlineText(false); }
             }, start, text.length(), Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
         }

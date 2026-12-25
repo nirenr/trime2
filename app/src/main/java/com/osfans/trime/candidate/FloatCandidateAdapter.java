@@ -130,10 +130,12 @@ public class FloatCandidateAdapter extends RecyclerView.Adapter<FloatCandidateAd
             }
         });
         // 在这里只设置一次监听器
+        CandidateFeedback.bind(holder.itemView);
         holder.itemView.setOnClickListener(v -> {
             int position = holder.getBindingAdapterPosition(); // 获取当前实时位置
             if (position != RecyclerView.NO_POSITION && mData != null) {
                 CandidateItem item = mData.get(position);
+                CandidateFeedback.play(v, mCandidateStyle);
                 if (item.getIndex() == -1) {
                     TrimeService.getInstance().commitText(item.getText());
                     TrimeService.getInstance().setCandidates(null);

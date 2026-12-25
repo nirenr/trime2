@@ -31,7 +31,8 @@ final class PaletteGroupSnapshot {
             List<String> paths=r.value.isnil()?Collections.emptyList():index!=null?index.paths(r.owner):aliases.computeIfAbsent(r.owner,resolver::paths);
             Field row=new Field(p,r.value,resolver.origin(p,r,paths));
             fields.put(p,row);full.add(row);
-            boolean isDefined=!r.value.isnil()||PaletteChoices.forPath(p)!=null||p.startsWith("keyboard_effects.")||p.equals("corner_radius")||p.equals("corner_radii")||p.equals("background_blur")||p.equals("composition.background_blur");
+            boolean feedback=p.matches("candidate(\\.expanded)?\\.(sound_enabled|sound_effect|vibration_enabled|vibration_effect\\.[1-9][0-9]*\\.[1-9][0-9]*)");
+            boolean isDefined=!r.value.isnil()||feedback||PaletteChoices.forPath(p)!=null||p.startsWith("keyboard_effects.")||p.equals("corner_radius")||p.equals("corner_radii")||p.equals("background_blur")||p.equals("composition.background_blur");
             if(!isDefined&&(p.endsWith("background_blur_radius")||p.endsWith("background_blur_fallback_color"))){
                 int last=p.lastIndexOf('.');
                 isDefined=resolver.value((last<0?"":p.substring(0,last+1))+"background_blur").optboolean(false);

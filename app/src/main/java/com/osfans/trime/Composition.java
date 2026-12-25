@@ -47,6 +47,7 @@ import android.widget.TextView;
 
 import com.androlua.LuaBitmapDrawable;
 import com.osfans.trime.candidate.CandidatesManager;
+import com.osfans.trime.candidate.CandidateFeedback;
 import com.osfans.trime.core.CandidateItem;
 import com.osfans.trime.core.Rime;
 import com.osfans.trime.core.RimeProto;
@@ -102,6 +103,7 @@ public class Composition extends RoundedLayout.Text {
     public Composition(Context context) {
         super(context);
         reset();
+        CandidateFeedback.bind(this);
     }
 
 
@@ -335,6 +337,7 @@ public class Composition extends RoundedLayout.Text {
 
         @Override
         public void onClick(View tv) {
+            CandidateFeedback.play(tv,CandidateFeedback.style());
             TrimeService.getInstance().commitTextAndClearComposition(index);
         }
 
@@ -374,6 +377,7 @@ public class Composition extends RoundedLayout.Text {
         @Override
         public void onClick(View tv) {
             TrimeService.getInstance().commitTextAndClearComposition(index);
+            CandidateFeedback.play(tv,CandidateFeedback.style());
             TrimeService.getInstance().addCloud(index);
             if(!TextUtils.isEmpty(comment))
                 TrimeService.getInstance().addCloud(index,comment);
@@ -416,6 +420,7 @@ public class Composition extends RoundedLayout.Text {
 
         @Override
         public void onClick(View tv) {
+            CandidateFeedback.play(tv,CandidateFeedback.style());
             TrimeService.getInstance().selectPagedCandidate(index);
         }
 

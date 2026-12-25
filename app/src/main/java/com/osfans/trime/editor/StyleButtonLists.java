@@ -1,6 +1,8 @@
 package com.osfans.trime.editor;
 
 import java.util.HashSet;
+import java.util.IdentityHashMap;
+import com.osfans.trime.theme.StyleBase;
 import java.util.Set;
 import org.luaj.LuaTable;
 import org.luaj.LuaValue;
@@ -14,8 +16,9 @@ final class StyleButtonLists {
     interface Edit { void apply(LuaTable list); }
     private StyleButtonLists() {}
     static boolean contains(String path){for(String p:PATHS)if(path.equals(p)||path.startsWith(p+"."))return true;return false;}
-    static boolean supports(String path){for(String p:PATHS)if(p.equals(path))return true;return false;}
-    static String[] defaults(String path){
+    static String logical(String path){return path.startsWith("style_base.")?path.substring("style_base.".length()):path;}
+    static boolean supports(String path){path=logical(path);for(String p:PATHS)if(p.equals(path))return true;return false;}
+    static String[] defaults(String path){path=logical(path);
         if(MENU.equals(path))return new String[]{"Keyboard_clipboard","Keyboard_phrase","Keyboard_symbols","Mode_small","Mode_float","Settings"};
         if(TOOLBAR.equals(path))return new String[0];
         if(CANDIDATE.equals(path))return new String[]{"hide","page_up","page_down","char_filter"};
@@ -26,10 +29,10 @@ final class StyleButtonLists {
     static LuaValue configured(LuaValue root,String path){return new PaletteResolver(root).value(path);}
     static LuaTable read(LuaValue root,String path){
         LuaValue value=configured(root,path);if(value.istable())return value.checktable();
-        if(MENU.equals(path))return com.osfans.trime.keyboard.MenuStyle.defaultKeys();
+        if(MENU.equals(logical(path)))return com.osfans.trime.keyboard.MenuStyle.defaultKeys();
         LuaTable list=new LuaTable();int i=1;for(String key:defaults(path))list.rawset(i++,LuaValue.valueOf(key));return list;
     }
-    static String fixedLabel(String path,String name){
+    static String fixedLabel(String path,String name){path=logical(path);
         if(TOOLBAR.equals(path)||MENU.equals(path))return null;
         switch(name){case "hide":return "△";case "page_up":return "⇑";case "page_down":return "⇓";case "char_filter":return CANDIDATE.equals(path)?"全/单":null;default:return null;}
     }
@@ -62,12 +65,36 @@ final class StyleButtonLists {
         if(list!=own)parent.rawset(field,list);
         edit.apply(list);checkSequence(list);checkFixedButtons(path,list);
     }
+    static String themeSource(LuaValue root,String path){
+        if(!StyleBase.enabled(root)||!path.equals(MENU)&&!path.equals(TOOLBAR))return null;
+        String source="style_base."+path;
+        return StyleBase.at(root,source).istable()?source:null;
+    }
+    static String origin(LuaValue root,String path){
+        String source=StyleBase.sourcePath(root,path);
+        if(source!=null)return "继承自主题公共样式 · "+source;
+        if(themeSource(root,path)!=null)return "当前样式独立列表 · 覆盖主题公共列表";
+        return configured(root,path).isnil()?"内置默认列表":"当前独立定义";
+    }
+    /** Copy the entire list so an unchanged detach can be serialized and frozen. */
+    static void detach(LuaValue root,String path){
+        apply(root,path,list->{});
+        int dot=path.lastIndexOf('.');LuaValue parent=new PaletteResolver(root).rawPath(path.substring(0,dot));
+        parent.rawset(path.substring(dot+1),copyTree(read(root,path),new IdentityHashMap<>()));
+    }
+    private static LuaValue copyTree(LuaValue value,IdentityHashMap<LuaValue,LuaTable> copies){
+        if(!value.istable())return value;
+        LuaTable existing=copies.get(value);if(existing!=null)return existing;
+        LuaTable out=copy(value);copies.put(value,out);
+        for(LuaValue key:value.checktable().keys())out.rawset(key,copyTree(value.rawget(key),copies));
+        return out;
+    }
     private static void checkSequence(LuaTable list){
         int n=list.length();for(int i=1;i<=n;i++)if(list.rawget(i).isnil())throw new IllegalArgumentException("按钮列表含空槽，请使用源码编辑");
         for(LuaValue k:list.keys())if(k.isint()&&k.toint()>n)throw new IllegalArgumentException("按钮列表不是连续数组，请使用源码编辑");
     }
     private static void checkFixedButtons(String path,LuaTable list){
-        if(TOOLBAR.equals(path))return;Set<String> seen=new HashSet<>();
+        if(TOOLBAR.equals(logical(path)))return;Set<String> seen=new HashSet<>();
         for(int i=1;i<=list.length();i++){LuaValue e=list.rawget(i);if(e.type()!=LuaValue.TSTRING)continue;String key=e.tojstring();
             if(fixedLabel(path,key)!=null&&!seen.add(key))throw new IllegalArgumentException("内置按钮不能重复添加："+key);}
     }

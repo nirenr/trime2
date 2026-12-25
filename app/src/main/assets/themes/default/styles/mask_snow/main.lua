@@ -1,141 +1,318 @@
--- 透明 GIF 按下遮罩；背景、导航区和单手侧边使用同一主色。
+-- 公共布局由主题 main.lua 的 style_base 提供；此处保留颜色、资源及本配色的独立差异。
 name = "霜蓝 · 轻雪"
 author = "Trime"
 version = "1.0"
 description = "轻雪飘落动态遮罩，轻触播放，松手柔和淡出。"
-background = 0xFFDDE8F0
-keyboard = { height = 240, background = 0xFFDDE8F0 }
 
+style_inherit = true
+
+background = 0xFFDDE8F0
+
+-- 键盘
+keyboard = { background = 0xFFDDE8F0 }
+
+-- 普通按键
 key = {
-    background = 0xFFF6FAFD, text_color = 0xFF34556C, text_size = 21,
-    corner_radius = 10, elevation = 2, shadow_color = 0x244A728A,
-    margins = { left = 2, top = 3, right = 2, bottom = 4 },
-    press_animation_duration = 70, release_animation_duration = 150,
-    long_click_time = 1000, repeat_click_time = 200,
-    hint = { text_color = 0xFF7591A5, text_size = 10 },
-    long_click = { text_color = 0xFF7591A5, text_size = 10 },
+    background = 0xFFF6FAFD,
+    text_color = 0xFF34556C,
+    text_size = 21,
+    corner_radius = 10,
+    elevation = 2,
+    shadow_color = 0x244A728A,
+    margins = { bottom = 4 },
+    press_animation_duration = 70,
+    release_animation_duration = 150,
+    long_click_time = 1000,
+    repeat_click_time = 200,
     pressed = {
-        background = 0xFFC7DDEB, text_color = 0xFF34556C,
-        scale_x = 0.97, scale_y = 0.97, translation_z = 8,
-        mask = {
-            show = true, background = "snow.gif",
-            width = 108, height = 130, scale_x = 1, scale_y = 1,
-            translation_x = 0, translation_y = -24, translation_z = 2,
-            press_animation_duration = 45, release_animation_duration = 950
-        }
+        background = 0xFFC7DDEB,
+        text_color = 0xFF34556C,
+        translation_z = 8,
+        mask = { background = "snow.gif", width = 108, height = 130, release_animation_duration = 950 },
     },
     preview = {
-        background = 0xFFF6FAFD, text_color = 0xFF34556C, text_size = 27,
-        corner_radius = 12, elevation = 5, shadow_color = 0x244A728A,
-        scale_x = 1.15, scale_y = 1.15
-    }
+        background = 0xFFF6FAFD,
+        text_color = 0xFF34556C,
+        text_size = 27,
+        elevation = 5,
+        shadow_color = 0x244A728A,
+        scale_x = 1.15,
+        scale_y = 1.15,
+    },
+    hint = { text_color = 0xFF7591A5, text_size = 10 },
+    long_click = { text_color = 0xFF7591A5, text_size = 10 },
 }
+
+-- 空格键
 space = table.clone(key)
-space.text_size = 16
 space.background = 0xFFD1E0EB
+space.text_size = nil
+space.corner_radius = nil
 space.preview = nil
-enter = table.clone(key)
+
+-- 回车键
+enter = table.clone(space)
 enter.background = 0xFF477F9F
 enter.text_color = 0xFFFFFFFF
-enter.text_size = 16
-enter.preview = nil
+enter.corner_radius = 10
 enter.pressed.background = 0xFF437DA4
 enter.pressed.text_color = 0xFFFFFFFF
+
+-- 备用回车键
 enter2 = table.clone(enter)
-functional = table.clone(key)
-functional.text_size = 16
-functional.background = 0xFFD1E0EB
-functional.preview = nil
 
--- 面板控件没有按下遮罩；面板按键沿用相同配色。
-local function panelKey()
-    local k = table.clone(key)
-    k.preview = nil
-    k.pressed.mask = { show = false }
-    k.text_size = 16
-    k.elevation = 0
-    return k
-end
-candidate = {
-    height = 48, background = 0xFFDDE8F0, text_color = 0xFF34556C, text_size = 20,
-    comment = { text_color = 0xFF7591A5, text_size = 10 },
-    pressed = { background = 0xFFC7DDEB, text_color = 0xFF34556C, corner_radius = 8 },
-    key = panelKey()
-}
-candidate.key.background = 0x00000000
-candidate.expanded = table.clone(candidate)
-candidate.expanded.key = panelKey()
-candidate.expanded.tool_bar = { gravity = "right", key = panelKey() }
-candidate.expanded.filter_bar = { gravity = "left", key = panelKey() }
-symbol = {
-    background = 0xFFDDE8F0, text_color = 0xFF34556C, text_size = 20,
-    indicator_color = 0xFF437DA4,
-    key = panelKey(), text = panelKey(),
-    tab_bar = { background = 0xFFDDE8F0, text_color = 0xFF7591A5,
-        pressed = { text_color = 0xFF437DA4 } },
-    tool_bar = { gravity = "right", key = panelKey() }
-}
-clipboard = table.clone(symbol)
-clipboard.item = panelKey()
-clipboard.item.text_size = 15
-clipboard.item.padding = { left = 10, top = 8, right = 10, bottom = 8 }
-clipboard.phrase = table.clone(clipboard.item)
-popup = { background = 0xFFDDE8F0, corner_radius = 12, elevation = 6,
-    column_count = 5, key = table.clone(key) }
-toolbar = {
-    height = 44, background = 0xFFDDE8F0, schema_switches = false,
-    keys = { { label = "菜单", send = "Menu" }, "Mode_switch", "Keyboard_clipboard" },
-    key = panelKey(), hide = panelKey()
-}
-toolbar.key.background = 0x00000000
-toolbar.hide.background = 0x00000000
-toolbar.key.padding = { left = 8, top = 0, right = 8, bottom = 0 }
--- 预编辑文字与悬浮窗口共用不透明底色，避免受当前应用底色影响。
-preedit = {
-    text_size = 18, text_color = 0xFF34556C, background = 0xFFF6FAFD,
-    corner_radius = 8, inline = "none"
-}
-composition = {
-    show = true, text_size = preedit.text_size, text_color = preedit.text_color,
-    background = preedit.background,
-    position = "fixed", movable = "false",
-    min_length = 8, max_length = 10, max_entries = -1, cloud_max_entries = 0,
-    sticky_lines = 0, all_phrases = false, use_cursor = true,
-    min_width = 40, min_height = 0, max_width = 230, max_height = 400,
-    padding = { left = 5, top = 5, right = 5, bottom = 5 },
-    line_spacing = 0, line_spacing_multiplier = 1.2, spacing = 1,
-    border = 0, corner_radius = 8,
-    pressed = { text_color = 0xFF34556C, background = 0xFFD7E0E6 },
+-- 功能键
+functional = table.clone(space)
+functional.corner_radius = 10
+
+-- 弹出键盘
+popup = {
+    background = 0xFFDDE8F0,
     key = {
-        text_color = preedit.text_color, text_size = 18, background = 0x00000000,
-        hint = { text_color = 0xFF6A8395, text_size = 12 },
-        pressed = { text_color = 0xFF34556C, background = 0xFFD7E0E6,
-            hint = { text_color = 0xFF34556C, text_size = 12 } }
+        background = 0xFFF6FAFD,
+        text_color = 0xFF34556C,
+        shadow_color = 0x244A728A,
+        margins = {},
+        press_animation_duration = 70,
+        release_animation_duration = 150,
+        pressed = { background = 0xFFC7DDEB, text_color = 0xFF34556C, mask = table.clone(key.pressed.mask) },
+        preview = { background = 0xFFF6FAFD, text_color = 0xFF34556C, shadow_color = 0x244A728A },
+        hint = { text_color = 0xFF7591A5 },
+        long_click = { text_color = 0xFF7591A5 },
     },
-    window = {
-        { start = "", move = "✎ ", ["end"] = "" },
-        { start = "", composition = "%s", ["end"] = "", letter_spacing = 0 },
-        { start = "\n", label = "%s.", candidate = "%s", comment = " %s",
-            ["end"] = "", sep = " " }
-    }
 }
 
-height = keyboard.height + candidate.height
-menu = {
-    background = 0xFFDDE8F0, column_count = 4, spacing = 4, padding = 6,
-    item_height = 48, icon_size = 24, show_labels = true,
-    expand_schema_switches = true,
-    key = { background = 0xFFF6FAFD, text_color = 0xFF34556C, text_size = 12,
-        corner_radius = 8, elevation = 2, shadow_color = 0x244A728A,
-        pressed = { background = 0xFFC7DDEB, text_color = 0xFF34556C } },
-    keys = {
-        { label = "剪贴板", send = "Eisu_toggle", select = "clipboard" },
-        { label = "常用语", send = "Eisu_toggle", select = "phrase" },
-        { label = "符号", send = "Eisu_toggle", select = "symbols" },
-        { label = "单手", send = "Mode_switch", toggle = "small_mode" },
-        { label = "悬浮", send = "Mode_switch", toggle = "float_mode" },
-        { label = "脚本", send = "SETTINGS", option = "scripts" },
-        { label = "工具", send = "SETTINGS", option = "tools" },
-        { label = "设置", send = "SETTINGS" }
-    }
+-- 候选栏
+candidate = {
+    background = 0xFFDDE8F0,
+    text_color = 0xFF34556C,
+    text_size = 20,
+    height = 48,
+    pressed = { background = 0xFFC7DDEB, text_color = 0xFF34556C, corner_radius = 8 },
+    key = {
+        background = 0x00000000,
+        text_color = 0xFF34556C,
+        text_size = 16,
+        corner_radius = 10,
+        elevation = 0,
+        shadow_color = 0x244A728A,
+        margins = { left = 2, top = 3, right = 2, bottom = 4 },
+        press_animation_duration = 70,
+        release_animation_duration = 150,
+        long_click_time = 1000,
+        repeat_click_time = 200,
+        pressed = {
+            background = 0xFFC7DDEB,
+            text_color = 0xFF34556C,
+            scale_x = 0.97,
+            scale_y = 0.97,
+            translation_z = 8,
+            mask = { show = false },
+        },
+        hint = { text_color = 0xFF7591A5, text_size = 10 },
+        long_click = { text_color = 0xFF7591A5, text_size = 10 },
+    },
+    comment = { text_color = 0xFF7591A5 },
+    expanded = {
+        background = 0xFFDDE8F0,
+        text_color = 0xFF34556C,
+        text_size = 20,
+        height = 48,
+        pressed = { background = 0xFFC7DDEB, text_color = 0xFF34556C, corner_radius = 8 },
+        key = {
+            background = 0xFFF6FAFD,
+            text_color = 0xFF34556C,
+            text_size = 16,
+            corner_radius = 10,
+            elevation = 0,
+            shadow_color = 0x244A728A,
+            margins = { left = 2, top = 3, right = 2, bottom = 4 },
+            press_animation_duration = 70,
+            release_animation_duration = 150,
+            long_click_time = 1000,
+            repeat_click_time = 200,
+            pressed = {
+                background = 0xFFC7DDEB,
+                text_color = 0xFF34556C,
+                scale_x = 0.97,
+                scale_y = 0.97,
+                translation_z = 8,
+                mask = { show = false },
+            },
+            hint = { text_color = 0xFF7591A5, text_size = 10 },
+            long_click = { text_color = 0xFF7591A5, text_size = 10 },
+        },
+        comment = { text_color = 0xFF7591A5, text_size = 10 },
+        filter_bar = {
+            key = {
+                background = 0xFFF6FAFD,
+                text_color = 0xFF34556C,
+                text_size = 16,
+                corner_radius = 10,
+                elevation = 0,
+                shadow_color = 0x244A728A,
+                margins = { left = 2, top = 3, right = 2, bottom = 4 },
+                press_animation_duration = 70,
+                release_animation_duration = 150,
+                long_click_time = 1000,
+                repeat_click_time = 200,
+                pressed = {
+                    background = 0xFFC7DDEB,
+                    text_color = 0xFF34556C,
+                    scale_x = 0.97,
+                    scale_y = 0.97,
+                    translation_z = 8,
+                    mask = { show = false },
+                },
+                hint = { text_color = 0xFF7591A5, text_size = 10 },
+                long_click = { text_color = 0xFF7591A5, text_size = 10 },
+            },
+            gravity = "left",
+        },
+        tool_bar = {
+            key = {
+                background = 0xFFF6FAFD,
+                text_color = 0xFF34556C,
+                text_size = 16,
+                corner_radius = 10,
+                elevation = 0,
+                shadow_color = 0x244A728A,
+                margins = { left = 2, top = 3, right = 2, bottom = 4 },
+                press_animation_duration = 70,
+                release_animation_duration = 150,
+                long_click_time = 1000,
+                repeat_click_time = 200,
+                pressed = {
+                    background = 0xFFC7DDEB,
+                    text_color = 0xFF34556C,
+                    scale_x = 0.97,
+                    scale_y = 0.97,
+                    translation_z = 8,
+                    mask = { show = false },
+                },
+                hint = { text_color = 0xFF7591A5, text_size = 10 },
+                long_click = { text_color = 0xFF7591A5, text_size = 10 },
+            },
+            gravity = "right",
+        },
+    },
 }
+
+-- 工具栏
+toolbar = {
+    background = 0xFFDDE8F0,
+    height = 44,
+    key = {
+        background = 0x00000000,
+        text_color = 0xFF34556C,
+        shadow_color = 0x244A728A,
+        margins = table.clone(candidate.key.margins),
+        padding = { left = 8, top = 0, right = 8, bottom = 0 },
+        press_animation_duration = 70,
+        release_animation_duration = 150,
+        long_click_time = 1000,
+        repeat_click_time = 200,
+        pressed = { background = 0xFFC7DDEB, text_color = 0xFF34556C, scale_x = 0.97, scale_y = 0.97, translation_z = 8, mask = {} },
+        hint = { text_color = 0xFF7591A5, text_size = 10 },
+        long_click = { text_color = 0xFF7591A5, text_size = 10 },
+    },
+    hide = table.clone(candidate.key),
+    schema_switches = false,
+
+}
+
+-- 预编辑
+preedit = { background = 0xFFF6FAFD, text_color = 0xFF34556C, corner_radius = 8, inline = "none" }
+
+-- 悬浮窗口
+composition = {
+    background = 0xFFF6FAFD,
+    text_color = 0xFF34556C,
+    text_size = 18,
+    padding = {},
+    show = true,
+    pressed = { background = 0xFFD7E0E6, text_color = 0xFF34556C },
+    key = {
+        background = 0x00000000,
+        text_color = 0xFF34556C,
+        text_size = 18,
+        pressed = { background = 0xFFD7E0E6, text_color = 0xFF34556C, hint = { text_color = 0xFF34556C, text_size = 12 } },
+        hint = { text_color = 0xFF6A8395, text_size = 12 },
+    },
+    cloud_max_entries = 0,
+    use_cursor = true,
+    window = {
+        { ["end"] = "", move = "✎ ", start = "" },
+        { composition = "%s", ["end"] = "", letter_spacing = 0, start = "" },
+        { comment = " %s", candidate = "%s", ["end"] = "", label = "%s.", sep = " ", start = "\n" },
+    },
+}
+
+-- 符号面板
+symbol = table.clone(candidate.expanded)
+symbol.height = nil
+symbol.pressed = nil
+symbol.key.text_size = nil
+symbol.key.elevation = nil
+symbol.key.pressed.scale_x = nil
+symbol.key.pressed.scale_y = nil
+symbol.key.pressed.mask.show = nil
+symbol.key.hint.text_size = nil
+symbol.key.long_click.text_size = nil
+symbol.comment = nil
+symbol.filter_bar = nil
+symbol.tab_bar = { background = 0xFFDDE8F0, text_color = 0xFF7591A5, pressed = { text_color = 0xFF437DA4 } }
+symbol.indicator_color = 0xFF437DA4
+symbol.text = table.clone(candidate.expanded.tool_bar.key)
+
+-- 剪贴板
+clipboard = table.clone(symbol)
+clipboard.item = {
+    background = 0xFFF6FAFD,
+    text_color = 0xFF34556C,
+    text_size = 15,
+    shadow_color = 0x244A728A,
+    margins = { top = 3, bottom = 4 },
+    padding = { left = 10, top = 8, right = 10, bottom = 8 },
+    press_animation_duration = 70,
+    release_animation_duration = 150,
+    long_click_time = 1000,
+    repeat_click_time = 200,
+    pressed = table.clone(symbol.key.pressed),
+    hint = { text_color = 0xFF7591A5, text_size = 10 },
+    long_click = { text_color = 0xFF7591A5 },
+}
+clipboard.phrase = {
+    background = 0xFFF6FAFD,
+    text_color = 0xFF34556C,
+    text_size = 15,
+    corner_radius = 10,
+    elevation = 0,
+    shadow_color = 0x244A728A,
+    margins = table.clone(candidate.key.margins),
+    padding = { left = 10, top = 8, right = 10, bottom = 8 },
+    press_animation_duration = 70,
+    release_animation_duration = 150,
+    long_click_time = 1000,
+    repeat_click_time = 200,
+    pressed = table.clone(candidate.key.pressed),
+    hint = { text_color = 0xFF7591A5, text_size = 10 },
+    long_click = { text_color = 0xFF7591A5, text_size = 10 },
+}
+
+-- 菜单面板
+menu = {
+    background = 0xFFDDE8F0,
+    key = {
+        background = 0xFFF6FAFD,
+        text_color = 0xFF34556C,
+        corner_radius = 8,
+        elevation = 2,
+        shadow_color = 0x244A728A,
+        pressed = { background = 0xFFC7DDEB, text_color = 0xFF34556C },
+    },
+
+}
+
+-- 总高度随公共键盘和候选栏尺寸重新计算。
+height = (keyboard.height or 240) + (candidate.height or 48)

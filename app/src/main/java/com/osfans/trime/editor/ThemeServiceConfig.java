@@ -11,7 +11,7 @@ final class ThemeServiceConfig {
     boolean extraTable, extraEditable=true;
     private ThemeServiceConfig(String path) {
         this.path=path;
-        names="asr_config".equals(path)?new String[]{"base_url","model","key","prompt","system_prompt","extra_params"}:new String[]{"base_url","model","key","system_prompt","extra_params"};
+        names=("asr_config".equals(path)||"ahw_config".equals(path))?new String[]{"base_url","model","key","prompt","system_prompt","extra_params"}:new String[]{"base_url","model","key","system_prompt","extra_params"};
         values=new String[names.length];
     }
     static ThemeServiceConfig read(LuaValue globals,String path){

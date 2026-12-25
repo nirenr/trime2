@@ -18,7 +18,7 @@ final class PaletteProperties {
     private static final java.util.regex.Pattern PATH_PART=java.util.regex.Pattern.compile("[A-Za-z_][A-Za-z0-9_]*|[1-9][0-9]*");
     static boolean validPathPart(String name){return PATH_PART.matcher(name).matches();}
     static boolean isCornerRadii(String path){return path.equals("corner_radii")||path.endsWith(".corner_radii");}
-    private static final Set<String> IGNORED_GLOBALS=new HashSet<>(Arrays.asList("_G","_VERSION","math","string","table","coroutine","bit32","package","io","os","debug","luajava"));
+    private static final Set<String> IGNORED_GLOBALS=new HashSet<>(Arrays.asList("_G","_VERSION","math","string","table","coroutine","bit32","package","io","os","debug","luajava","style_inherit","style_overrides","style_base"));
     private void add(String p, String names, LuaValue v) { for(String n:names.split(" ")) fields.put(p.isEmpty()?n:p+"."+n,v); }
     private void num(String p,String names,double v){add(p,names,LuaValue.valueOf(v));}
     private void str(String p,String names,String v){add(p,names,LuaValue.valueOf(v));}
@@ -77,6 +77,7 @@ final class PaletteProperties {
         num("popup.key","width",10);num("popup.key","height",15);
         num("composition.key","text_size",18);num("composition.key","text_color",0xff000000L);num("composition.key","background",0xffffffffL);
         box("popup");num("popup","column_count",5);
+        feedback("candidate");feedback("candidate.expanded");
         background("candidate");shadow("candidate");textStyle("candidate",22);num("candidate","height",48);
         background("candidate.pressed");num("candidate.pressed","text_color",0xff000000L);textStyle("candidate.comment",12);num("candidate.comment.pressed","text_color",0xff000000L);
         background("candidate.expanded");background("toolbar");shadow("toolbar");

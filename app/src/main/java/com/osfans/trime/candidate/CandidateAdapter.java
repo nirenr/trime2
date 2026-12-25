@@ -35,6 +35,7 @@ import com.osfans.trime.theme.ThemeManager;
 import com.osfans.trime.util.Function;
 
 import java.util.ArrayList;
+import java.util.function.Consumer;
 
 public class CandidateAdapter extends RecyclerView.Adapter<CandidateAdapter.CandidateViewHolder> {
 
@@ -48,6 +49,7 @@ public class CandidateAdapter extends RecyclerView.Adapter<CandidateAdapter.Cand
     private int oldIdx;
     private final Drawable mCandidatePressedBackground;
     private final Handler mHandler = new Handler();
+    private Consumer<CandidateItem> mCustomCandidateSelected;
 
     public CandidateAdapter(ArrayList<CandidateItem> data) {
         this.mData = data;
@@ -173,11 +175,15 @@ public class CandidateAdapter extends RecyclerView.Adapter<CandidateAdapter.Cand
             }
         });
         // 在这里只设置一次监听器
+        CandidateFeedback.bind(holder.itemView);
         holder.itemView.setOnClickListener(v -> {
             int position = holder.getBindingAdapterPosition(); // 获取当前实时位置
             if (position != RecyclerView.NO_POSITION && mData != null) {
                 CandidateItem item = mData.get(position);
-                if (item.getIndex() == -1) {
+                CandidateFeedback.play(v, mCandidateStyle);
+                if (mCustomCandidateSelected != null) {
+                    mCustomCandidateSelected.accept(item);
+                } else if (item.getIndex() == -1) {
                     TrimeService.getInstance().commitTextAndClearComposition(item.getText());
                     TrimeService.getInstance().setCandidates(null);
                 } else {
@@ -296,7 +302,7 @@ public class CandidateAdapter extends RecyclerView.Adapter<CandidateAdapter.Cand
             }
         });
         // 检查是否滑到了最后三项（提前加载，体验更好）
-        if (position >= getItemCount() - 3) {
+        if (mCustomCandidateSelected == null && position >= getItemCount() - 3) {
             // 使用 post 避免在布局阶段刷新
             holder.itemView.post(this::loadNextPage);
         }
@@ -314,7 +320,7 @@ public class CandidateAdapter extends RecyclerView.Adapter<CandidateAdapter.Cand
     }
 
     private void loadNextPage() {
-        if (mIsLoading) return;
+        if (mIsLoading || mCustomCandidateSelected != null) return;
         mIsLoading = true;
         ArrayList<CandidateItem> cand = CandidatesManager.next();
         if (cand != null && !cand.isEmpty()) {
@@ -336,9 +342,14 @@ public class CandidateAdapter extends RecyclerView.Adapter<CandidateAdapter.Cand
         oldIdx = 0;
         mData.clear();
         mData.addAll(next);
-        if (!next.isEmpty())
+        if (!next.isEmpty() && next.get(0).getIndex() >= 0)
             Rime.highlightRimeCandidate(next.get(0).getIndex());
         notifyDataSetChanged();
+    }
+
+    void setCustomCandidates(ArrayList<CandidateItem> items, Consumer<CandidateItem> selected) {
+        mCustomCandidateSelected = selected;
+        setData(items);
     }
 
     /** Rime 选单由引擎维护选中项，刷新 UI 时不得把第一个候选写回引擎。 */
@@ -402,7 +413,8 @@ public class CandidateAdapter extends RecyclerView.Adapter<CandidateAdapter.Cand
                 notifyItemChanged(mIdx);
             }
         },50);*/
-        Rime.highlightRimeCandidate(mData.get(mIdx).getIndex());
+        if (mData.get(mIdx).getIndex() >= 0)
+            Rime.highlightRimeCandidate(mData.get(mIdx).getIndex());
     }
 
     public void setIdx(int idx) {
