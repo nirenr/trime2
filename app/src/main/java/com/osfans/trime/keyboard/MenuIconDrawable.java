@@ -81,7 +81,7 @@ public final class MenuIconDrawable extends Drawable {
                     Path waves=new Path();waves.moveTo(4,7);waves.lineTo(2,10);waves.lineTo(4,13);waves.lineTo(2,16);waves.moveTo(20,7);waves.lineTo(22,10);waves.lineTo(20,13);waves.lineTo(22,16);c.drawPath(waves,paint);
                 }else c.drawLine(3,3,21,21,paint);break;
             }
-            case "AI手写识别（测试）":{
+            case "AI手写":case "AI手写识别（测试）":{
                 Path pen=new Path();pen.moveTo(4,16);pen.lineTo(16,4);pen.lineTo(20,8);
                 pen.lineTo(8,20);pen.lineTo(3,21);pen.close();c.drawPath(pen,paint);
                 c.drawLine(14,6,18,10,paint);c.drawLine(12,21,21,21,paint);break;

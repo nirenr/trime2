@@ -353,7 +353,7 @@ public class Rime implements RimeApi, RimeLifecycleOwner {
     private void publishImportedGroup(File group, RimeOperationController.Operation<RimeOperationNotifications> op,
             String stamp) {
         try {
-            DeploymentWorkspace workspace = new DeploymentWorkspace(group, op.task.getId());
+            DeploymentWorkspace workspace = new DeploymentWorkspace(group, op.task.getId(), op.task::stage);
             if (!workspace.unchanged(stamp)) throw new IOException("部署期间方案文件已更改，请重新部署");
             synchronized (lifecycleLock) {
                 if (!operations.matches(op.id)) return;
@@ -417,7 +417,7 @@ public class Rime implements RimeApi, RimeLifecycleOwner {
             }
             operationChecks.execute(() -> {
                 try {
-                    DeploymentWorkspace workspace = new DeploymentWorkspace(group, op.task.getId());
+                    DeploymentWorkspace workspace = new DeploymentWorkspace(group, op.task.getId(), op.task::stage);
                     if (!workspace.unchanged(stamp)) throw new IOException("方案文件已更改，请重新部署");
                     if (!dispatcher.tryDispatch(() -> {
                         synchronized (Rime.class) {
@@ -781,6 +781,41 @@ public class Rime implements RimeApi, RimeLifecycleOwner {
     public com.osfans.trime.cloud.CloudInputSnapshot cloudInputSnapshot() {
         return cloudInputSnapshot(false);
     }
+
+    /** Nonblocking identity for read-only handwriting annotations. */
+    public String handwritingCodeContext() {
+        File group = runningGroup;
+        return !isReady() || group == null ? "" : group.getAbsolutePath() + "\n"
+                + statusCached.getSchemaId() + "\n" + workspaceGeneration;
+    }
+
+    /** Query locally on the engine queue without feeding text to the active input session. */
+    public void lookupHandwritingCodes(List<String> words, java.util.function.Consumer<List<CandidateItem>> callback) {
+        final List<String> query = new java.util.ArrayList<>(words.subList(0, Math.min(5, words.size())));
+        final String context = handwritingCodeContext(), schema = statusCached.getSchemaId();
+        final android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
+        java.util.function.Consumer<List<CandidateItem>> deliver = items -> main.post(() ->
+                callback.accept(!context.isEmpty() && context.equals(handwritingCodeContext()) ? items : null));
+        if (context.isEmpty() || !dispatcher.tryDispatch(() -> {
+            List<CandidateItem> items = null;
+            try {
+                synchronized (Rime.class) {
+                    if (context.equals(handwritingCodeContext()) && schema.equals(getCurrentRimeSchema())) {
+                        String[] codes = getHandwritingCodes(schema, query.toArray(new String[0]));
+                        if (codes != null && codes.length == query.size()) {
+                            items = new java.util.ArrayList<>();
+                            for (int i = 0; i < codes.length; i++) items.add(new CandidateItem(query.get(i), codes[i]));
+                        }
+                    }
+                }
+            } catch (RuntimeException | LinkageError failure) {
+                Log.w("AiHandwriting", "Unable to read current schema codes", failure);
+            }
+            deliver.accept(items);
+        })) deliver.accept(null);
+    }
+
+    private static synchronized native String[] getHandwritingCodes(String schema, String[] words);
     public com.osfans.trime.cloud.CloudInputSnapshot cloudInputSnapshot(boolean includeAiCandidates) {
         return withRimeContext(() -> {
             RimeProto.Context context = getRimeContext();

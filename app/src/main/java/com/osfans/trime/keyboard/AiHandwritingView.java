@@ -21,6 +21,7 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import com.osfans.trime.Key;
+import com.osfans.trime.Event;
 import com.osfans.trime.candidate.CandidateView;
 import com.osfans.trime.TrimeService;
 import com.osfans.trime.core.CandidateItem;
@@ -30,9 +31,11 @@ import com.osfans.trime.theme.Style;
 import com.osfans.trime.theme.ThemeManager;
 import java.io.ByteArrayOutputStream;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.Callable;
+import java.util.function.Consumer;
 import org.luaj.Globals;
 import org.luaj.LuaTable;
 
@@ -50,6 +53,7 @@ public final class AiHandwritingView extends KeyboardView {
     private final Runnable countdownTick;
     private final KeyStyle key;
     private final Key enterDefinition;
+    private final Event backspaceEvent;
     private final CandidateView candidateView;
     private final AiHandwritingClient client = new AiHandwritingClient();
     private int generation;
@@ -59,11 +63,33 @@ public final class AiHandwritingView extends KeyboardView {
     private boolean suppressVoiceClick;
     private boolean active;
     private boolean disposed;
+    interface CodeLookup {
+        String context();
+        void lookup(List<String> words, Consumer<List<CandidateItem>> callback);
+    }
+    private final CodeLookup codeLookup;
+    private List<String> candidateWords = Collections.emptyList();
+    private String codeContext = "";
+    private int codeGeneration;
 
     public AiHandwritingView(TrimeService service, Runnable close, CandidateView candidateView) {
+        this(service, close, candidateView, new CodeLookup() {
+            public String context() {
+                com.osfans.trime.core.Rime engine = service.getRime();
+                return engine == null ? "" : engine.handwritingCodeContext();
+            }
+            public void lookup(List<String> words, Consumer<List<CandidateItem>> callback) {
+                com.osfans.trime.core.Rime engine = service.getRime();
+                if (engine == null) callback.accept(null); else engine.lookupHandwritingCodes(words, callback);
+            }
+        });
+    }
+
+    AiHandwritingView(TrimeService service, Runnable close, CandidateView candidateView, CodeLookup codeLookup) {
         super(service, new Globals());
         this.service = service;
         this.candidateView = candidateView;
+        this.codeLookup = codeLookup;
         Style style = new Style(MenuStyle.resolve(ThemeManager.getStyle().getTable()));
         key = new KeyStyle(style.getStyle("key").getTable());
         LuaTable enterConfig = new LuaTable();
@@ -73,7 +99,7 @@ public final class AiHandwritingView extends KeyboardView {
         setPadding(0, 0, 0, 0);
         if (!ThemeManager.getStyle().getBoolean("shared_background", false))
             setBackground(style.getBackground(0xffeeeeee));
-        setContentDescription("AI手写识别测试键盘");
+        setContentDescription("AI手写键盘");
 
         LinearLayout content = new LinearLayout(service);
         content.setOrientation(LinearLayout.VERTICAL);
@@ -112,7 +138,7 @@ public final class AiHandwritingView extends KeyboardView {
         mainKeyboard.setContentDescription("返回主键盘");
         mainKeyboard.setOnClickListener(v -> { if (active && !disposed) close.run(); });
         undo = new KeyView(service, key);
-        undo.setText("空格");
+        undo.setText("␣");
         undo.setOnLongClickListener(v -> {
             if (!active || disposed) return true;
             voiceKeyActive = true;
@@ -136,11 +162,17 @@ public final class AiHandwritingView extends KeyboardView {
             }
             return false;
         });
-        clear = new KeyView(service, key);
-        clear.setText("删除");
-        clear.setOnClickListener(v -> {
+        LuaTable backspaceConfig = new LuaTable();
+        backspaceConfig.set("click", "BackSpace");
+        backspaceConfig.set("style", "functional");
+        backspaceConfig.set("label", " ⌫");
+        backspaceConfig.set("description", "退格");
+        Key backspaceDefinition = new Key(backspaceConfig);
+        backspaceEvent = backspaceDefinition.getEvent();
+        clear = new KeyView(service, backspaceDefinition);
+        clear.setActionClickListener(v -> {
             if (!active || disposed) return;
-            if (ink.isEmpty()) service.onKey(android.view.KeyEvent.KEYCODE_DEL, 0);
+            if (ink.isEmpty()) service.onEvent(backspaceEvent);
             else { ink.clear(); message(HINT); }
         });
         recognize = new KeyView(service, enterDefinition);
@@ -194,12 +226,12 @@ public final class AiHandwritingView extends KeyboardView {
 
     private void updateActionLabels() {
         boolean empty = ink.isEmpty();
-        undo.setText(empty ? "空格" : "撤销");
-        clear.setText(empty ? "删除" : "清空");
+        undo.setText(empty ? "␣" : "撤销");
         recognize.setEnabled(!recognizing);
         refreshEnterLabel();
         undo.setContentDescription(empty ? "空格，长按语音输入" : "撤销最后一笔；长按语音输入");
-        clear.setContentDescription(empty ? "删除上一个字符" : "清空手写内容");
+        clear.setText(empty ? " ⌫" : "清空");
+        clear.setContentDescription(empty ? "退格，删除上一个字符" : "清空手写内容");
     }
 
     /** Refreshes the themed Return preset after the host input action changes. */
@@ -279,6 +311,7 @@ public final class AiHandwritingView extends KeyboardView {
     }
 
     private void clearCandidateWords() {
+        candidateWords = Collections.emptyList(); codeContext = ""; codeGeneration++;
         if (active) candidateView.setCustomCandidates(new ArrayList<>(), this::selectCandidate);
     }
 
@@ -287,11 +320,38 @@ public final class AiHandwritingView extends KeyboardView {
         final int owner = generation;
         ArrayList<CandidateItem> items = new ArrayList<>();
         int count = Math.min(5, words.size());
+        candidateWords = Collections.unmodifiableList(new ArrayList<>(words.subList(0, count)));
+        codeContext = ""; codeGeneration++;
         for (int index = 0; index < count; index++) {
             items.add(new CandidateItem(words.get(index)));
         }
         candidateView.setCustomCandidates(items, item -> {
             if (owner == generation) selectCandidate(item);
+        });
+        refreshCandidateCodes();
+    }
+
+    /** Called when runtime options/schema change; text remains usable while codes are loading. */
+    public void refreshCandidateCodes() {
+        if (!active || disposed || candidateWords.isEmpty()) return;
+        String context = codeLookup.context();
+        if (context.equals(codeContext)) return;
+        boolean hadCodes = !codeContext.isEmpty(); codeContext = context;
+        final int request = ++codeGeneration, owner = generation;
+        final List<String> words = candidateWords;
+        if (hadCodes) {
+            ArrayList<CandidateItem> plain = new ArrayList<>();
+            for (String word : words) plain.add(new CandidateItem(word));
+            candidateView.setCustomCandidates(plain, item -> { if (owner == generation) selectCandidate(item); });
+        }
+        if (context.isEmpty()) return;
+        codeLookup.lookup(words, annotated -> {
+            if (!live() || owner != generation || request != codeGeneration
+                    || !context.equals(codeLookup.context()) || annotated == null || annotated.size() != words.size()) return;
+            for (int i = 0; i < words.size(); i++)
+                if (annotated.get(i) == null || !words.get(i).equals(annotated.get(i).getText())) return;
+            candidateView.setCustomCandidates(new ArrayList<>(annotated),
+                    item -> { if (owner == generation) selectCandidate(item); });
         });
     }
 
@@ -318,6 +378,7 @@ public final class AiHandwritingView extends KeyboardView {
     public void pause() {
         if (!active) return;
         active = false;
+        candidateWords = Collections.emptyList(); codeContext = ""; codeGeneration++;
         autoRecognizeHandler.removeCallbacks(autoRecognize);
         autoRecognizeHandler.removeCallbacks(countdownTick);
         autoRecognizeAt = 0;

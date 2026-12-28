@@ -63,7 +63,7 @@ final class PaletteProperties {
         num(p,"press_animation_duration release_animation_duration",50);
         num(p,"long_click_time",1000);num(p,"repeat_click_time",200);feedback(p+".long_click");
         String pressed=p+".pressed";background(pressed);num(pressed,"text_color",0xff000000L);num(pressed,"shadow_color",0);transforms(pressed);
-        String preview=p+".preview";background(preview);shadow(preview);num(preview,"text_color",0xff000000L);num(preview,"text_size",18);num(preview,"width height",48);num(preview,"scale_x scale_y",1);bool(preview,"glass_preview",false);glassMaterial(preview,true);num(preview,"animation_duration",100);
+        String preview=p+".preview";background(preview);shadow(preview);num(preview,"text_color",0xff000000L);num(preview,"text_size",18);num(preview,"width height",48);num(preview,"scale_x scale_y",1);bool(preview,"show_raw_label glass_preview",false);glassMaterial(preview,true);num(preview,"animation_duration",100);
         String mask=pressed+".mask";background(mask);num(mask,"width height",48);bool(mask,"show",true);transforms(mask);
         num(mask,"press_animation_duration",100);num(mask,"release_animation_duration",150);
         hint(p+".hint",false);hint(p+".long_click",false);for(String d:new String[]{"up","down","left","right"})hint(p+".hint."+d,true);

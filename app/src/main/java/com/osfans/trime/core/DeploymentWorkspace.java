@@ -8,6 +8,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.*;
+import java.util.function.Consumer;
 
 /** The worker prepares a private job. Only the input process publishes or recovers pending/. */
 final class DeploymentWorkspace {
@@ -16,10 +17,27 @@ final class DeploymentWorkspace {
     private final File group, root, pending;
     final File job, user;
     private final String token;
+    private final Consumer<String> progress;
+    private final FileOperations files;
+
+    interface FileOperations {
+        void rename(File src, File dst) throws IOException;
+        default void checkpoint(String phase, File file) throws IOException {}
+    }
 
     DeploymentWorkspace(File group, String token) throws IOException {
+        this(group, token, message -> {});
+    }
+
+    DeploymentWorkspace(File group, String token, Consumer<String> progress) throws IOException {
+        this(group, token, progress, DeploymentWorkspace::rename);
+    }
+
+    DeploymentWorkspace(File group, String token, Consumer<String> progress, FileOperations files) throws IOException {
         this.group = group.getCanonicalFile();
         this.token = UUID.fromString(token).toString();
+        this.progress = progress;
+        this.files = files;
         root = child(this.group, ".trime-deploy");
         pending = child(root, "pending");
         job = child(root, "job-" + this.token);
@@ -58,12 +76,16 @@ final class DeploymentWorkspace {
         return cause == null ? new IOException(detail) : new IOException(detail, cause);
     }
 
-    private static void move(File src, File dst) throws IOException {
+    private void move(File src, File dst) throws IOException {
         if (dst.exists()) throw moveFailure(src, dst, "目标已存在", null);
         if (!src.exists()) throw moveFailure(src, dst, "源文件不存在", null);
         File parent = dst.getParentFile();
         if (parent == null || !parent.isDirectory())
             throw moveFailure(src, dst, "目标目录不存在", null);
+        files.rename(src, dst);
+    }
+
+    private static void rename(File src, File dst) throws IOException {
         try {
             // File.renameTo() hides the OS error on Android, which makes storage failures
             // indistinguishable from collisions. Os.rename preserves the same atomic move
@@ -242,10 +264,154 @@ final class DeploymentWorkspace {
         return name.equals("build") ? child(group, "build") : child(child(group, "opencc"), name);
     }
 
+    // Copy publication has its own journal: next/build remains present while the
+    // live directory is overwritten, so the original rename-only recovery rule
+    // must not infer the publication state from next/build's existence.
+    private void recordCopy(String name, String value) throws IOException {
+        File temporary = child(pending, name + ".tmp");
+        write(temporary, value);
+        move(temporary, child(pending, name));
+        files.checkpoint("record-" + name, new File(pending, name));
+    }
+
+    private String readCopy(String name) throws IOException {
+        try (BufferedReader in = new BufferedReader(new InputStreamReader(
+                new FileInputStream(child(pending, name)), StandardCharsets.UTF_8))) {
+            String value = in.readLine();
+            if (value == null || in.readLine() != null) throw new IOException("兼容发布记录损坏：" + name);
+            return value;
+        }
+    }
+
+    private void copyTree(File src, File dst) throws IOException {
+        if (!src.equals(src.getCanonicalFile()) || !dst.equals(dst.getCanonicalFile()))
+            throw new IOException("兼容发布路径含有链接：" + src + " → " + dst);
+        if (src.isDirectory()) {
+            mkdir(dst);
+            files.checkpoint("copy-directory", dst);
+            for (File entry : children(src)) copyTree(child(src, entry.getName()), child(dst, entry.getName()));
+        } else if (src.isFile()) {
+            long expected = src.length(), count = 0;
+            byte[] buffer = new byte[128 * 1024];
+            try (InputStream in = new FileInputStream(src); FileOutputStream out = new FileOutputStream(dst)) {
+                int n;
+                while ((n = in.read(buffer)) != -1) {
+                    out.write(buffer, 0, n); count += n;
+                    files.checkpoint("copy-chunk", dst);
+                }
+                out.getFD().sync();
+            }
+            if (count != expected || src.length() != expected || dst.length() != expected)
+                throw new IOException("兼容发布文件复制不完整：" + src + " → " + dst);
+            dst.setLastModified(src.lastModified());
+            files.checkpoint("copy-file", dst);
+        } else throw new IOException("无法读取兼容发布文件：" + src);
+    }
+
+    private void clearBuild(File current) throws IOException {
+        if (!current.exists()) return;
+        if (!current.isDirectory()) throw new IOException("工作区 build 不是目录：" + current);
+        // Some storage providers permit changing contents but reject moving or
+        // deleting the existing directory itself. Keep that directory in place.
+        for (File entry : children(current)) {
+            remove(child(current, entry.getName()));
+            files.checkpoint("clear-build-entry", entry);
+        }
+    }
+
+    private boolean canCopyAfterMoveFailure(File src, File dst) {
+        return src.isDirectory() && !dst.exists() && dst.getParentFile().isDirectory();
+    }
+
+    private void publishBuildByCopy(File current, File old, File next, String mode, IOException renameFailure)
+            throws IOException {
+        try {
+            // live: backup is not valid until build-copy-ready is published.
+            // old: an earlier atomic move has already completed the backup.
+            // empty: the destination had no build before this transaction.
+            recordCopy("build-copy", mode);
+            progress.accept("目录移动受限，正在兼容发布新工作区");
+            if (mode.equals("live")) {
+                progress.accept("兼容发布：备份原工作区");
+                copyTree(current, old);
+                recordCopy("build-copy-ready", "ready");
+            }
+            progress.accept("兼容发布：复制新编译文件");
+            clearBuild(current);
+            copyTree(next, current);
+            files.checkpoint("copy-published", current);
+        } catch (IOException failure) {
+            throw new IOException("重命名失败后兼容发布也未完成：" + failure.getMessage()
+                    + "；原移动错误：" + renameFailure.getMessage(), failure);
+        }
+    }
+
+    private void installBuild() throws IOException {
+        File current = live("build"), old = child(child(pending, "old"), "build"),
+                next = child(child(pending, "next"), "build");
+        if (current.exists()) {
+            try { move(current, old); }
+            catch (IOException failure) {
+                if (!canCopyAfterMoveFailure(current, old)) throw failure;
+                publishBuildByCopy(current, old, next, "live", failure);
+                return;
+            }
+        }
+        try { move(next, current); }
+        catch (IOException failure) {
+            if (!canCopyAfterMoveFailure(next, current)) throw failure;
+            publishBuildByCopy(current, old, next, old.exists() ? "old" : "empty", failure);
+        }
+    }
+
+    private void recoverCopiedBuild() throws IOException {
+        String mode = readCopy("build-copy");
+        if (!mode.equals("live") && !mode.equals("old") && !mode.equals("empty"))
+            throw new IOException("未知的兼容发布记录：" + mode);
+        if (mode.equals("live")) {
+            if (!child(pending, "build-copy-ready").exists()) return; // Live build was never changed.
+            if (!"ready".equals(readCopy("build-copy-ready")))
+                throw new IOException("兼容发布备份记录损坏");
+        }
+        File current = live("build"), old = child(child(pending, "old"), "build");
+        if (!mode.equals("empty") && !old.isDirectory())
+            throw new IOException("兼容发布的原工作区备份丢失：" + old);
+        progress.accept("兼容发布失败，正在恢复原工作区");
+        clearBuild(current);
+        if (mode.equals("empty")) {
+            if (current.exists()) remove(current);
+        } else copyTree(old, current); // Keep the backup intact until the whole recovery commits.
+        files.checkpoint("copy-recovered", current);
+    }
+
+    private void recoverBuild() throws IOException {
+        if (child(pending, "build-copy").exists()) { recoverCopiedBuild(); return; }
+        File current = live("build"), old = child(child(pending, "old"), "build"),
+                next = child(child(pending, "next"), "build");
+        if (!next.exists()) {
+            try { move(current, next); }
+            catch (IOException failure) {
+                if (!canCopyAfterMoveFailure(current, next)) throw failure;
+                recordCopy("build-copy", old.exists() ? "old" : "empty");
+                recoverCopiedBuild();
+                return;
+            }
+        }
+        if (old.exists()) {
+            try { move(old, current); }
+            catch (IOException failure) {
+                if (!canCopyAfterMoveFailure(old, current)) throw failure;
+                recordCopy("build-copy", "old");
+                recoverCopiedBuild();
+            }
+        }
+    }
+
     void install() throws IOException {
         List<String> names = outputs(job);
         move(job, pending); // Persist intent before touching any live file.
         for (String name : names) {
+            if (name.equals("build")) { installBuild(); continue; }
             File current = live(name);
             if (current.exists()) move(current, child(child(pending, "old"), name));
             move(child(child(pending, "next"), name), current);
@@ -256,6 +422,7 @@ final class DeploymentWorkspace {
         if (!pending.exists()) return false;
         ensureOwned();
         for (String name : outputs(pending)) {
+            if (name.equals("build")) { recoverBuild(); continue; }
             File old = child(child(pending, "old"), name), next = child(child(pending, "next"), name), current = live(name);
             if (!next.exists()) move(current, next);
             if (old.exists()) move(old, current);

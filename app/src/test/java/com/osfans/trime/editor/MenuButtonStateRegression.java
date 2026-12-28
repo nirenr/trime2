@@ -290,8 +290,25 @@ public final class MenuButtonStateRegression {
         check(handwritingAction.get("send").tojstring().equals("SETTINGS")
                         && handwritingAction.get("option").tojstring().equals("ai_handwriting"),
                 "AI handwriting quick-add opens the test keyboard");
-        check(MenuButtonConfig.items(handwriting, oldTheme).get(0).label.equals("AI手写识别（测试）"),
+        check(MenuButtonConfig.items(handwriting, oldTheme).get(0).label.equals("AI手写"),
                 "AI handwriting quick-add keeps its menu label");
+        LuaTable legacyHandwriting = new LuaTable();
+        legacyHandwriting.set("label", "AI手写识别（测试）");
+        legacyHandwriting.set("icon", "AI手写识别（测试）");
+        legacyHandwriting.set("send", "SETTINGS"); legacyHandwriting.set("option", "ai_handwriting");
+        MenuKeyState.Display updated = MenuKeyState.resolve(legacyHandwriting, oldTheme, "", name -> false);
+        check(updated.label.equals("AI手写") && updated.icon.equals("AI手写")
+                && updated.fallback.equals("AI手写"), "saved built-in handwriting names and icons follow the short name");
+        presets.set("AI_handwriting", legacyHandwriting);
+        updated = MenuKeyState.resolve(reference("AI_handwriting"), presets, "", name -> false);
+        check(updated.label.equals("AI手写") && updated.icon.equals("AI手写"),
+                "old theme handwriting presets also use the short display name");
+        check(MenuButtonConfig.presentation("AI_handwriting", presets).label.equals("AI手写"),
+                "the event picker previews the same short name");
+        legacyHandwriting.set("label", "我的手写入口"); legacyHandwriting.set("icon", "my_handwriting.png");
+        updated = MenuKeyState.resolve(legacyHandwriting, presets, "", name -> false);
+        check(updated.label.equals("我的手写入口") && updated.icon.equals("my_handwriting.png"),
+                "custom handwriting labels and images are preserved");
         System.out.println("PASS " + checks + " menu button checks");
     }
 }

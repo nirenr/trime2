@@ -853,6 +853,7 @@ private Parsed parse(String input,boolean show,String base){Parsed r=new Parsed(
     private String propertyName(String key) {
         String glassTitle=GlassFields.title(key);if(glassTitle!=null)return glassTitle;
         switch(key) {
+            case "show_raw_label":return "显示原始标签";
             case "menu":return "菜单";case "entry":return "首行入口";case "switch":return "方案开关";case "schema":return "选择列表";case "title":return "菜单标题栏";
             case "group_icon":return "方案组图标";case "schema_icon":return "输入方案图标";case "theme_icon":return "主题图标";case "style_icon":return "样式图标";
             case "expand_schema_switches":return "展开方案开关";

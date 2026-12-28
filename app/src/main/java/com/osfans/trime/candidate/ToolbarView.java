@@ -20,6 +20,7 @@ import com.osfans.trime.TrimeService;
 import com.osfans.trime.core.Rime;
 import com.osfans.trime.core.RimeSchema;
 import com.osfans.trime.keyboard.KeyView;
+import com.osfans.trime.keyboard.MenuKeyState;
 import com.osfans.trime.theme.KeyStyle;
 import com.osfans.trime.theme.Style;
 import com.osfans.trime.theme.ThemeManager;
@@ -113,9 +114,7 @@ public class ToolbarView extends LinearLayout implements View.OnClickListener {
                         }
                     });
                     key.setText(aSwitch.getState());
-                    itemsLayout.addView(key, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
-                    key.setMinimumWidth(height);
-                    mKeys.add(key);
+                    addKey(itemsLayout, key, height);
                     Rime.setRimeOption(aSwitch.getName(), aSwitch.getReset() != 0);
                 }
             }
@@ -171,22 +170,49 @@ public class ToolbarView extends LinearLayout implements View.OnClickListener {
                         }
                     });
                     key.setText(aSwitch.getState());
-                    itemsLayout.addView(key, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
-                    key.setMinimumWidth(height);
-                    mKeys.add(key);
+                    addKey(itemsLayout, key, height);
                 } else {
-                    KeyView key = new KeyView(getContext(), o.get("click").isnil() ? new Key(new Event(o)) : new Key(o), style);
-                    itemsLayout.addView(key, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
-                    key.setMinimumWidth(height);
-                    mKeys.add(key);
+                    KeyView key = actionKey(o, o.get("click").isnil() ? new Key(new Event(o)) : new Key(o), style);
+                    addKey(itemsLayout, key, height);
                 }
             } else if (o.isstring()) {
-                KeyView key = new KeyView(getContext(), new Key(o.tojstring()), mKeyStyle);
-                itemsLayout.addView(key, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
-                key.setMinimumWidth(height);
-                mKeys.add(key);
+                KeyView key = actionKey(o, new Key(o.tojstring()), mKeyStyle);
+                addKey(itemsLayout, key, height);
             }
         }
+    }
+
+    private void addKey(LinearLayout parent, KeyView key, int height) {
+        int maxLabelWidth = Math.max(height, Math.min(ThemeManager.dp2px(160),
+                getResources().getDisplayMetrics().widthPixels / 2));
+        key.setLabelMaxWidth(maxLabelWidth);
+        parent.addView(key, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        key.setMinimumWidth(height);
+        mKeys.add(key);
+    }
+
+    private KeyView actionKey(LuaValue entry, Key definition, KeyStyle style) {
+        KeyView key = new KeyView(getContext(), definition, style) {
+            @Override public void invalidateKey() {
+                super.invalidateKey();
+                updateIcon(this, entry, definition);
+            }
+        };
+        updateIcon(key, entry, definition);
+        return key;
+    }
+
+    private void updateIcon(KeyView key, LuaValue entry, Key definition) {
+        LuaValue action = MenuKeyState.action(entry, Key.presetKeys);
+        boolean configured = entry.istable() && (!entry.get("icon").optjstring("").isEmpty()
+                || entry.get("icon_default").optboolean(false));
+        if (!configured && !(action.istable() && !action.get("icon").optjstring("").isEmpty())
+                && !MenuKeyState.isHandwriting(action)) return;
+        MenuKeyState.Display display = MenuKeyState.resolve(entry, Key.presetKeys, definition.getLabel(),
+                name -> Config.isKeyboardEffectToggle(name) ? Config.isKeyboardEffectEnabled(name)
+                        : Rime.getRimeOption(name));
+        key.setButtonIcon(display.icon, display.fallback, display.label);
     }
 
     @Override

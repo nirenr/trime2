@@ -696,11 +696,14 @@ key.long_click = { show = true, gravity = "top|right", text_size = 10,
 | `width`、`height` | 提示框尺寸，dp |
 | `background` | 背景颜色或图片 |
 | `text_size`、`text_color` | 提示文字字号与颜色 |
+| `show_raw_label` | 显示图标匹配前的原始文字标签，默认 `false`；开启后预览不替换为图标，按键本身仍按原规则显示 |
 | `corner_radius`、`stroke_width`、`stroke_color` | 纯色背景形状 |
 | `elevation`、`shadow_color` | 阴影 |
 | `scale_x`、`scale_y` | 提示动画缩放 |
 
 Preview 固定居中布局并悬浮定位，不是普通键盘中的一行；初始化未单独设置 `preview.font` 或 `preview.gravity`。事件中的 `preview` 可指定提示内容。工具栏和候选按钮即使复用 KeyView，也不因此保证具有键盘内的 Preview 行为。
+
+在现有 `key.preview` 表中加入 `show_raw_label = true`，即可让普通按下、长按和滑动预览显示文字，字号、颜色、背景和动画仍使用原预览样式。主题统一设置可放在 `style_base.key.preview` 中，由开启 `style_inherit = true` 的配色继承；配色可用同名属性单独覆盖，显式设为 `false` 恢复图标预览。样式编辑器的“按键预览”节点也提供“显示原始标签”开关。
 
 ```lua
 popup.column_count = 5

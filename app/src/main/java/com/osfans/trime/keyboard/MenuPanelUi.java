@@ -29,8 +29,7 @@ import java.io.File;
 
 /** Shared native menu components for the keyboard, file editor preview and UI verification. */
 public final class MenuPanelUi {
-    public interface Media {
-        void icon(TextView target,String name,int color,int pixels);
+    public interface Media extends ButtonIcon.Images {
         void background(View target,String filename);
         void font(TextView target,LuaValue face);
     }
@@ -130,8 +129,7 @@ public final class MenuPanelUi {
     }
     private TextView icon(String image,String fallback,String fallbackText,int color,int size){
         TextView view=text("",LuaValue.NIL,size,color);view.setGravity(Gravity.CENTER);view.setContentDescription(null);
-        SpannableString span=new SpannableString(" ");span.setSpan(new ImageSpan(new MenuIconDrawable(fallback,fallbackText,color,dp(size)),DynamicDrawableSpan.ALIGN_CENTER),0,1,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);view.setText(span);
-        if(media!=null)media.icon(view,image,color,dp(size));return view;
+        ButtonIcon.bind(view,image,fallback,fallbackText,color,dp(size),media);return view;
     }
     public View header(boolean choosing,Runnable back,Runnable configure){
         return header(choosing?"切换方案":"菜单",choosing,back,configure);

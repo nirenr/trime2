@@ -204,7 +204,7 @@ style_base = {
         },
         glass_item = { corner_radius = 14 },
         -- 按钮列表按主题共享；配色可用自己的 keys 完整覆盖。
-        keys = { { label = "菜单", send = "Control+grave" }, "Mode_switch", "Keyboard_clipboard", "Mode_small", "Mode_float" },
+        keys = { { label = "菜单", send = "Control+grave" }, "Mode_switch", "Keyboard_clipboard", "Keyboard_editor", "AI_handwriting" },
     },
     candidate = {
         text_size = 19,
@@ -418,6 +418,7 @@ preset_keys = {
     VOLUME_MUTE = { label = "靜音", send = "VOLUME_MUTE" },
     -- 編輯
     Shift_L = { label = "Shift", send = "Shift_L", shift_lock = "double" }, --shift_lock click,double,long
+    Shift_R = { label = "选择", send = "Shift_L", shift_lock = "double" }, --shift_lock click,double,long
     Return = { label = "action_labels", send = "Return" },
     Return1 = { label = "Enter", send = "Return" },
     Return2 = { label = "回车", send = "Return" },
@@ -501,7 +502,7 @@ preset_keys = {
     Keyboard_effect_sakura = { toggle = "keyboard_effect_sakura", send = "Mode_switch", states = { "樱花关", "樱花开" } },
     Keyboard_effect_fullscreen = { toggle = "keyboard_effect_fullscreen", send = "Mode_switch", states = { "全屏关", "全屏开" } },
     Cloud_settings = { label = "云输入设置", send = "SETTINGS", option = "cloud" },
-    AI_handwriting = { label = "AI手写识别（测试）", send = "SETTINGS", option = "ai_handwriting" },
+    AI_handwriting = { label = "AI手写", send = "SETTINGS", option = "ai_handwriting" },
 
     --候选过滤
     Filter_h = { label = "一", command = "filter", option = "h" },

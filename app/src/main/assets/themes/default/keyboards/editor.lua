@@ -28,9 +28,9 @@ flex_box = {
         {
             direction = "row",
             keys = {
-                { click = "Left", swipe_up = "Home", swipe_left = "Home", swipe_right = "End" },
-                { click = "Shift_R", swipe_left = "Home", swipe_right = "End" },
-                { click = "Right", swipe_up = "End", swipe_left = "Home", swipe_right = "End" },
+                { click = "Left", long_click = "Home" },
+                { click = "Shift_R" },
+                { click = "Right", long_click = "End" },
             }
         },
         {
@@ -48,7 +48,7 @@ flex_box = {
         direction = "column",
         keys = {
             { click = "BackSpace" },
-            { click = "space" },
+            { click = "space1" },
             { click = "Return" },
             { click = "Keyboard_default" }
         }

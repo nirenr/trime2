@@ -74,6 +74,8 @@ public class KeyView extends FrameLayout implements View.OnClickListener {
     private TextView mLongClick;
     private FrameLayout keyRoot;
     private String mClickText;
+    private String mRawLabel;
+    private int mLabelMaxWidth;
     private TransitionDrawable transition;
     private boolean mPressed;
     private boolean mRectInvalidated;
@@ -151,6 +153,12 @@ public class KeyView extends FrameLayout implements View.OnClickListener {
             mLongClicked = false;
             return;
         }
+        // Custom consumers (for example the handwriting panel) still need to
+        // receive repeatable key callbacks, which invoke this method directly.
+        if (mActionClickListener != null) {
+            mActionClickListener.onClick(this);
+            return;
+        }
         if (mKey != null) {
             if (mKey.isShift()) {
                 if (ModifierState.isShiftLock()) {
@@ -212,7 +220,7 @@ public class KeyView extends FrameLayout implements View.OnClickListener {
 
         if (changed) {
             if (direction == SWIPE_NONE)
-                showPreview(pressed, mClick.getText());
+                showPreview(pressed, mClick.getText(), mRawLabel);
         }
 
 
@@ -394,6 +402,10 @@ public class KeyView extends FrameLayout implements View.OnClickListener {
     }
 
     private void showPreview(boolean isPressed, CharSequence text) {
+        showPreview(isPressed, text, text);
+    }
+
+    private void showPreview(boolean isPressed, CharSequence text, CharSequence rawLabel) {
         if (!mInKeyboard)
             return;
         if (mKey == null)
@@ -406,7 +418,12 @@ public class KeyView extends FrameLayout implements View.OnClickListener {
         if (keyPreview == null) return;
         KeyStyle previewStyle = mKeyStyle.getKeyStyle("preview", mKeyStyle);
         if (text != null) {
-            keyPreview.setText(text instanceof Spanned ? text : previewStyle.getSpan(text.toString()));
+            if (previewStyle.get("show_raw_label").optboolean(false)) {
+                // Strip image spans and bypass icon lookup only for the preview.
+                keyPreview.setText((rawLabel != null ? rawLabel : text).toString());
+            } else {
+                keyPreview.setText(text instanceof Spanned ? text : previewStyle.getSpan(text.toString()));
+            }
         } else {
             hidePreview();
             return;
@@ -614,30 +631,62 @@ public class KeyView extends FrameLayout implements View.OnClickListener {
 
     // --- 5. 公开 API 方法 (Setters & Getters) ---
     public void setText(String text) {
+        mRawLabel = text;
         setVisibility(text != null ? VISIBLE : INVISIBLE);
         mClick.setText(mKeyStyle.getSpan(text));
         mClick.setSingleLine(false);
         mClick.setMaxLines(4);
         mClick.setEllipsize(TextUtils.TruncateAt.END);
+        constrainLabel();
         setContentDescription(text);
     }
 
     public void setLabel(String text) {
         if (TextUtils.isEmpty(text)) return;
+        mRawLabel = text;
         setVisibility(VISIBLE);
         mClick.setText(mKeyStyle.getSpan(text));
         mClick.setSingleLine(false);
+        constrainLabel();
         setContentDescription(text);
     }
 
     public void setClickText(String text) {
         mClickText = text;
+        mRawLabel = text;
         setVisibility(text != null ? VISIBLE : INVISIBLE);
         mClick.setText(mKeyStyle.getSpan(text));
         if (text != null)
             mClick.setSingleLine(!text.contains("/n"));
+        constrainLabel();
         updateClickListener();
         setContentDescription(text);
+    }
+
+    /** Bounds compact toolbar labels without changing keyboard key layout. */
+    public void setLabelMaxWidth(int pixels) {
+        mLabelMaxWidth = Math.max(0, pixels);
+        mClick.setMaxWidth(mLabelMaxWidth > 0 ? mLabelMaxWidth : Integer.MAX_VALUE);
+        constrainLabel();
+    }
+
+    private void constrainLabel() {
+        if (mLabelMaxWidth <= 0) return;
+        mClick.setSingleLine(true);
+        mClick.setEllipsize(TextUtils.TruncateAt.END);
+    }
+
+    /** Changes only the icon presentation; the key's action and gestures stay intact. */
+    public void setButtonIcon(String image, String fallback, String label) {
+        mRawLabel = label;
+        setVisibility(VISIBLE);
+        ButtonIcon.bind(mClick, image, fallback, label, mKeyStyle.getTextColor(),
+                ThemeManager.dp2px(mKeyStyle.getTextSize()), (target, name, color, pixels) -> {
+                    CharSequence themed = mKeyStyle.getSpan(name);
+                    if (themed instanceof Spanned) target.setText(themed);
+                });
+        constrainLabel();
+        setContentDescription(label);
     }
 
     /** Uses the normal key appearance while routing activation to a custom action. */

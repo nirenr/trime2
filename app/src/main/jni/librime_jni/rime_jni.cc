@@ -7,6 +7,7 @@
 #include <rime/logging.h>
 #include <rime/context.h>
 #include <rime/menu.h>
+#include <rime/schema.h>
 #include <lua.h>
 
 #include <atomic>
@@ -22,6 +23,7 @@
 #include "session.h"
 #include "cloud_history.h"
 #include "user_dictionary.h"
+#include "schema_codes.h"
 
 #define MAX_BUFFER_LENGTH 2048
 
@@ -254,6 +256,12 @@ class Rime {
   std::string rawInput() {
     auto cStr = rime->get_input(session());
     return cStr ? cStr : "";
+  }
+
+  std::vector<std::string> handwritingCodes(const std::string& schema, const std::vector<std::string>& words) {
+    auto current = rime::Service::instance().GetSession(session(false));
+    if (!current || !current->schema() || current->schema()->schema_id() != schema) return {};
+    return trime::HandwritingCodes(current->schema(), words);
   }
 
   size_t caretPosition() { return rime->get_caret_pos(session()); }
@@ -669,6 +677,19 @@ extern "C" JNIEXPORT jobjectArray JNICALL
 Java_com_osfans_trime_core_Rime_getCloudHistorySchemas(JNIEnv* env, jclass) {
   try { return cloudStrings(env, trime::CloudHistorySchemas()); }
   catch (const std::exception& e) { throwJavaException(env, e.what()); return nullptr; }
+}
+
+extern "C" JNIEXPORT jobjectArray JNICALL
+Java_com_osfans_trime_core_Rime_getHandwritingCodes(JNIEnv* env, jclass, jstring schema, jobjectArray words) {
+  try {
+    if (!words || env->GetArrayLength(words) > 5) return cloudStrings(env, {});
+    std::vector<std::string> text;
+    for (jsize i = 0; i < env->GetArrayLength(words); ++i) {
+      JRef<jstring> word(env, static_cast<jstring>(env->GetObjectArrayElement(words, i)));
+      text.push_back(cloudString(env, *word));
+    }
+    return cloudStrings(env, Rime::Instance().handwritingCodes(cloudString(env, schema), text));
+  } catch (const std::exception& e) { throwJavaException(env, e.what()); return nullptr; }
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
