@@ -53,6 +53,7 @@ import com.osfans.trime.candidate.CandidateView;
 import com.osfans.trime.candidate.CandidatesManager;
 import com.osfans.trime.core.CandidateItem;
 import com.osfans.trime.core.Rime;
+import com.osfans.trime.core.InputPrivacy;
 import com.osfans.trime.core.RimeMessage;
 import com.osfans.trime.core.RimeProto;
 import com.osfans.trime.dialog.KeyboardDialog;
@@ -261,6 +262,7 @@ public class TrimeService extends InputMethodService {
     public void onDestroy() {
         // 先阻止新回调，再清理两套 Handler；已取出的回调也会检查实例归属。
         mDestroyed = true;
+        if (mRime != null) mRime.setEditorLearningDisabled(true);
         if (mCloudInput != null) mCloudInput.dispose();
         if (mCloudClient != null) mCloudClient.close();
         if (mAiCloudInput != null) mAiCloudInput.dispose();
@@ -308,6 +310,7 @@ public class TrimeService extends InputMethodService {
     public void onFinishInput() {
         if(mRootInputView!=null)mRootInputView.hideAiHandwritingView();
         mInputSessionActive = false;
+        if (mRime != null) mRime.setEditorLearningDisabled(true);
         if (mRime != null) mRime.setCloudHistoryPrivate(true);
         clearCloudInput();
         mHardwareInput = false;
@@ -770,6 +773,8 @@ public class TrimeService extends InputMethodService {
             android.util.Log.w(TAG, "onStartInput: " + attribute + ":" + restarting);
         super.onStartInput(attribute, restarting);
         if (!isActive()) return;
+        if (mRime != null) mRime.setEditorLearningDisabled(
+                attribute == null || InputPrivacy.disablesLearning(attribute.inputType, attribute.imeOptions));
         clearCloudInput();
         if (!restarting) {
             mHardwareBarDismissed = false;

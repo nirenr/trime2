@@ -91,5 +91,12 @@ public final class AiCloudInput implements AutoCloseable {
         }
         throw new IOException("Missing BlueLM content");
     }
-    @Override public void close(){for(Job job:jobs)job.cancel();jobs.clear();client.dispatcher().cancelAll();client.connectionPool().evictAll();}
+    @Override public void close(){
+        for(Job job:jobs)job.cancel();
+        jobs.clear();
+        client.dispatcher().cancelAll();
+        // Closing an idle TLS socket can write close_notify to the network.
+        // Service teardown runs on the main thread, so evict connections off it.
+        client.dispatcher().executorService().execute(()->client.connectionPool().evictAll());
+    }
 }

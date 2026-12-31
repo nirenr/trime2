@@ -91,7 +91,7 @@ public final class CloudHistoryInstrumentation extends Instrumentation {
         RecordingService service=services[0];
         set(service,TrimeService.class,"mRime",engine);set(service,TrimeService.class,"mInputSessionActive",true);set(service,TrimeService.class,"canCompose",true);set(null,TrimeService.class,"sInstance",service);
         Config.setCloudHistory(true);Config.setCloudInput(true);Config.setAiCloudInput(true);
-        engine.setCloudHistoryPrivate(false);
+        engine.setEditorLearningDisabled(false);engine.setCloudHistoryPrivate(false);
         try {
             input("pinyin");CloudInputSnapshot snapshot=engine.cloudInputSnapshot();
             service.pickCloudCandidate(snapshot.key,"普通云端选词");

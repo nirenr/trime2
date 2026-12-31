@@ -203,6 +203,11 @@ class Rime {
     rime->set_option(session(), key.data(), value);
   }
 
+  void setEditorLearningDisabled(bool disabled) {
+    auto current = rime::Service::instance().GetSession(session(false));
+    if (current) current->SetLearningDisabled(disabled);
+  }
+
   bool getOption(std::string_view key) {
     return rime->get_option(session(), key.data());
   }
@@ -545,6 +550,12 @@ Java_com_osfans_trime_core_Rime_getRimeStatus(JNIEnv *env, jclass /* thiz */) {
 }
 
 // runtime options
+extern "C" JNIEXPORT void JNICALL
+Java_com_osfans_trime_core_Rime_setEditorLearningDisabledOption(
+    JNIEnv*, jclass, jboolean disabled) {
+  Rime::Instance().setEditorLearningDisabled(disabled);
+}
+
 extern "C" JNIEXPORT void JNICALL Java_com_osfans_trime_core_Rime_setRimeOption(
     JNIEnv *env, jclass /* thiz */, jstring option, jboolean value) {
   Rime::Instance().setOption(*CString(env, option), value);

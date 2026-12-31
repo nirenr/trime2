@@ -56,6 +56,7 @@ public class Rime implements RimeApi, RimeLifecycleOwner {
     private static volatile boolean isComposing = false;
     private static volatile boolean hasMenu = false;
     private static volatile boolean cloudHistoryPrivate = true;
+    private static volatile boolean editorLearningDisabled = true;
     private static volatile boolean paging = false;
     private static final RimeOperationController<RimeOperationNotifications> operations = new RimeOperationController<>();
     // Keep in sync with OperationResult in rime_jni.cc.
@@ -462,6 +463,7 @@ public class Rime implements RimeApi, RimeLifecycleOwner {
         }
         schemaCached = null;
         hasMenu = paging = false;
+        applyCloudHistoryOptions();
         cacheInitialStatus(getRimeStatus());
     }
 
@@ -854,9 +856,18 @@ public class Rime implements RimeApi, RimeLifecycleOwner {
             setRimeOption(Config.CLOUD_HISTORY_OPTION, Config.isCloudHistory());
         // Session scoped so schema changes cannot clear the editor's privacy
         // restriction; an uninitialized native session denies history by default.
-        if (getRimeOption("cloud_history_allowed") == cloudHistoryPrivate)
-            setRimeOption("cloud_history_allowed", !cloudHistoryPrivate);
+        boolean allowed = !cloudHistoryPrivate && !editorLearningDisabled;
+        if (getRimeOption("cloud_history_allowed") != allowed)
+            setRimeOption("cloud_history_allowed", allowed);
+        // The reads above establish a newly opened native session first.
+        setEditorLearningDisabledOption(editorLearningDisabled);
     }
+    /** Fail closed until an editor is classified; keep the user's private_mode untouched. */
+    public void setEditorLearningDisabled(boolean value) {
+        editorLearningDisabled = value;
+        withRimeContext(() -> { applyCloudHistoryOptions(); return true; });
+    }
+    private static synchronized native void setEditorLearningDisabledOption(boolean value);
     public void refreshCloudHistoryOptions() {
         withRimeContext(() -> { applyCloudHistoryOptions(); emitResponse(); return true; });
     }
@@ -866,9 +877,9 @@ public class Rime implements RimeApi, RimeLifecycleOwner {
     }
     /** Exact input validation and learning share the same engine dispatch. */
     public void rememberCloudCandidate(String inputKey, String word) {
-        if (!Config.isCloudHistory() || cloudHistoryPrivate) return;
+        if (!Config.isCloudHistory() || cloudHistoryPrivate || editorLearningDisabled) return;
         withRimeContext(() -> {
-            if (!Config.isCloudHistory() || cloudHistoryPrivate) return false;
+            if (!Config.isCloudHistory() || cloudHistoryPrivate || editorLearningDisabled) return false;
             RimeProto.Context context = getRimeContext();
             if (context == null) return false;
             com.osfans.trime.cloud.CloudInputSnapshot current = new com.osfans.trime.cloud.CloudInputSnapshot(
@@ -878,7 +889,7 @@ public class Rime implements RimeApi, RimeLifecycleOwner {
         });
     }
     private boolean saveCloudHistoryWord(String schema, String raw, String word) {
-        if (!Config.isCloudHistory() || cloudHistoryPrivate) return false;
+        if (!Config.isCloudHistory() || cloudHistoryPrivate || editorLearningDisabled) return false;
         try {
             if (updateCloudHistoryEntries(schema, new String[]{raw, word, "0"})) {
                 com.osfans.trime.cloud.CloudHistoryUpdates.changed();

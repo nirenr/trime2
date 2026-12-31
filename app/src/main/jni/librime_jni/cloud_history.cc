@@ -103,6 +103,7 @@ class CloudHistoryTranslator : public Translator {
     // The stored code belongs to the entire original composition, not one of
     // its converted segments. Do not offer it after a prefix was selected.
     if (!ctx->get_option("cloud_history") || ctx->get_option("ascii_mode") ||
+        ctx->get_option("trime_no_learning") ||
         !ctx->get_option("cloud_history_allowed") || segment.start != 0 ||
         segment.end != ctx->input().size() || ctx->caret_pos() != segment.end ||
         input != ctx->input() || !ValidCloudEntry(input, "x"))
@@ -127,7 +128,7 @@ class CloudHistoryTranslator : public Translator {
  private:
   bool LearningAllowed(Context* ctx) {
     return ctx->get_option("cloud_history") && ctx->get_option("cloud_history_allowed") &&
-           !ctx->get_option("ascii_mode");
+           !ctx->get_option("ascii_mode") && !ctx->get_option("trime_no_learning");
   }
   an<UserDictionary> dict_;
   connection commit_, delete_;
